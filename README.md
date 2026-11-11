@@ -390,6 +390,20 @@ own lane. `just sleep` keeps a lane's data only through a time-limited hold
 against the platform's TTL sweep (7 days by default), until the platform's own
 sleeping of idle lanes exists; see the document.
 
+## Platform part and company part
+
+**Platform part.** None. The platform admin applies nothing from this
+repository. The charts expect what the platform already runs: a gateway for
+the route, a PostgreSQL service, a NATS broker and a telemetry endpoint.
+
+**Company part.** A company that runs the example installs both charts,
+[`url-shortener`](charts/url-shortener) and
+[`url-shortener-infra`](charts/url-shortener-infra), under one release name in
+its own namespaces, and writes their values in its gitops repository: the
+database and broker addresses, the gateway the route attaches to, and the
+optional dashboards. Each chart's `values.yaml` and `values.schema.json` list
+every value.
+
 ## Consumers
 
 Nobody imports this repository: its Go module is a leaf. The delivery pipeline
