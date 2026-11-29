@@ -50,14 +50,14 @@ spec:
               value: "10m"
           volumeMounts:
             {{- include "url-shortener.dbCAMount" . | nindent 12 }}
-            {{- include "url-shortener.dbPasswordMount" . | nindent 12 }}
+            {{- include "url-shortener.dbCredMount" . | nindent 12 }}
             - name: config
               mountPath: /etc/url-shortener
               readOnly: true
           resources: {{- toYaml .Values.resources.migrate | nindent 12 }}
       volumes:
         {{- include "url-shortener.dbCAVolume" . | nindent 8 }}
-        {{- include "url-shortener.dbPasswordVolume" $migration | nindent 8 }}
+        {{- include "url-shortener.dbCredVolume" (dict "root" $ "owner" true "role" $migration) | nindent 8 }}
         - name: config
           configMap:
             name: {{ include "url-shortener.name" . }}-migrate-config

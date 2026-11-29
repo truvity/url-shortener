@@ -165,21 +165,74 @@ func (c Config) InfraRelease() string { return c.Release + "-infra" }
 // Cluster is the database Cluster the infra chart renders: <infra release>-pg.
 func (c Config) Cluster() string { return c.InfraRelease() + "-pg" }
 
-// DatabaseHost is the read-write Service of that Cluster (the chart appends
-// the namespace and the cluster domain, so the host verifies against the
-// certificate CNPG issues for it).
-func (c Config) DatabaseHost() string { return c.Cluster() + "-rw" }
+// The database of a test install, in the platform's shape (truvity/arch
+// SEC-67, D-1793): the infra release's own one-instance Cluster
+// (postgres.clientCA, exception ci-own-cnpg-cluster until test-pg is live,
+// INF-2194), filled by the platform's database release, cnpg-database of
+// truvity/cnpg in slot mode. That release makes the database
+// url_shortener_<lane>, its roles _owner and _app, their client certificates
+// and the database-level grants; the charts hold no database and no role. The
+// services sign in as _app and the migration Job as _owner, by certificate,
+// with no password.
+const (
+	// CNPGDatabaseChart is the platform's database release chart.
+	CNPGDatabaseChart = "oci://ghcr.io/truvity/charts/cnpg-database"
 
-// RuntimeSecret is the runtime role's basic-auth Secret, which the install
-// creates before the infra release (the chart never invents one).
-func (c Config) RuntimeSecret() string { return c.Release + "-pg-runtime" }
+	// CNPGDatabaseVersion pins it.
+	CNPGDatabaseVersion = "2.43.0"
 
-// OwnerSecret is the owner role's Secret, which CNPG creates with the
-// Cluster.
-func (c Config) OwnerSecret() string { return c.Cluster() + "-app" }
+	// dbComponent is the slot's component: one database for the product.
+	dbComponent = App
 
-// CAConfigMap is the ConfigMap the services verify the database against.
-func (c Config) CAConfigMap() string { return c.Release + "-pg-ca" }
+	// clusterDomain is the Kubernetes cluster domain, the chart's default
+	// (database.clusterDomain).
+	clusterDomain = "cluster.local"
+)
+
+// DBRelease is the install's database release.
+func (c Config) DBRelease() string { return c.Release + "-db" }
+
+// DatabaseHost is the read-write Service of the Cluster, fully qualified, the
+// name the server certificate CNPG issues for it carries.
+func (c Config) DatabaseHost() string {
+	return c.Cluster() + "-rw." + c.Namespace + ".svc." + clusterDomain
+}
+
+// DatabaseName is the slot's database, <component>_<lane> with "-" as "_";
+// the lane is the release.
+func (c Config) DatabaseName() string {
+	return strings.ReplaceAll(dbComponent+"_"+c.Release, "-", "_")
+}
+
+// RoleSecret is a role's (owner or app) client certificate Secret of the slot.
+func (c Config) RoleSecret(role string) string {
+	return c.Cluster() + "-role-" + dbComponent + "-" + c.Release + "-" + role
+}
+
+// ServerCASecret is the Cluster's own server authority (CNPG's, key ca.crt).
+func (c Config) ServerCASecret() string { return c.Cluster() + "-ca" }
+
+// ClientIssuer is the namespaced Issuer of the roles' client certificates,
+// which the infra release renders with postgres.clientCA.
+func (c Config) ClientIssuer() string { return c.Cluster() + "-client" }
+
+// DBSet is the values of the install's database release. The app role's
+// connection limit is the two services' pools (redirect 10, urls 20) at one
+// replica each (truvity/arch D-1757).
+func (c Config) DBSet() []string {
+	return []string{
+		"clusterName=" + c.Cluster(),
+		"slot.component=" + dbComponent,
+		"slot.lane=" + c.Release,
+		"slot.appConnectionLimit=30",
+		"reclaimPolicy=delete",
+		"clientCertificateIssuerRef.name=" + c.ClientIssuer(),
+		"clientCertificateIssuerRef.kind=Issuer",
+		"clientCertificateIssuerRef.group=cert-manager.io",
+		"grants.enabled=true",
+		"grants.serverCASecret=" + c.ServerCASecret(),
+	}
+}
 
 // Host is the release's public host: one label under the installs domain.
 func (c Config) Host() string { return c.Release + "." + c.InstallsDomain }
@@ -208,7 +261,7 @@ func (c Config) InfraSet() []string {
 		// it, and the application release below is told the same.
 		"installName=" + c.Release,
 		"tier=test",
-		"postgres.runtimePasswordSecret=" + c.RuntimeSecret(),
+		"postgres.clientCA=true",
 		// The broker gives each namespace an account of its own; the stream
 		// is created inside it, and one copy is a test's answer. FILE
 		// storage, because a namespace's account carries no memory-storage
@@ -230,10 +283,13 @@ func (c Config) AppSet() []string {
 
 		// The database: dialled by its Service, verified against the CA the
 		// install published from the Cluster's own authority.
-		"database.host=" + c.DatabaseHost(),
-		"database.tls.rootCA.configMapName=" + c.CAConfigMap(),
-		"database.migration.passwordSecret=" + c.OwnerSecret(),
-		"database.app.passwordSecret=" + c.RuntimeSecret(),
+		// The explicit interface of the shared clusters (truvity/arch D-1795),
+		// the names the platform hands a release.
+		"postgres.host=" + c.DatabaseHost(),
+		"postgres.database=" + c.DatabaseName(),
+		"postgres.ownerSecret=" + c.RoleSecret("owner"),
+		"postgres.appSecret=" + c.RoleSecret("app"),
+		"postgres.serverCASecret=" + c.ServerCASecret(),
 
 		// The broker, authenticating with a ServiceAccount token.
 		"events.url=nats://nats.nats.svc:4222",

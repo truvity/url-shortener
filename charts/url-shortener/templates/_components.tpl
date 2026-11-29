@@ -69,8 +69,8 @@ the ownership rule seen from the consuming side. */ -}}
 {{- /* What `database.maxConnections` was before the connection moved to the
 client's environment: this component's share of the server's limit. */ -}}
 {{- $env = append $env (dict "name" "CNPG_CLIENT_POOL_MAX" "value" (ternary "10" "20" (eq $name "redirect"))) -}}
-{{- $volumes = concat $volumes (include "url-shortener.dbCAVolume" $root | fromYamlArray) (include "url-shortener.dbPasswordVolume" $v.database.app | fromYamlArray) -}}
-{{- $mounts = concat $mounts (include "url-shortener.dbCAMount" $root | fromYamlArray) (include "url-shortener.dbPasswordMount" $root | fromYamlArray) -}}
+{{- $volumes = concat $volumes (include "url-shortener.dbCAVolume" $root | fromYamlArray) (include "url-shortener.dbCredVolume" (dict "root" $root "owner" false "role" $v.database.app) | fromYamlArray) -}}
+{{- $mounts = concat $mounts (include "url-shortener.dbCAMount" $root | fromYamlArray) (include "url-shortener.dbCredMount" $root | fromYamlArray) -}}
 {{- end -}}
 {{- if eq $name "redirect" -}}
 {{- if include "url-shortener.eventsIdentityOn" $root -}}

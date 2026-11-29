@@ -27,7 +27,16 @@ nothing mounts. So the render refuses unless they agree. It renders nothing.
 */}}
 {{- $pg := .Values.postgres }}
 {{- $cnpg := index .Values "cnpg-database" | default dict }}
-{{- if $pg.platformOwned }}
+{{- if include "url-shortener-infra.pgShared" . }}
+{{- /* The shared cluster (truvity/arch D-1680): the platform's own database
+release owns every role, so this chart's cnpg-database renders none. */}}
+{{- if $cnpg.roles }}
+{{- fail "cnpg-database.roles must be empty while postgres.host is set: the platform's database release owns the roles on the shared cluster (truvity/arch SEC-67)" }}
+{{- end }}
+{{- if $pg.runtimePassword.generate }}
+{{- fail "postgres.runtimePassword.generate is set while postgres.host is set: the shared cluster's roles sign in by client certificate, with no password" }}
+{{- end }}
+{{- else if $pg.platformOwned }}
 {{- $cluster := printf "%s-pg" .Release.Name }}
 {{- if ne ($cnpg.clusterName | default "") $cluster }}
 {{- fail (printf "cnpg-database.clusterName must be %q, the cluster this release's database is known as (got %q)" $cluster ($cnpg.clusterName | default "")) }}
@@ -68,7 +77,7 @@ nothing mounts. So the render refuses unless they agree. It renders nothing.
 {{- fail (printf "cnpg-database.roles[0].passwordSecret must be postgres.runtimePasswordSecret %q (got %q)" $secret ($r.passwordSecret | default "")) }}
 {{- end }}
 {{- end }}
-{{- else if $pg.runtimePassword.generate }}
+{{- else if and $pg.runtimePassword.generate (not $pg.clientCA) }}
 {{- /* This chart's own Cluster declares the role; cnpg-database renders only
 the generated password. */}}
 {{- $role := include "url-shortener-infra.resolvedAppRole" . }}

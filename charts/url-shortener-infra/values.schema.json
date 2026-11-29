@@ -128,6 +128,26 @@
         "platformOwned": {
           "type": "boolean"
         },
+        "host": {
+          "type": "string",
+          "description": "The shared cluster (truvity/arch D-1680): the read-write Service of the lane kind's cluster, <cluster>-rw.<namespace>.svc.<cluster domain>. Set, the platform's database release (cnpg-database) owns the database and its roles, and this chart renders no Cluster and no role (arch SEC-67); cnpg-database.roles must then be empty."
+        },
+        "ownerSecret": {
+          "type": "string",
+          "description": "The shared cluster: the owner role's client certificate Secret. Not read by this chart."
+        },
+        "appSecret": {
+          "type": "string",
+          "description": "The shared cluster: the app role's client certificate Secret. Not read by this chart."
+        },
+        "serverCASecret": {
+          "type": "string",
+          "description": "The shared cluster: the Secret of the server CA, key ca.crt. Not read by this chart."
+        },
+        "clientCA": {
+          "type": "boolean",
+          "description": "A TEST install only (exception ci-own-cnpg-cluster, until test-pg, INF-2194): this chart's own Cluster verifies its clients against a CA of its own and admits client certificates only, so the run's database release (cnpg-database, slot mode) issues the roles' certificates from the namespaced Issuer <release>-pg-client. The Cluster declares no managed role and its initdb database is a placeholder (arch D-1773)."
+        },
         "annotations": {
           "type": "object",
           "additionalProperties": {

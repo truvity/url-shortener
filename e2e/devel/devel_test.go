@@ -23,15 +23,18 @@ func TestTheNamesDeriveFromTheRelease(t *testing.T) {
 	c := config()
 
 	for got, want := range map[string]string{
-		c.InfraRelease():  "us-r42-a1-infra",
-		c.Cluster():       "us-r42-a1-infra-pg",
-		c.DatabaseHost():  "us-r42-a1-infra-pg-rw",
-		c.OwnerSecret():   "us-r42-a1-infra-pg-app",
-		c.RuntimeSecret(): "us-r42-a1-pg-runtime",
-		c.CAConfigMap():   "us-r42-a1-pg-ca",
-		c.Host():          "us-r42-a1.installs.example.test",
-		c.BaseURL():       "https://us-r42-a1.installs.example.test",
-		c.ArchivePrefix(): "ci-example/us-r42-a1/url-shortener/requests",
+		c.InfraRelease():      "us-r42-a1-infra",
+		c.Cluster():           "us-r42-a1-infra-pg",
+		c.DBRelease():         "us-r42-a1-db",
+		c.DatabaseHost():      "us-r42-a1-infra-pg-rw.ci-example.svc." + "cluster.local",
+		c.DatabaseName():      "url_shortener_us_r42_a1",
+		c.RoleSecret("owner"): "us-r42-a1-infra-pg-role-url-shortener-us-r42-a1-owner",
+		c.RoleSecret("app"):   "us-r42-a1-infra-pg-role-url-shortener-us-r42-a1-app",
+		c.ServerCASecret():    "us-r42-a1-infra-pg-ca",
+		c.ClientIssuer():      "us-r42-a1-infra-pg-client",
+		c.Host():              "us-r42-a1.installs.example.test",
+		c.BaseURL():           "https://us-r42-a1.installs.example.test",
+		c.ArchivePrefix():     "ci-example/us-r42-a1/url-shortener/requests",
 	} {
 		if got != want {
 			t.Errorf("got %q, want %q", got, want)
@@ -242,5 +245,46 @@ func TestCountArchived(t *testing.T) {
 
 	if got := devel.CountArchived(logs, prefix); got != 2 {
 		t.Errorf("counted %d, want 2 (an empty batch and another release's object do not count)", got)
+	}
+}
+
+// The database release fills the infra release's Cluster, and the application
+// reads its names through the explicit interface: the three must name one
+// Cluster, one database and the slot's two roles.
+func TestTheDatabaseReleaseAndTheApplicationNameTheSameSlot(t *testing.T) {
+	c := config()
+	db := strings.Join(c.DBSet(), "\n")
+	app := strings.Join(c.AppSet(), "\n")
+
+	for _, want := range []string{
+		"clusterName=" + c.Cluster(),
+		"slot.lane=" + c.Release,
+		"reclaimPolicy=delete",
+		"clientCertificateIssuerRef.name=" + c.ClientIssuer(),
+		"clientCertificateIssuerRef.kind=Issuer",
+	} {
+		if !strings.Contains(db, want) {
+			t.Errorf("the database release values lack %q", want)
+		}
+	}
+
+	for _, want := range []string{
+		"postgres.host=" + c.DatabaseHost(),
+		"postgres.database=" + c.DatabaseName(),
+		"postgres.ownerSecret=" + c.RoleSecret("owner"),
+		"postgres.appSecret=" + c.RoleSecret("app"),
+		"postgres.serverCASecret=" + c.ServerCASecret(),
+	} {
+		if !strings.Contains(app, want) {
+			t.Errorf("the application values lack %q", want)
+		}
+	}
+
+	if strings.Contains(app, "passwordSecret") {
+		t.Error("the application is handed a password on the shared shape")
+	}
+
+	if len(c.DatabaseName()+"_owner") > 63 {
+		t.Errorf("%s_owner is over PostgreSQL's 63 characters", c.DatabaseName())
 	}
 }
