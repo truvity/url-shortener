@@ -39,7 +39,7 @@ and are ignored in this mode.
 {{- if $clientCA }}
 {{- /*
 postgres.clientCA (a CI run until test-pg is live, exception
-ci-own-cnpg-cluster, INF-2194): the Cluster verifies its clients against a CA
+ci-own-cnpg-cluster): the Cluster verifies its clients against a CA
 of its own in the namespace and admits client certificates only, so the run's
 database release (cnpg-database, slot mode, truvity/arch D-1793) can request
 its roles' certificates from the namespaced Issuer <release>-pg-client: a

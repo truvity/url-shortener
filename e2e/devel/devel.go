@@ -167,8 +167,8 @@ func (c Config) Cluster() string { return c.InfraRelease() + "-pg" }
 
 // The database of a test install, in the platform's shape (truvity/arch
 // SEC-67, D-1793): the infra release's own one-instance Cluster
-// (postgres.clientCA, exception ci-own-cnpg-cluster until test-pg is live,
-// INF-2194), filled by the platform's database release, cnpg-database of
+// (postgres.clientCA, exception ci-own-cnpg-cluster until test-pg is live),
+// filled by the platform's database release, cnpg-database of
 // truvity/cnpg in slot mode. That release makes the database
 // url_shortener_<lane>, its roles _owner and _app, their client certificates
 // and the database-level grants; the charts hold no database and no role. The
