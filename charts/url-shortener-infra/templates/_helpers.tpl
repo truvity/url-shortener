@@ -239,3 +239,15 @@ PodIdentityAssociation takes a plain map.
 {{- $base := dict "cluster" .Values.cloud.clusterName "project" (include "url-shortener-infra.cloudProject" .) -}}
 {{- merge $base $extra | toYaml -}}
 {{- end -}}
+
+{{/*
+pgShared is non-empty when the release's database sits in its namespace's
+shared cluster (truvity/arch D-1680): the platform hands the explicit
+interface postgres.{host, database, ownerSecret, appSecret, serverCASecret}
+(arch D-1795), and the platform's database release (cnpg-database, arch
+D-1793) owns the database and its roles. This chart then renders no Cluster
+and no role (arch SEC-67); only the stream and the cloud objects stay its own.
+*/}}
+{{- define "url-shortener-infra.pgShared" -}}
+{{- dig "host" "" (.Values.postgres | default dict) -}}
+{{- end -}}

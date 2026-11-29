@@ -40,6 +40,19 @@ availability: single
 # hooks before it applies anything else in the same release, so a chart that
 # created its own database could never migrate it.
 
+# The database on its namespace's shared cluster (truvity/arch D-1680): the
+# explicit interface of the release's database release (cnpg-database, arch
+# D-1793), handed by the platform. host set wins over every database.*
+# connection key: redirect and urls sign in as <database>_app and the
+# migration Job as <database>_owner, each with its role's client certificate
+# and no password, against the server CA in serverCASecret (key ca.crt).
+postgres:
+  host: ""
+  database: ""
+  ownerSecret: ""
+  appSecret: ""
+  serverCASecret: ""
+
 database:
   # The read-write service of the cluster url-shortener-infra created, for
   # example `<infra release>-pg-rw`.

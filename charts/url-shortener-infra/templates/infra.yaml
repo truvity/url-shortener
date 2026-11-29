@@ -7,7 +7,15 @@ set of containers. A resource nothing reconciles is accepted, stored, and
 never becomes anything — which looks exactly like success from a chart's
 side, and like an empty database from the application's.
 */}}
-{{- if .Values.postgres.platformOwned }}
+{{- if include "url-shortener-infra.pgShared" . }}
+{{- /*
+The database sits in the namespace's SHARED cluster (truvity/arch D-1680), and
+the platform's database release (cnpg-database, arch D-1793) owns it, its
+roles, their client certificates and the database-level grants (arch SEC-67).
+This chart renders no Cluster and no role; templates/guard.yaml refuses a
+cnpg-database role entry beside it.
+*/}}
+{{- else if .Values.postgres.platformOwned }}
 {{- /*
 The database is the PLATFORM's here, rendered by whatever installs the
 database operator's cluster chart, so this chart renders no Cluster. What
@@ -27,6 +35,83 @@ instances, storage, scheduling, backup and serverTLS describe the Cluster
 and are ignored in this mode.
 */}}
 {{- else }}
+{{- $clientCA := dig "clientCA" false .Values.postgres }}
+{{- if $clientCA }}
+{{- /*
+postgres.clientCA (a CI run until test-pg is live, exception
+ci-own-cnpg-cluster, INF-2194): the Cluster verifies its clients against a CA
+of its own in the namespace and admits client certificates only, so the run's
+database release (cnpg-database, slot mode, truvity/arch D-1793) can request
+its roles' certificates from the namespaced Issuer <release>-pg-client: a
+cluster-scoped issuer and its approver policy are the platform's, which a CI
+run cannot write. The server keeps the operator's CA (<release>-pg-ca).
+*/}}
+{{- $cluster := printf "%s-pg" .Release.Name }}
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $cluster }}-selfsigned
+  labels:
+    app.kubernetes.io/name: url-shortener-infra
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $cluster }}-client-ca
+  labels:
+    app.kubernetes.io/name: url-shortener-infra
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  isCA: true
+  commonName: {{ $cluster }} client CA
+  secretName: {{ $cluster }}-client-ca
+  duration: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: {{ $cluster }}-selfsigned
+    kind: Issuer
+    group: cert-manager.io
+---
+# The issuer of the roles' client certificates: clientCertificateIssuerRef of
+# the run's database release.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $cluster }}-client
+  labels:
+    app.kubernetes.io/name: url-shortener-infra
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  ca:
+    secretName: {{ $cluster }}-client-ca
+---
+# A Cluster that brings its own client CA brings its replication certificate too.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $cluster }}-replication-tls
+  labels:
+    app.kubernetes.io/name: url-shortener-infra
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  commonName: streaming_replica
+  secretName: {{ $cluster }}-replication-tls
+  duration: 720h
+  usages: [client auth]
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: {{ $cluster }}-client
+    kind: Issuer
+    group: cert-manager.io
+---
+{{- end }}
 {{- /*
 Where THIS chart renders the Cluster, the Cluster declares the managed role
 below, and the generated password for it (`postgres.runtimePassword.generate`)
@@ -69,10 +154,25 @@ spec:
   instances: {{ .Values.postgres.instances }}
   storage:
     size: {{ .Values.postgres.storage }}
+  {{- if $clientCA }}
+  certificates:
+    clientCASecret: {{ .Release.Name }}-pg-client-ca
+    replicationTLSSecret: {{ .Release.Name }}-pg-replication-tls
+  postgresql:
+    pg_hba:
+      - hostssl all all all cert
+  {{- end }}
   bootstrap:
     initdb:
+      {{- if $clientCA }}
+      {{- /* A placeholder (truvity/arch D-1773): the run's database release
+      makes the product's database and its roles. */}}
+      database: placeholder
+      owner: placeholder
+      {{- else }}
       database: {{ include "url-shortener-infra.resolvedDatabase" . }}
       owner: {{ include "url-shortener-infra.resolvedOwnerRole" . }}
+      {{- end }}
   {{- $sched := .Values.postgres.scheduling | default dict }}
   {{- if or $sched.nodeSelector $sched.tolerations }}
   affinity:
@@ -86,6 +186,9 @@ spec:
     {{- end }}
   {{- end }}
   {{- $tls := .Values.postgres.serverTLS | default dict }}
+  {{- if and $clientCA (or $tls.secretName $tls.caSecretName) }}
+  {{- fail "postgres.clientCA is a test install's own CA and takes no postgres.serverTLS" }}
+  {{- end }}
   {{- if or $tls.secretName $tls.caSecretName }}
   {{- /*
   Server TLS only. The client authority, the replication certificate and
@@ -119,6 +222,7 @@ spec:
         barmanObjectName: {{ $backup.objectStoreName | quote }}
         serverName: {{ $backup.serverName | quote }}
   {{- end }}
+  {{- if not $clientCA }}
   managed:
     roles:
       {{- /*
@@ -153,6 +257,7 @@ spec:
         inherit: true
         passwordSecret:
           name: {{ required "postgres.runtimePasswordSecret is the NAME of a basic-auth secret; the chart does not invent one, though it can be asked to fill it -- see postgres.runtimePassword.generate" .Values.postgres.runtimePasswordSecret }}
+  {{- end }}
 {{- end }}
 ---
 {{/*

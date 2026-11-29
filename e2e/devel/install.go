@@ -3,7 +3,6 @@ package devel
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,16 +71,17 @@ func ChartTgzs(dir string) (app, infra string, err error) {
 	return app, infra, nil
 }
 
-// Install deploys the pair into the CI namespace through the Kubernetes API:
+// Install deploys the install into the CI namespace through the Kubernetes
+// API:
 //
-//  1. the accounts and the runtime role's credential, which the charts take
-//     by name and never invent;
-//  2. the infrastructure release (the database, the stream), and a wait for
-//     the database to be ready;
-//  3. the database authority, published as the ConfigMap the services verify
-//     the server against;
+//  1. the accounts, which the charts take by name and never invent;
+//  2. the infrastructure release (the database Cluster with its own client CA,
+//     the stream), and a wait for the database to be ready;
+//  3. the platform's database release (cnpg-database, slot mode), which makes
+//     the database, its _owner and _app roles, their client certificates and
+//     the database-level grants (helm --wait returns after its grants hook);
 //  4. the application release, whose pre-install hook migrates the schema in
-//     the cluster (helm --wait returns only when it completed).
+//     the cluster as _owner (helm --wait returns only when it completed).
 //
 // Nothing here needs the database, the broker or the bucket from outside.
 func Install(ctx context.Context, c Config) error {
@@ -90,15 +90,15 @@ func Install(ctx context.Context, c Config) error {
 		return err
 	}
 
-	step("accounts and the runtime role's credential in %s", c.Namespace)
+	step("accounts in %s", c.Namespace)
 
-	if err := c.ensureAccountsAndSecret(ctx); err != nil {
+	if err := c.ensureAccounts(ctx); err != nil {
 		return err
 	}
 
 	step("infrastructure release %s", c.InfraRelease())
 
-	if err := helmInstall(ctx, c, c.InfraRelease(), infraTgz, c.InfraSet()); err != nil {
+	if err := helmInstall(ctx, c, c.InfraRelease(), infraTgz, "", c.InfraSet()); err != nil {
 		Diagnose(ctx, c)
 
 		return err
@@ -113,15 +113,17 @@ func Install(ctx context.Context, c Config) error {
 		return fmt.Errorf("the database did not become ready: %w: %s", err, out)
 	}
 
-	step("publishing the database authority as %s", c.CAConfigMap())
+	step("database release %s (%s %s)", c.DBRelease(), CNPGDatabaseChart, CNPGDatabaseVersion)
 
-	if err := c.publishCA(ctx); err != nil {
+	if err := helmInstall(ctx, c, c.DBRelease(), CNPGDatabaseChart, CNPGDatabaseVersion, c.DBSet()); err != nil {
+		Diagnose(ctx, c)
+
 		return err
 	}
 
 	step("application release %s", c.Release)
 
-	if err := helmInstall(ctx, c, c.Release, appTgz, c.AppSet()); err != nil {
+	if err := helmInstall(ctx, c, c.Release, appTgz, "", c.AppSet()); err != nil {
 		Diagnose(ctx, c)
 
 		return err
@@ -130,8 +132,11 @@ func Install(ctx context.Context, c Config) error {
 	return nil
 }
 
-func helmInstall(ctx context.Context, c Config, release, tgz string, set []string) error {
-	args := []string{"upgrade", "--install", release, tgz, "--namespace", c.Namespace, "--wait", "--timeout", helmTimeout}
+func helmInstall(ctx context.Context, c Config, release, chart, version string, set []string) error {
+	args := []string{"upgrade", "--install", release, chart, "--namespace", c.Namespace, "--wait", "--timeout", helmTimeout}
+	if version != "" {
+		args = append(args, "--version", version)
+	}
 	for _, s := range set {
 		args = append(args, "--set", s)
 	}
@@ -147,84 +152,24 @@ func helmInstall(ctx context.Context, c Config, release, tgz string, set []strin
 	return nil
 }
 
-func (c Config) ensureAccountsAndSecret(ctx context.Context) error {
+func (c Config) ensureAccounts(ctx context.Context) error {
 	for _, sa := range c.Accounts() {
 		if out, err := output(kubectl(ctx, "-n", c.Namespace, "create", "serviceaccount", sa)); err != nil && !strings.Contains(out, "AlreadyExists") {
 			return fmt.Errorf("create ServiceAccount %s: %w: %s", sa, err, out)
 		}
 	}
 
-	password, err := randomPassword()
-	if err != nil {
-		return err
-	}
-
-	// basic-auth, as CNPG's managed role requires. Created once: a rerun of
-	// the same release keeps the password the role already has.
-	cmd := kubectl(ctx, "-n", c.Namespace, "create", "secret", "generic", c.RuntimeSecret(),
-		"--type=kubernetes.io/basic-auth", "--from-literal=username=url_shortener_app", "--from-literal=password="+password)
-	if out, err := output(cmd); err != nil && !strings.Contains(out, "AlreadyExists") {
-		return fmt.Errorf("create Secret %s: %w", c.RuntimeSecret(), err)
-	}
-
 	return nil
 }
 
-// publishCA copies the Cluster's own authority (the Secret CNPG keeps, key
-// ca.crt) into the ConfigMap the services' `verify-full` connection names. The
-// certificate CNPG issues for <cluster>-rw carries the Service's namespace
-// and cluster-domain names, which is what the chart dials.
-func (c Config) publishCA(ctx context.Context) error {
-	out, err := output(kubectl(ctx, "-n", c.Namespace, "get", "secret", c.Cluster()+"-ca", "-o", `jsonpath={.data.ca\.crt}`))
-	if err != nil {
-		return fmt.Errorf("read the database authority %s-ca: %w: %s", c.Cluster(), err, out)
-	}
-
-	pem, err := base64.StdEncoding.DecodeString(out)
-	if err != nil || len(pem) == 0 {
-		return fmt.Errorf("the database authority %s-ca holds no ca.crt", c.Cluster())
-	}
-
-	file, err := os.CreateTemp("", "pg-ca-*.crt")
-	if err != nil {
-		return err
-	}
-
-	defer func() { _ = os.Remove(file.Name()) }()
-
-	if _, err := file.Write(pem); err != nil {
-		return err
-	}
-
-	if err := file.Close(); err != nil {
-		return err
-	}
-
-	// create + apply, so a rerun replaces it.
-	create := kubectl(ctx, "-n", c.Namespace, "create", "configmap", c.CAConfigMap(),
-		"--from-file=ca-certificates.crt="+file.Name(), "--dry-run=client", "-o", "yaml")
-
-	manifest, err := create.Output()
-	if err != nil {
-		return fmt.Errorf("render the CA ConfigMap: %w", err)
-	}
-
-	apply := kubectl(ctx, "-n", c.Namespace, "apply", "-f", "-")
-	apply.Stdin = bytes.NewReader(manifest)
-
-	if out, err := output(apply); err != nil {
-		return fmt.Errorf("apply the CA ConfigMap: %w: %s", err, out)
-	}
-
-	return nil
-}
-
-// Uninstall removes what Install made, application release first. It is
-// meant for `if: always()`: it tolerates everything already being gone.
+// Uninstall removes what Install made, in the reverse order: the application,
+// the database release (reclaim delete drops the database and its roles while
+// the Cluster still stands), then the infrastructure. It is meant for
+// `if: always()`: it tolerates everything already being gone.
 func Uninstall(ctx context.Context, c Config) error {
 	var errs []error
 
-	for _, release := range []string{c.Release, c.InfraRelease()} {
+	for _, release := range []string{c.Release, c.DBRelease(), c.InfraRelease()} {
 		step("uninstalling %s", release)
 
 		out, err := output(helm(ctx, "uninstall", release, "--namespace", c.Namespace, "--wait", "--timeout", helmTimeout, "--ignore-not-found"))
@@ -233,8 +178,7 @@ func Uninstall(ctx context.Context, c Config) error {
 		}
 	}
 
-	args := []string{"-n", c.Namespace, "delete", "--ignore-not-found", "--wait=false",
-		"secret/" + c.RuntimeSecret(), "configmap/" + c.CAConfigMap()}
+	args := []string{"-n", c.Namespace, "delete", "--ignore-not-found", "--wait=false"}
 	for _, sa := range c.Accounts() {
 		args = append(args, "serviceaccount/"+sa)
 	}
@@ -355,11 +299,13 @@ func Diagnose(ctx context.Context, c Config) {
 		}
 	}
 
-	sel := "app.kubernetes.io/instance in (" + c.Release + "," + c.InfraRelease() + ")"
+	sel := "app.kubernetes.io/instance in (" + c.Release + "," + c.DBRelease() + "," + c.InfraRelease() + ")"
 
 	section("pods", "get", "pods", "-l", sel, "-o", "wide")
 	section("jobs", "get", "jobs", "-l", sel)
 	section("database", "get", "cluster.postgresql.cnpg.io/"+c.Cluster())
+	section("database objects", "get", "databases.postgresql.cnpg.io,databaseroles.postgresql.cnpg.io,certificates.cert-manager.io", "-o", "wide")
+	section("database release jobs logs", "logs", "-l", "app.kubernetes.io/instance="+c.DBRelease(), "--all-containers", "--tail=100", "--prefix", "--ignore-errors")
 	section("stream", "get", "streams.jetstream.nats.io", "-l", sel)
 	section("route", "get", "httproute", "-l", sel)
 	section("events", "get", "events", "--sort-by=.lastTimestamp")

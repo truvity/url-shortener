@@ -20,13 +20,35 @@
   },
   "else": {
     "$comment": "What a render of the workloads must be given: the values only an install can give, which values.yaml does not ship (each is also non-empty wherever it is set). Not required of a render of the alert rules alone (alerts.remote.enabled), which has no use for them.",
-    "properties": {
-      "database": {
-        "required": ["host"],
-        "properties": {
-          "app": { "required": ["passwordSecret"] }
+    "if": {
+      "$comment": "The shared cluster (truvity/arch D-1680, D-1795): postgres.host set names the database by the platform's interface, and the services sign in by client certificate, so database.host and the password Secrets are not required.",
+      "required": ["postgres"],
+      "properties": { "postgres": { "required": ["host"], "properties": { "host": { "minLength": 1 } } } }
+    },
+    "then": {
+      "properties": {
+        "postgres": {
+          "required": ["database", "ownerSecret", "appSecret", "serverCASecret"],
+          "properties": {
+            "database": { "minLength": 1 },
+            "ownerSecret": { "minLength": 1 },
+            "appSecret": { "minLength": 1 },
+            "serverCASecret": { "minLength": 1 }
+          }
         }
-      },
+      }
+    },
+    "else": {
+      "properties": {
+        "database": {
+          "required": ["host"],
+          "properties": {
+            "app": { "required": ["passwordSecret"] }
+          }
+        }
+      }
+    },
+    "properties": {
       "events": { "required": ["url"] },
       "archive": { "properties": { "bucket": { "required": ["name"] } } }
     },
@@ -198,6 +220,33 @@
             "for": { "type": "string", "pattern": "^[0-9]+(s|m|h)$" },
             "seconds": { "type": "number", "exclusiveMinimum": 0 }
           }
+        }
+      }
+    },
+    "postgres": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "The database on its namespace's shared cluster (truvity/arch D-1680, D-1795): the explicit interface of the release's database release (cnpg-database, arch D-1793), which the platform hands both charts. READ: host, database, ownerSecret, appSecret, serverCASecret; host set wins over every database.* connection key. The services sign in as <database>_app and the migration Job as <database>_owner, each with its role's client certificate (tls.crt, tls.key) and no password. Every other key of the block (what the platform sends the infrastructure chart) is accepted and NOT read.",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "The read-write Service of the shared cluster, <cluster>-rw.<namespace>.svc.<cluster domain>. Empty: the database.* keys apply."
+        },
+        "database": {
+          "type": "string",
+          "description": "The database of the release, <component>_<lane>."
+        },
+        "ownerSecret": {
+          "type": "string",
+          "description": "The owner role's client certificate Secret, mounted by the migration Job only."
+        },
+        "appSecret": {
+          "type": "string",
+          "description": "The app role's client certificate Secret, mounted by redirect and urls."
+        },
+        "serverCASecret": {
+          "type": "string",
+          "description": "The Secret of the shared cluster's server CA, key ca.crt."
         }
       }
     },

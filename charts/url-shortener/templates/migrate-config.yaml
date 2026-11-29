@@ -14,7 +14,14 @@ it on each run, so an upgrade migrates with the configuration of the release
 being installed rather than the one before it.
 */}}
 {{- $config := dict "log" (dict "level" .Values.log.level) "ownerRole" (include "url-shortener.migrationDatabase" . | fromJson).role }}
+{{- if include "url-shortener.pgShared" . }}
+{{- /* On the shared cluster the services' role is the database release's
+<database>_app (arch SEC-67): the migration, as <database>_owner, grants it
+its rights on the schema. */}}
+{{- $_ := set $config "appRole" (include "url-shortener.pgSharedRole" (dict "root" . "owner" false)) }}
+{{- else }}
 {{- with .Values.database.app.role }}{{- $_ := set $config "appRole" . }}{{- end }}
+{{- end }}
 {{- $platform := dict "configMap" (dict "annotations" (dict
   "helm.sh/hook" "pre-install,pre-upgrade"
   "helm.sh/hook-weight" "-5"

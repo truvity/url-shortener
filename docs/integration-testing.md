@@ -49,14 +49,25 @@ own log (it writes `archived` only after the object was put).
 
 1. creates the ServiceAccounts the charts would (the archiver runs as the
    namespace's standing account that has the Pod Identity association, so the
-   charts are told not to render any) and the runtime role's credential, which
-   the charts take by name;
-2. installs `url-shortener-infra` (the database, the stream), waits for the
-   database;
-3. publishes the database's own certificate authority as the ConfigMap the
-   services verify the server against (`verify-full`, never weaker);
-4. installs `url-shortener`; its pre-install hook migrates the schema in the
-   cluster.
+   charts are told not to render any);
+2. installs `url-shortener-infra` (the database Cluster, the stream), waits for
+   the database. With `postgres.clientCA` the Cluster brings its own client CA
+   and the namespaced Issuer `<infra release>-pg-client`, and admits client
+   certificates only (exception ci-own-cnpg-cluster, until test-pg);
+3. installs the platform's database release `<release>-db` (`cnpg-database`
+   of truvity/cnpg, slot mode, reclaim `delete`): the database
+   `url_shortener_<lane>`, its `_owner` and `_app` roles, their client
+   certificates and the database-level grants, as the platform does on the
+   shared clusters;
+4. installs `url-shortener` with the explicit interface
+   `postgres: {host, database, ownerSecret, appSecret, serverCASecret}`; its
+   pre-install hook migrates the schema as `_owner` and grants `_app` its
+   rights, and the services sign in as `_app`, by certificate, with no
+   password.
+
+`e2ectl uninstall` removes the three releases in the reverse order: the
+application, the database release (which drops the database and its roles
+while the Cluster still stands), then the infrastructure.
 
 The images are built on the runner (`hack/snapshot.sh`: GoReleaser, exactly as a
 release) and pushed to the repository's ghcr.io packages as `ci-<sha>`; the

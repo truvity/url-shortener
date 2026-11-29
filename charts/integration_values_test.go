@@ -39,7 +39,10 @@ func TestTheIntegrationSuitesValuesRenderTheInfrastructureChart(t *testing.T) {
 	for _, want := range []string{
 		"kind: Cluster",
 		"account: \"" + c.Namespace + "\"",
-		"name: " + c.Release + "-pg-runtime",
+		// The release is "example" in this helper: the Issuer the database
+		// release is pointed at is <release>-pg-client.
+		"name: example-pg-client\n",
+		"- hostssl all all all cert",
 		"- \"" + c.Namespace + "-" + c.Release + ".redirect\"",
 	} {
 		if !strings.Contains(out, want) {

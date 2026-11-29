@@ -6,6 +6,34 @@ subjects under them are the GitHub Release's own list.
 
 ## Unreleased
 
+### Added
+
+- **The shared PostgreSQL clusters' interface** (`charts/url-shortener`,
+  `charts/url-shortener-infra`; truvity/arch D-1680, D-1793, D-1795). With
+  `postgres.host` set (the platform's explicit interface
+  `postgres: {host, database, ownerSecret, appSecret, serverCASecret}`,
+  truvity/kernel#4998), `url-shortener-infra` renders no Cluster and no role,
+  and refuses a `cnpg-database` role entry beside the platform's database
+  release; `redirect` and `urls` sign in as `<database>_app` and the migration
+  Job as `<database>_owner`, each with its role's client certificate and no
+  password, and the migration grants `_app` its schema rights. Without
+  `postgres.host` both charts render what they did (the goldens are unchanged).
+- **A test install's Cluster can bring its own client CA** (`postgres.clientCA`
+  in `url-shortener-infra`): the namespaced Issuer `<release>-pg-client`, a
+  replication certificate, certificate-only `pg_hba` and a placeholder initdb
+  database, so a CI run installs the platform's database release
+  (`cnpg-database` 2.43.0) into it. The integration suite now installs
+  `-infra`, then `<release>-db`, then the application, and tears down in
+  reverse.
+
+### Moving an install's data
+
+Devel starts with an EMPTY database on the shared cluster (no copy). On stage
+and prod, once, in each environment's window: `pg_dump --format=custom
+--no-owner --no-privileges` of the old database, `pg_restore` as
+`url_shortener_primary_owner` into `url_shortener_primary` in `primary-pg`,
+then the migration Job re-applies the grants and reports the schema up to date.
+
 ## v1.56.1
 
 ### Fixed

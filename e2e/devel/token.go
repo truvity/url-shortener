@@ -2,11 +2,9 @@ package devel
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"os"
 	"os/exec"
 	"strings"
@@ -128,23 +126,6 @@ func tokenExpiry(token string) (time.Time, error) {
 	}
 
 	return time.Unix(int64(claims.Exp), 0), nil
-}
-
-func randomPassword() (string, error) {
-	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-
-	out := make([]byte, 32)
-
-	for i := range out {
-		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(alphabet))))
-		if err != nil {
-			return "", err
-		}
-
-		out[i] = alphabet[n.Int64()]
-	}
-
-	return string(out), nil
 }
 
 // NewTestTokenSource is a TokenSource over a function and a clock, for the

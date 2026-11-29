@@ -53,6 +53,24 @@ lifetime without a restart. See dbPasswordVolume.
 */}}
 {{- define "url-shortener.dbEnv" -}}
 {{- $root := .root -}}
+{{- if include "url-shortener.pgShared" $root -}}
+- name: PGHOST
+  value: {{ $root.Values.postgres.host | quote }}
+- name: PGPORT
+  value: "5432"
+- name: PGDATABASE
+  value: {{ $root.Values.postgres.database | quote }}
+- name: PGUSER
+  value: {{ include "url-shortener.pgSharedRole" (dict "root" $root "owner" (eq .component "migrate")) | quote }}
+- name: PGSSLMODE
+  value: verify-full
+- name: PGSSLROOTCERT
+  value: {{ include "url-shortener.dbCAMountPath" $root }}/ca.crt
+- name: PGSSLCERT
+  value: {{ include "url-shortener.dbClientMountPath" $root }}/tls.crt
+- name: PGSSLKEY
+  value: {{ include "url-shortener.dbClientMountPath" $root }}/tls.key
+{{- else -}}
 - name: PGHOST
   value: {{ include "url-shortener.dbHost" $root | quote }}
 - name: PGPORT
@@ -67,8 +85,84 @@ lifetime without a restart. See dbPasswordVolume.
   value: {{ include "url-shortener.dbCAMountPath" $root }}/{{ $root.Values.database.tls.rootCA.key | default "ca-certificates.crt" }}
 - name: CNPG_CLIENT_PASSWORD_FILE
   value: {{ include "url-shortener.dbPasswordMountPath" $root }}/password
+{{- end }}
 - name: PGAPPNAME
   value: {{ printf "%s-%s" (include "url-shortener.name" $root) .component | quote }}
+{{- end -}}
+
+{{/*
+pgShared is non-empty when the release's database sits in its namespace's
+shared cluster (truvity/arch D-1680): the platform hands the explicit
+interface postgres.{host, database, ownerSecret, appSecret, serverCASecret}
+(arch D-1795) of its database release (cnpg-database, arch D-1793), which
+owns the database and its roles (arch SEC-67). The services then sign in as
+<database>_app and the migration as <database>_owner, each with its role's
+client certificate and no password, and verify the server against
+<serverCASecret> key ca.crt. Every database.* connection key is then not read.
+*/}}
+{{- define "url-shortener.pgShared" -}}
+{{- dig "host" "" (.Values.postgres | default dict) -}}
+{{- end -}}
+
+{{/*
+pgSharedRole: <database>_owner for the migration, <database>_app for the
+services (cnpg-database's slot names). Takes (dict "root" $ "owner" bool).
+*/}}
+{{- define "url-shortener.pgSharedRole" -}}
+{{- $db := required "postgres.database is the database of the release on the shared cluster" .root.Values.postgres.database -}}
+{{- printf "%s_%s" $db (ternary "owner" "app" (eq .owner true)) -}}
+{{- end -}}
+
+{{/*
+pgSharedClientSecret: the client certificate Secret of that role. The owner's
+is mounted by the migration Job alone.
+*/}}
+{{- define "url-shortener.pgSharedClientSecret" -}}
+{{- if eq .owner true -}}
+{{- required "postgres.ownerSecret is the owner role's client certificate Secret" .root.Values.postgres.ownerSecret -}}
+{{- else -}}
+{{- required "postgres.appSecret is the app role's client certificate Secret" .root.Values.postgres.appSecret -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+dbClientMountPath: where a role's client certificate and key are mounted on
+the shared cluster, as a DIRECTORY (never a subPath, so a renewed certificate
+reaches the next connection).
+*/}}
+{{- define "url-shortener.dbClientMountPath" -}}
+/etc/url-shortener-pg-client
+{{- end -}}
+
+{{/*
+dbCredVolume and dbCredMount: the credential a pod signs in with. On the
+shared cluster, the role's client certificate; otherwise the role's password
+(dbPasswordVolume). Takes (dict "root" $ "owner" bool "role" <role block>).
+*/}}
+{{- define "url-shortener.dbCredVolume" -}}
+{{- if include "url-shortener.pgShared" .root -}}
+- name: database-client
+  secret:
+    secretName: {{ include "url-shortener.pgSharedClientSecret" . }}
+    defaultMode: 0440
+    items:
+      - key: tls.crt
+        path: tls.crt
+      - key: tls.key
+        path: tls.key
+{{- else -}}
+{{- include "url-shortener.dbPasswordVolume" .role -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "url-shortener.dbCredMount" -}}
+{{- if include "url-shortener.pgShared" . -}}
+- name: database-client
+  mountPath: {{ include "url-shortener.dbClientMountPath" . }}
+  readOnly: true
+{{- else -}}
+{{- include "url-shortener.dbPasswordMount" . -}}
+{{- end -}}
 {{- end -}}
 
 {{/*
@@ -124,10 +218,19 @@ reason as the root: a rotated Secret reaches a running pod.
 {{- end -}}
 
 {{- define "url-shortener.dbCAVolume" -}}
+{{- if include "url-shortener.pgShared" . -}}
+- name: database-ca
+  secret:
+    secretName: {{ required "postgres.serverCASecret is the Secret of the shared cluster's server CA" .Values.postgres.serverCASecret }}
+    items:
+      - key: ca.crt
+        path: ca.crt
+{{- else -}}
 {{- $_ := include "url-shortener.dbTLSMode" . -}}
 - name: database-ca
   configMap:
     name: {{ .Values.database.tls.rootCA.configMapName }}
+{{- end -}}
 {{- end -}}
 
 {{- define "url-shortener.dbCAMount" -}}
@@ -515,6 +618,9 @@ deprecated spelling of the same thing and is read only when `migration` leaves
 the key unset. Renders JSON: role, passwordSecret, passwordKey.
 */}}
 {{- define "url-shortener.migrationDatabase" -}}
+{{- if include "url-shortener.pgShared" . -}}
+{{- dict "role" (include "url-shortener.pgSharedRole" (dict "root" . "owner" true)) | toJson -}}
+{{- else -}}
 {{- $m := .Values.database.migration | default dict -}}
 {{- $o := .Values.database.owner | default dict -}}
 {{- $secret := $m.passwordSecret | default $o.passwordSecret -}}
@@ -522,6 +628,7 @@ the key unset. Renders JSON: role, passwordSecret, passwordKey.
 {{- fail "database.migration.passwordSecret is required: the Secret holding the owner's password, mounted by the migration Job alone" -}}
 {{- end -}}
 {{- dict "role" ($m.role | default $o.role | default "url_shortener_owner") "passwordSecret" $secret "passwordKey" ($m.passwordKey | default $o.passwordKey | default "password") | toJson -}}
+{{- end -}}
 {{- end -}}
 
 {{/*
