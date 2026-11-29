@@ -146,7 +146,7 @@
         },
         "clientCA": {
           "type": "boolean",
-          "description": "A TEST install only (exception ci-own-cnpg-cluster, until test-pg, INF-2194): this chart's own Cluster verifies its clients against a CA of its own and admits client certificates only, so the run's database release (cnpg-database, slot mode) issues the roles' certificates from the namespaced Issuer <release>-pg-client. The Cluster declares no managed role and its initdb database is a placeholder (arch D-1773)."
+          "description": "A TEST install only (exception ci-own-cnpg-cluster, until test-pg): this chart's own Cluster verifies its clients against a CA of its own and admits client certificates only, so the run's database release (cnpg-database, slot mode) issues the roles' certificates from the namespaced Issuer <release>-pg-client. The Cluster declares no managed role and its initdb database is a placeholder (arch D-1773)."
         },
         "annotations": {
           "type": "object",
