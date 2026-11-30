@@ -67,6 +67,9 @@ tls: Tls?
 
 podSecurity: PodSecurity?
 
+/// Usage metering and security records for audit's writer. Off by default, and forced off in a namespace named ci-*, emp-* or *-test.
+audit: Audit?
+
 /// An always-on synthetic prober against this release's urls and redirect Services. Off by default. It follows this release's tls and otel, and takes no Kubernetes API access.
 prober: Prober
 
@@ -688,4 +691,44 @@ class Otel {
 
 output {
   value = Check.checked(module)
+}
+
+class AuditNats {
+  /// Empty is events.url.
+  url: String = ""
+
+  /// Empty is events.auth.audience.
+  audience: String = ""
+
+  @A.Range { min = 600 }
+  expirationSeconds: V.PositiveInt = 3600
+}
+
+class AuditSample {
+  schedule: V.NonEmptyString = "5 * * * *"
+
+  /// Passed to Kubernetes verbatim.
+  resources: V.OpenObject = new Dynamic {
+    requests { cpu = "10m"; memory = "32Mi" }
+    limits { memory = "128Mi" }
+  }
+}
+
+/// Usage metering and security records for audit's writer. Off by default, and forced off in a namespace named ci-*, emp-* or *-test.
+class Audit {
+  enabled: Boolean = false
+
+  /// customer_id of every usage event. Required when enabled.
+  customer: String = ""
+
+  /// metadata.log_name of every record. Empty is the release's namespace.
+  scope: String = ""
+
+  stream: V.NonEmptyString = "url-shortener-audit"
+
+  subject: V.NonEmptyString = "url-shortener.audit.url-shortener"
+
+  nats: AuditNats?
+
+  sample: AuditSample?
 }

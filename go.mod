@@ -13,6 +13,10 @@ require (
 	github.com/nats-io/nats.go v1.56.0
 	github.com/neilotoole/slogt/v2 v2.0.0
 	github.com/stretchr/testify v1.12.1
+	github.com/truvity/atoom/common v0.12.0
+	github.com/truvity/atoom/transport v0.12.0
+	github.com/truvity/atoom/transport/nats v0.12.0
+	github.com/truvity/audit/emitter v0.22.0
 	github.com/truvity/cnpg/v2 v2.43.1
 	github.com/truvity/policy v1.54.2
 	go.opentelemetry.io/otel v1.47.0
@@ -53,6 +57,7 @@ require (
 	github.com/gofiber/schema v1.9.5 // indirect
 	github.com/gofiber/utils/v2 v2.6.5 // indirect
 	github.com/google/uuid v1.6.0 // indirect
+	github.com/gowebpki/jcs v1.0.2 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
@@ -77,6 +82,7 @@ require (
 	github.com/prometheus/procfs v0.21.1 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
 	github.com/tinylib/msgp v1.6.5 // indirect
+	github.com/truvity/atoom/socket v0.12.0 // indirect
 	github.com/truvity/ocictl v0.12.0 // indirect
 	github.com/urfave/cli/v3 v3.11.0 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect

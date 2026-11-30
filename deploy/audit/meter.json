@@ -1,0 +1,27 @@
+{
+  "url-shortener.links.created": {
+    "name": "url-shortener.links.created",
+    "unit": "links",
+    "kind": "count",
+    "outcomes": [
+      "success"
+    ]
+  },
+  "url-shortener.links.stored": {
+    "name": "url-shortener.links.stored",
+    "unit": "links",
+    "kind": "gauge",
+    "combine": "max",
+    "outcomes": [
+      "success"
+    ]
+  },
+  "url-shortener.redirects.served": {
+    "name": "url-shortener.redirects.served",
+    "unit": "redirects",
+    "kind": "count",
+    "outcomes": [
+      "success"
+    ]
+  }
+}

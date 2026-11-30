@@ -643,3 +643,80 @@ every component's, so an allow-list can name it alone.
 {{- define "url-shortener.proberServiceAccountName" -}}
 {{- .Values.prober.serviceAccount.name | default (include "url-shortener.proberName" .) -}}
 {{- end -}}
+
+{{/*
+Whether this release sends audit records: `audit.enabled`, and not in an
+ephemeral lane (a namespace named ci-* or emp-*) or a test namespace (one
+named *-test), whatever the values say. Off renders nothing of audit at all,
+so the render is what it was before the block existed.
+
+On, what audit needs is refused here rather than at start-up: the customer
+(no default: an install names its own), a broker audience to mint the token
+for, and, while the prober runs, a transport identity on both components it
+calls. The prober is never metered, and the only way a component tells its
+calls apart is the identity the transport names.
+
+Renders "yes" or nothing.
+*/}}
+{{- define "url-shortener.auditOn" -}}
+{{- $a := .Values.audit | default dict -}}
+{{- $ns := .Release.Namespace -}}
+{{- if and $a.enabled (not (hasPrefix "ci-" $ns)) (not (hasPrefix "emp-" $ns)) (not (hasSuffix "-test" $ns)) -}}
+{{- if not $a.customer -}}
+{{- fail "audit.customer is required when audit.enabled: it is customer_id of every usage event, and an install names its own" -}}
+{{- end -}}
+{{- if not (include "url-shortener.auditAudience" .) -}}
+{{- fail "audit.nats.audience (or events.auth.audience) is required when audit.enabled: the audit connection authenticates with a projected ServiceAccount token for it" -}}
+{{- end -}}
+{{- if .Values.prober.enabled -}}
+{{- range $c := list "urls" "redirect" -}}
+{{- if eq (include "url-shortener.tlsMode" (dict "root" $ "component" $c)) "off" -}}
+{{- fail (printf "audit.enabled with prober.enabled needs the transport on for %s (tls.mode permissive or strict): the prober is never metered, and without an identity its calls cannot be told apart. Turn the prober off, or audit off" $c) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+yes
+{{- end -}}
+{{- end -}}
+
+{{- define "url-shortener.auditAudience" -}}
+{{- (.Values.audit.nats | default dict).audience | default .Values.events.auth.audience -}}
+{{- end -}}
+
+{{/*
+The `audit` block of `urls` and `redirect`, exactly as their schemas describe
+it. Returns JSON, `null` while audit is off.
+*/}}
+{{- define "url-shortener.auditConfig" -}}
+{{- if include "url-shortener.auditOn" . -}}
+{{- $a := .Values.audit -}}
+{{- $nats := dict "url" ((($a.nats | default dict).url) | default .Values.events.url) "tokenFile" "/var/run/audit/token" -}}
+{{- $cfg := dict "enabled" true "nats" $nats "stream" $a.stream "subject" $a.subject "customer" $a.customer "scope" ($a.scope | default .Release.Namespace) -}}
+{{- if .Values.prober.enabled -}}
+{{- $_ := set $cfg "prober" (dict "namespace" .Release.Namespace "serviceAccount" (include "url-shortener.proberServiceAccountName" .)) -}}
+{{- end -}}
+{{- toJson $cfg -}}
+{{- else -}}
+null
+{{- end -}}
+{{- end -}}
+
+{{- define "url-shortener.auditTokenVolume" -}}
+{{- if include "url-shortener.auditOn" . -}}
+- name: audit-token
+  projected:
+    sources:
+      - serviceAccountToken:
+          audience: {{ include "url-shortener.auditAudience" . | quote }}
+          expirationSeconds: {{ (.Values.audit.nats | default dict).expirationSeconds | default 3600 }}
+          path: token
+{{- end }}
+{{- end -}}
+
+{{- define "url-shortener.auditTokenMount" -}}
+{{- if include "url-shortener.auditOn" . -}}
+- name: audit-token
+  mountPath: /var/run/audit
+  readOnly: true
+{{- end }}
+{{- end -}}

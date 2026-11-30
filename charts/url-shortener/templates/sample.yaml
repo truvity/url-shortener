@@ -1,0 +1,73 @@
+{{- if not (include "url-shortener.alertsRemote" .) -}}
+{{- if include "url-shortener.auditOn" . }}
+{{/*
+The hourly sample of the links stored (url-shortener.links.stored, a gauge
+combined by max): `urls sample` counts the links live and unexpired at its
+time and sends one record with the required call. Rendered ONLY while audit is
+on (url-shortener.auditOn); off, this file renders nothing.
+
+At minute 5, and `Forbid`: a run still going when the next is due is the one
+that counts, and a doubled run would send the same sample, which `max` makes
+harmless. A run that fails leaves its hour without a sample; nothing is
+back-filled.
+
+It is `urls`, the owner of the tables, run as a job: its image, its
+configuration file (the ConfigMap components.yaml renders), its account and
+its database role, so the sample needs no grant of its own.
+*/}}
+{{- $all := include "url-shortener.components" . | fromJson }}
+{{- $urls := get $all "urls" }}
+{{- $spec := dict "context" $ "name" "urls" "platform" $urls.platform "config" $urls.config }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "url-shortener.name" . }}-sample
+  labels:
+    {{- include "url-shortener.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sample
+spec:
+  schedule: {{ .Values.audit.sample.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            {{- include "url-shortener.labels" . | nindent 12 }}
+            app.kubernetes.io/component: sample
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "url-shortener.componentServiceAccountName" (dict "root" $ "component" "urls") }}
+          {{- include "service-lib.podSecurityContext" $spec | nindent 10 }}
+          containers:
+            - name: sample
+              image: {{ include "service-lib.image" $spec }}
+              imagePullPolicy: {{ .Values.pullPolicy }}
+              {{- include "service-lib.containerSecurityContext" $spec | nindent 14 }}
+              args: ["sample", "-config", {{ include "service-lib.configPath" $spec | quote }}]
+              env:
+                {{- include "service-lib.telemetryEnv" $spec | nindent 16 }}
+                {{- with $urls.platform.env }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+              volumeMounts:
+                - name: config
+                  mountPath: {{ include "service-lib.configMountPath" $spec }}
+                  readOnly: true
+                {{- with $urls.platform.volumeMounts }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+              resources: {{- toYaml .Values.audit.sample.resources | nindent 16 }}
+          volumes:
+            - name: config
+              configMap:
+                name: {{ include "service-lib.fullname" $spec }}-config
+            {{- with $urls.platform.volumes }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+{{- end }}
+{{- end }}

@@ -61,7 +61,27 @@ type fakeConn struct{ d *fakeDriver }
 
 func (*fakeConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("not used") }
 func (*fakeConn) Close() error                        { return nil }
-func (*fakeConn) Begin() (driver.Tx, error)           { return nil, errors.New("not used") }
+
+// Begin opens a transaction the script sees as BEGIN, and its end as COMMIT
+// or ROLLBACK, so a test can tell what was committed.
+func (c *fakeConn) Begin() (driver.Tx, error) {
+	if _, _, err := c.d.answer("BEGIN"); err != nil {
+		return nil, err
+	}
+	return fakeTx{c.d}, nil
+}
+
+type fakeTx struct{ d *fakeDriver }
+
+func (t fakeTx) Commit() error {
+	_, _, err := t.d.answer("COMMIT")
+	return err
+}
+
+func (t fakeTx) Rollback() error {
+	_, _, err := t.d.answer("ROLLBACK")
+	return err
+}
 
 func (c *fakeConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
 	_, affected, err := c.d.answer(query)
