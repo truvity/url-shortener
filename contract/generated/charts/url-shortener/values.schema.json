@@ -1292,6 +1292,82 @@
         }
       }
     },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "customer": {
+          "type": "string",
+          "description": "customer_id of every usage event. Required when enabled.",
+          "default": ""
+        },
+        "scope": {
+          "type": "string",
+          "description": "metadata.log_name of every record: the scope of the audit writer's AuditLog. Required when enabled.",
+          "default": ""
+        },
+        "stream": {
+          "type": "string",
+          "minLength": 1,
+          "default": "url-shortener-audit"
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "default": "url-shortener.audit.url-shortener"
+        },
+        "nats": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "Empty is events.url.",
+              "default": ""
+            },
+            "audience": {
+              "type": "string",
+              "description": "Empty is events.auth.audience.",
+              "default": ""
+            },
+            "expirationSeconds": {
+              "type": "integer",
+              "minimum": 600,
+              "default": 3600
+            }
+          }
+        },
+        "sample": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "schedule": {
+              "type": "string",
+              "minLength": 1,
+              "default": "5 * * * *"
+            },
+            "resources": {
+              "type": "object",
+              "description": "Passed to Kubernetes verbatim.",
+              "default": {
+                "requests": {
+                  "cpu": "10m",
+                  "memory": "32Mi"
+                },
+                "limits": {
+                  "memory": "128Mi"
+                }
+              }
+            }
+          }
+        }
+      },
+      "description": "Usage metering and security records for audit's writer. Off by default, and forced off in a namespace named ci-*, emp-* or *-test."
+    },
     "prober": {
       "type": "object",
       "additionalProperties": false,

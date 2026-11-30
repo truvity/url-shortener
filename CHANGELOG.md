@@ -4,6 +4,42 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## Unreleased
+
+### Added
+
+- **Usage metering and security records for audit's writer, off by default**
+  (`audit` in `charts/url-shortener`, and in the `urls` and `redirect`
+  configuration). On, `urls` and `redirect` send their records through
+  truvity/audit's emitter (`github.com/truvity/audit/emitter` 0.22.0) over
+  atoom's `transport/nats` 0.12.0 in the process, to the stream
+  `url-shortener-audit`, subject `url-shortener.audit.url-shortener` (both
+  values). The action table is `internal/audit/actions.yaml`:
+  `url-shortener.link.create` (metered `url-shortener.links.created` when a row
+  is written, not on a reuse), `url-shortener.link.redirect` (metered
+  `url-shortener.redirects.served` on a 302, not on a 404),
+  `url-shortener.link.update`, `.delete` and `.restore` (records only), and
+  `url-shortener.usage.sample` (the gauge `url-shortener.links.stored`, the
+  links live and unexpired, sent by the hourly CronJob `urls sample` at minute
+  5). A metered call fails when its record is not made durable: a create
+  answers Unavailable (insert, emit, commit) and a redirect 503. The prober is
+  recorded and never metered, and audit with the prober needs the transport on
+  for both components it calls. `audit.customer` and `audit.scope` (the
+  writer's `AuditLog` scope) have no default and are required when enabled.
+  With audit on, `redirect` is not ready while its audit connection is down,
+  so an instance that could only answer 503 leaves the Service. Audit is
+  forced off in a namespace named `ci-*`, `emp-*` or `*-test`, and off renders
+  byte for byte what the chart rendered before.
+- **The prober's links expire ten minutes after it creates them**, so the
+  links stored (live and unexpired) drop them within one hourly sample: the
+  prober is never metered, its links included.
+- **`urls catalogue [--release V] [--meters]`** prints the payload of the
+  project's `AuditCatalogue` (with `action_meters`) or of its `Meter`
+  document; the committed `deploy/audit/audit-catalogue.json` and
+  `deploy/audit/meter.json` are held to the table by `just check-catalogue`
+  in `drift`. Both are unsigned: the owner signs them before a writer reads
+  them.
+
 ## v1.58.0
 
 ### Fixed

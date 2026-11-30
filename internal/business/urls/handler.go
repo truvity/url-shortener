@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"gorm.io/gorm"
 
+	"github.com/truvity/url-shortener/internal/audit"
 	"github.com/truvity/url-shortener/internal/business/store"
 	v1 "github.com/truvity/url-shortener/internal/gen/urlshortener/v1"
 )
@@ -35,11 +36,26 @@ type Handler struct {
 	store   *store.Client
 	version func() (string, string)
 	name    string
+	// audit sends the records of creates and edits; nil sends none.
+	audit *audit.Auditor
 }
 
 // New returns a handler over an established store client.
 func New(log *slog.Logger, client *store.Client, name string, version func() (string, string)) *Handler {
 	return &Handler{log: log, store: client, name: name, version: version}
+}
+
+// WithAudit returns the handler sending its records through a; nil (audit
+// off) sends none.
+func (h *Handler) WithAudit(a *audit.Auditor) *Handler {
+	h.audit = a
+	return h
+}
+
+// unavailable is what a caller is told when the record a call depends on
+// could not be made durable: nothing was done, and a retry may succeed.
+func unavailable(err error) error {
+	return connect.NewError(connect.CodeUnavailable, errors.New("the audit record could not be written; nothing was changed"))
 }
 
 // GetVersion answers what this process is.
@@ -56,17 +72,43 @@ func (h *Handler) GetVersion(
 }
 
 // Create records a new short URL.
+//
+// Audited as url-shortener.link.create. A row written is metered
+// (url-shortener.links.created) in the transaction that wrote it: insert,
+// emit, commit, so a link whose record was not made durable is not created
+// and the caller is told Unavailable. A reuse of the row already there is
+// recorded with `reused` and no usage, and a refusal with its code and no
+// usage.
 func (h *Handler) Create(
 	ctx context.Context,
 	req *connect.Request[v1.CreateRequest],
+) (*connect.Response[v1.CreateResponse], error) {
+	key := req.Msg.GetKey()
+	res, err := h.create(ctx, req, &key)
+	if err != nil {
+		if errors.Is(err, audit.ErrUnavailable) {
+			h.log.ErrorContext(ctx, "create refused: the audit record was not made durable", slog.String("error", err.Error()))
+			return nil, unavailable(err)
+		}
+		h.audit.LinkCreateRefused(ctx, key, err)
+		return nil, err
+	}
+	return res, nil
+}
+
+// create is Create's work. key is the key the call is about, for its record:
+// the one asked for, then the one drawn or found.
+func (h *Handler) create(
+	ctx context.Context,
+	req *connect.Request[v1.CreateRequest],
+	key *string,
 ) (*connect.Response[v1.CreateResponse], error) {
 	if req.Msg.GetLongUrl() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("long_url is required"))
 	}
 
-	key := req.Msg.GetKey()
-	if key != "" {
-		if err := validKey(key); err != nil {
+	if *key != "" {
+		if err := validKey(*key); err != nil {
 			return nil, err
 		}
 	}
@@ -85,37 +127,57 @@ func (h *Handler) Create(
 		return nil, storeError("look up the URL", err)
 	}
 	var owner *store.URLInfo
-	if key != "" && byURL == nil {
-		owner, err = h.store.GetURL(ctx, key)
+	if *key != "" && byURL == nil {
+		owner, err = h.store.GetURL(ctx, *key)
 		if err != nil {
 			return nil, storeError("look up the key", err)
 		}
 	}
-	reuse, err := decideCreate(key, byURL, owner)
+	reuse, err := decideCreate(*key, byURL, owner)
 	if err != nil {
 		return nil, err
 	}
 	if reuse != nil {
+		*key = reuse.URLKey
+		if err := h.audit.LinkReused(ctx, reuse.URLKey); err != nil {
+			return nil, err
+		}
 		return h.getResponse(ctx, reuse.URLKey, func(url *v1.Url) *connect.Response[v1.CreateResponse] {
 			return connect.NewResponse(&v1.CreateResponse{Url: url})
 		})
 	}
 
-	if key == "" {
+	if *key == "" {
 		// Optional means the CALLER may omit it, not that the column
 		// accepts nothing -- something still has to choose one.
 		generated, err := h.generateKey(ctx)
 		if err != nil {
 			return nil, err
 		}
-		key = generated
+		*key = generated
 	}
 
+	// Insert, emit, commit: the record of a row written is sent with the
+	// required call inside the transaction, and a failure rolls the row back.
 	expires := optionalTime(req.Msg.GetExpiresAt())
-	if err := h.store.PutURL(ctx, key, req.Msg.GetLongUrl(), expires); err != nil {
+	created := *key
+	inserted, err := h.store.PutURLThen(ctx, created, req.Msg.GetLongUrl(), expires, func(ctx context.Context) error {
+		return h.audit.LinkCreated(ctx, created)
+	})
+	if err != nil {
+		if errors.Is(err, audit.ErrUnavailable) {
+			return nil, err
+		}
 		return nil, storeError("create", err)
 	}
-	return h.getResponse(ctx, key, func(url *v1.Url) *connect.Response[v1.CreateResponse] {
+	if !inserted {
+		// The URL was written by another call between the look above and
+		// this insert: the same link, and no row of this call's.
+		if err := h.audit.LinkReused(ctx, created); err != nil {
+			return nil, err
+		}
+	}
+	return h.getResponse(ctx, created, func(url *v1.Url) *connect.Response[v1.CreateResponse] {
 		return connect.NewResponse(&v1.CreateResponse{Url: url})
 	})
 }
@@ -277,7 +339,8 @@ func (h *Handler) List(
 func (h *Handler) Update(
 	ctx context.Context,
 	req *connect.Request[v1.UpdateRequest],
-) (*connect.Response[v1.UpdateResponse], error) {
+) (res *connect.Response[v1.UpdateResponse], err error) {
+	defer func() { h.audit.LinkEdited(ctx, audit.ActionLinkUpdate, req.Msg.GetKey(), err) }()
 	if err := validKey(req.Msg.GetKey()); err != nil {
 		return nil, err
 	}
@@ -305,7 +368,8 @@ func (h *Handler) Update(
 func (h *Handler) Delete(
 	ctx context.Context,
 	req *connect.Request[v1.DeleteRequest],
-) (*connect.Response[v1.DeleteResponse], error) {
+) (res *connect.Response[v1.DeleteResponse], err error) {
+	defer func() { h.audit.LinkEdited(ctx, audit.ActionLinkDelete, req.Msg.GetKey(), err) }()
 	if err := validKey(req.Msg.GetKey()); err != nil {
 		return nil, err
 	}
@@ -319,7 +383,8 @@ func (h *Handler) Delete(
 func (h *Handler) Restore(
 	ctx context.Context,
 	req *connect.Request[v1.RestoreRequest],
-) (*connect.Response[v1.RestoreResponse], error) {
+) (res *connect.Response[v1.RestoreResponse], err error) {
+	defer func() { h.audit.LinkEdited(ctx, audit.ActionLinkRestore, req.Msg.GetKey(), err) }()
 	if err := validKey(req.Msg.GetKey()); err != nil {
 		return nil, err
 	}

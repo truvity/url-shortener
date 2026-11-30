@@ -10,6 +10,11 @@
 // second network hop on it is not worth what it buys. RPC for a boundary of
 // ownership, events for fan-out, a direct read only where latency justifies
 // a second reader — all three are in this example on purpose.
+//
+// Two subcommands run the same binary as a job rather than a service:
+//
+//	urls catalogue [--release V] [--meters]   print the audit catalogue (or the Meter document) of the action table
+//	urls sample -config FILE                  send one sample of the links stored (the hourly CronJob)
 package main
 
 import (
@@ -17,6 +22,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -33,6 +39,7 @@ import (
 	policytelemetry "github.com/truvity/policy/telemetry"
 	"github.com/truvity/policy/transport"
 
+	"github.com/truvity/url-shortener/internal/audit"
 	"github.com/truvity/url-shortener/internal/business/store"
 	"github.com/truvity/url-shortener/internal/business/urls"
 	"github.com/truvity/url-shortener/internal/config"
@@ -43,6 +50,22 @@ import (
 const component = "urls"
 
 func main() {
+	if len(os.Args) > 1 {
+		var err error
+		switch os.Args[1] {
+		case "catalogue":
+			err = catalogue(os.Args[2:], os.Stdout)
+		case "sample":
+			err = sample(os.Args[2:])
+		default:
+			err = run()
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err.Error())
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())
 		os.Exit(1)
@@ -137,20 +160,31 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("build the store client: %w", err)
 	}
-	handler := urls.New(log, storeClient, component, runtime.Version)
-
 	identity, err := transport.Load(cfg.TLS, log)
 	if err != nil {
 		return fmt.Errorf("transport identity: %w", err)
 	}
 
+	// Off unless the configuration enables it: then a create that is not
+	// recorded is not made.
+	auditor, stopAudit, err := audit.Open(cfg.Audit, component, version, identity, log)
+	if err != nil {
+		return err
+	}
+	defer stopAudit()
+
+	handler := urls.New(log, storeClient, component, runtime.Version).WithAudit(auditor)
+
 	// ONE handler, serving Connect, gRPC and gRPC-Web. That is the whole
 	// reason for choosing this shape over a bare gRPC server: a browser and
 	// a Go client and a curl all reach the same methods, and a unary call is
 	// a plain POST with a JSON body that a person can type.
-	mux := http.NewServeMux()
-	mux.Handle(urlshortenerv1connect.NewUrlsServiceHandler(handler, connectOptions(log)...))
-	mux.Handle(urlshortenerv1connect.NewMetaServiceHandler(handler, connectOptions(log)...))
+	routes := http.NewServeMux()
+	routes.Handle(urlshortenerv1connect.NewUrlsServiceHandler(handler, connectOptions(log)...))
+	routes.Handle(urlshortenerv1connect.NewMetaServiceHandler(handler, connectOptions(log)...))
+	// Every call carries its caller as the transport named it, for its
+	// record: the prober's account is recorded and never metered.
+	mux := audit.Middleware(cfg.Audit.Prober, routes)
 
 	// HTTP/2 WITHOUT TLS, alongside HTTP/1.1. A gRPC client in the cluster
 	// needs HTTP/2, and with `tls.mode: off` there is no TLS to negotiate it
@@ -306,4 +340,90 @@ func startupError(ctx context.Context, err error) error {
 		return nil
 	}
 	return err
+}
+
+// catalogue prints the payload of url-shortener's AuditCatalogue for a release (by default this binary's own), or with
+// --meters the payload of its Meter document. Both are made from the action table compiled into the binary, and both are
+// signed by the owner before a writer reads them.
+func catalogue(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("catalogue", flag.ContinueOnError)
+	version, _ := runtime.Version()
+	release := fs.String("release", audit.Release(version), "the release the catalogue covers, a semantic version")
+	meters := fs.Bool("meters", false, "print the Meter document instead of the catalogue")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var b []byte
+	var err error
+	if *meters {
+		b, err = audit.Meters()
+	} else {
+		b, err = audit.Catalogue(*release)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(b)
+	return err
+}
+
+// sample sends one sample of the links stored (url-shortener.links.stored): the links live and unexpired now. It runs once and
+// exits, as the hourly CronJob; a run that fails leaves its hour without a sample, which is not back-filled.
+func sample(args []string) error {
+	fs := flag.NewFlagSet("sample", flag.ContinueOnError)
+	path := fs.String("config", os.Getenv("CONFIG_FILE"), "path to the configuration file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *path == "" {
+		return errors.New("no configuration file: pass -config or set CONFIG_FILE")
+	}
+	cfg, err := config.LoadUrls(*path)
+	if err != nil {
+		return err
+	}
+	if !cfg.Audit.Enabled {
+		return errors.New("audit is not enabled: a sample has nowhere to go")
+	}
+	log := runtime.Logger(cfg.Log.Level)
+	version, _ := runtime.Version()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	dbConfig, err := runtime.DatabaseConfig(os.Getenv)
+	if err != nil {
+		return err
+	}
+	db, closeDB, err := runtime.OpenDatabase(ctx, log, dbConfig)
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+	storeClient, err := store.NewClient(ctx, log, db.Gorm, db.Do)
+	if err != nil {
+		return fmt.Errorf("build the store client: %w", err)
+	}
+	// The job serves nothing, so its workload identity is loaded only when
+	// the audit connection presents it; the CronJob mounts none otherwise.
+	var identity *transport.Identity
+	if cfg.Audit.NATS.TLS.CAFile != "" {
+		if identity, err = transport.Load(cfg.TLS, log); err != nil {
+			return fmt.Errorf("transport identity: %w", err)
+		}
+	}
+	auditor, stopAudit, err := audit.Open(cfg.Audit, component, version, identity, log)
+	if err != nil {
+		return err
+	}
+	defer stopAudit()
+
+	links, err := storeClient.CountStoredLinks(ctx, time.Now())
+	if err != nil {
+		return err
+	}
+	if err := auditor.Sampled(ctx, links); err != nil {
+		return err
+	}
+	log.InfoContext(ctx, "sampled the links stored", slog.Int64("links", links))
+	return nil
 }

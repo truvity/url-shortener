@@ -29,6 +29,7 @@ import (
 	policytelemetry "github.com/truvity/policy/telemetry"
 
 	"github.com/truvity/url-shortener/internal/api"
+	"github.com/truvity/url-shortener/internal/audit"
 	"github.com/truvity/url-shortener/internal/business/redirect"
 	"github.com/truvity/url-shortener/internal/business/store"
 	"github.com/truvity/url-shortener/internal/config"
@@ -106,8 +107,9 @@ func run() error {
 	// process that is doing exactly what it should. Exiting here instead is
 	// what turned a one-minute database reload into a crash loop.
 	var (
-		pool   atomic.Pointer[runtime.Database]
-		stream atomic.Pointer[nats.Conn]
+		pool     atomic.Pointer[runtime.Database]
+		stream   atomic.Pointer[nats.Conn]
+		auditing atomic.Pointer[audit.Auditor]
 	)
 	probes := runtime.Probes(cfg.Probes.Address, func(ctx context.Context) error {
 		db := pool.Load()
@@ -119,6 +121,17 @@ func run() error {
 		}
 		if nc := stream.Load(); nc == nil || !nc.IsConnected() {
 			return errors.New("not connected to the event stream")
+		}
+		// With audit on, an instance whose audit connection is down could
+		// only answer 503: it leaves the Service until the connection is back.
+		if cfg.Audit.Enabled {
+			a := auditing.Load()
+			if a == nil {
+				return errors.New("audit: not connected yet")
+			}
+			if err := a.Ready(); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -166,16 +179,32 @@ func run() error {
 		return fmt.Errorf("build the store client: %w", err)
 	}
 
+	// Off unless the configuration enables it: then a redirect that is not
+	// recorded is not served (503).
+	auditor, stopAudit, err := audit.Open(cfg.Audit, "redirect", version, identity, log)
+	if err != nil {
+		return err
+	}
+	defer stopAudit()
+	auditing.Store(auditor)
+
 	manager := redirect.NewManager(log, storeClient, subjectPublisher{
 		publisher: publisher,
 		subject:   cfg.Events.RedirectSubject,
-	})
+	}).WithAudit(auditor)
 	requestLog := middleware.NewURLRequestMiddleware(log, subjectPublisher{
 		publisher: publisher,
 		subject:   cfg.Events.RequestSubject,
 	})
 
 	app := fiber.New()
+	// Every request carries its caller as the transport named it, for its
+	// record: the prober's account on the authenticated listener is recorded
+	// and never metered; the public route reaches the cleartext one, unknown.
+	app.Use(func(c fiber.Ctx) error {
+		c.SetContext(audit.WithCaller(c.Context(), audit.CallerOf(c.RequestCtx().TLSConnectionState(), cfg.Audit.Prober)))
+		return c.Next()
+	})
 	// A span per request, and the incoming trace continued.
 	app.Use(api.Tracing())
 	// The request duration histogram, by route template and status.

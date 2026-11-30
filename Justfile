@@ -114,7 +114,7 @@ schemas:
 # Generated code is committed. A schema changed without regenerating would
 # leave the loaders validating different documents.
 [doc("Fail if generated code was not regenerated")]
-drift: schemas protos chart-schemas chart-deps
+drift: schemas protos chart-schemas chart-deps check-catalogue
     git diff --exit-code -- ts/src/schemas.generated.ts python/src/truvity_policy/schemas.py
     # The RPC code too. It is committed rather than generated at build time,
     # because a build step between a checkout and a compiler is a step that
@@ -124,6 +124,33 @@ drift: schemas protos chart-schemas chart-deps
     # because a chart is published from the tree, and also held by a test that
     # does not need this recipe to have run.
     git diff --exit-code -- 'charts/*/values.schema.json' 'charts/testdata/*/values.schema.json'
+
+# The audit documents of the action table (internal/audit/actions.yaml): the
+# payload of url-shortener's AuditCatalogue for the release 0.0.0, which every
+# build before a tag is a pre-release of, and of its Meter document. Both are
+# signed by the owner before a writer reads them; nothing here signs. Run it
+# after a change to the table, and read the diff.
+[doc("Write the audit catalogue and the Meter document from the action table")]
+catalogue:
+    go run ./cmd/urls catalogue --release 0.0.0 > deploy/audit/audit-catalogue.json
+    go run ./cmd/urls catalogue --meters > deploy/audit/meter.json
+
+# Fails while a committed audit document is not what the table makes. Part of
+# `drift`; a unit test (internal/audit) holds the same rule.
+[doc("Fail if the committed audit documents are not what the action table makes")]
+check-catalogue:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fail=0
+    if ! go run ./cmd/urls catalogue --release 0.0.0 | diff -u deploy/audit/audit-catalogue.json -; then
+        echo "::error file=deploy/audit/audit-catalogue.json::not what the action table makes: run 'just catalogue' and commit it"
+        fail=1
+    fi
+    if ! go run ./cmd/urls catalogue --meters | diff -u deploy/audit/meter.json -; then
+        echo "::error file=deploy/audit/meter.json::not what the action table makes: run 'just catalogue' and commit it"
+        fail=1
+    fi
+    exit $fail
 
 # SHADOW PHASE of decision 0010 (truvity/policy docs/decisions): the data
 # contracts are written in Pkl (contract/) and generated beside the

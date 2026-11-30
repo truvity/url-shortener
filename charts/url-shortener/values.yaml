@@ -611,6 +611,45 @@ route:
       namespace: ""
       port: 0
 
+# Usage metering and security records for audit's writer (truvity/audit):
+# `urls` and `redirect` send each create, edit and redirect through audit's
+# emitter over NATS JetStream, and an hourly CronJob (`urls sample`, at minute
+# 5) sends the number of links stored. OFF by default, and forced off in an
+# ephemeral lane (a namespace named ci-* or emp-*) and in a test namespace
+# (one named *-test), whatever is set here. Off, the render is exactly what it
+# was without this block.
+#
+# On, a metered call fails when its record cannot be made durable: a create
+# answers Unavailable and a redirect 503. The prober is never metered, which
+# needs its calls told apart by their transport identity: with the prober on,
+# `tls` must be on for both `urls` and `redirect`, or the render is refused.
+audit:
+  enabled: false
+  # customer_id of every usage event: the customer of this installation.
+  # Required when enabled, and no default: an install names its own.
+  customer: ""
+  # metadata.log_name of every record: the scope of the audit writer's
+  # AuditLog for this install. Required when enabled, and no default.
+  scope: ""
+  # The JetStream stream and subject of url-shortener's audit log. They belong
+  # to the deployment of url-shortener's audit writer, which makes them; this
+  # chart only publishes to them.
+  stream: url-shortener-audit
+  subject: url-shortener.audit.url-shortener
+  # The broker connection, authenticated with a projected ServiceAccount
+  # token. Empty `url` is `events.url`; empty `audience` is
+  # `events.auth.audience`.
+  nats:
+    url: ""
+    audience: ""
+    expirationSeconds: 3600
+  # The hourly sample of the links stored, a CronJob of the `urls` image.
+  sample:
+    schedule: "5 * * * *"
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+      limits: { memory: 128Mi }
+
 # An always-on synthetic prober (docs/guides/testing.md): ONE replica that
 # creates a short link, resolves it and reads its click count against this
 # release's `urls` and `redirect` Services, and reports each journey as

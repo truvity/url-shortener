@@ -44,6 +44,84 @@
           "description": "Where the request log is published. A separate subject from the redirect, for the same reason."
         }
       }
+    },
+    "audit": {
+      "description": "Usage and security records for audit's writer, sent by audit's emitter over NATS JetStream in this process. Absent, or `enabled: false`, sends nothing and fails nothing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "nats",
+        "stream",
+        "subject"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether records are sent. Off, the rest of this block is not read."
+        },
+        "nats": {
+          "$ref": "https://github.com/truvity/policy/schemas/fragments/nats.json",
+          "description": "The connection to the broker that holds the audit stream."
+        },
+        "stream": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The JetStream stream of the audit log, made by the deployment of the project's audit writer and never by this service."
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The subject a record is published to; the stream captures it."
+        },
+        "customer": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The customer of this installation: customer_id of every usage event. Required when enabled."
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The scope of the log: metadata.log_name of every record, and the second half of its actor. Required when enabled."
+        },
+        "prober": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "namespace",
+            "serviceAccount"
+          ],
+          "properties": {
+            "namespace": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The namespace the account lives in."
+            },
+            "serviceAccount": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The ServiceAccount the peer runs as."
+            }
+          },
+          "description": "The account the release's prober runs as. A call whose transport identity names it is recorded as the prober's, with no usage. Absent when the release runs no prober."
+        }
+      },
+      "if": {
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "customer",
+          "scope"
+        ]
+      }
     }
   }
 }

@@ -32,8 +32,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	v1 "github.com/truvity/url-shortener/internal/gen/urlshortener/v1"
 	"github.com/truvity/url-shortener/internal/gen/urlshortener/v1/urlshortenerv1connect"
@@ -54,6 +56,16 @@ const (
 // link it creates is theirs to recognise later.
 func CreateURL(ctx context.Context, client urlshortenerv1connect.UrlsServiceClient, longURL string) (*v1.Url, error) {
 	resp, err := client.Create(ctx, connect.NewRequest(&v1.CreateRequest{LongUrl: longURL}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg.GetUrl(), nil
+}
+
+// CreateURLExpiring is CreateURL for a link that stops redirecting at
+// expiresAt: synthetic traffic that leaves no live link behind it.
+func CreateURLExpiring(ctx context.Context, client urlshortenerv1connect.UrlsServiceClient, longURL string, expiresAt time.Time) (*v1.Url, error) {
+	resp, err := client.Create(ctx, connect.NewRequest(&v1.CreateRequest{LongUrl: longURL, ExpiresAt: timestamppb.New(expiresAt)}))
 	if err != nil {
 		return nil, err
 	}

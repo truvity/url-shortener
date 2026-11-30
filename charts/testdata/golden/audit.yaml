@@ -1,0 +1,1539 @@
+---
+# Source: url-shortener/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: example-redirect
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: redirect
+
+---
+# Source: url-shortener/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: example-urls
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: urls
+
+---
+# Source: url-shortener/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: example-web
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: web
+
+---
+# Source: url-shortener/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: example-stat
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: stat
+
+---
+# Source: url-shortener/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: example-log
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: log
+
+---
+# Source: url-shortener/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: example-prober
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: prober
+
+---
+# Source: url-shortener/templates/components.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: example-redirect-config
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: redirect
+data:
+  redirect.yaml: |
+    audit:
+      customer: internal
+      enabled: true
+      nats:
+        tokenFile: /var/run/audit/token
+        url: nats://nats:4222
+      prober:
+        namespace: default
+        serviceAccount: example-prober
+      scope: devel
+      stream: url-shortener-audit
+      subject: url-shortener.audit.url-shortener
+    drain:
+      seconds: 20
+    events:
+      nats:
+        tokenFile: /var/run/events/token
+        url: nats://nats:4222
+      redirectSubject: default-example.redirect
+      requestSubject: default-example.log
+    listen:
+      address: :8080
+    log:
+      level: info
+    probes:
+      address: :7070
+    tls:
+      address: :8443
+      caFile: /var/run/identity/ca.crt
+      certFile: /var/run/identity/tls.crt
+      keyFile: /var/run/identity/tls.key
+      mode: permissive
+      peers:
+      - namespace: default
+        serviceAccount: example-prober
+      trustDomain: example.invalid
+
+---
+# Source: url-shortener/templates/components.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: example-urls-config
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: urls
+data:
+  urls.yaml: |
+    audit:
+      customer: internal
+      enabled: true
+      nats:
+        tokenFile: /var/run/audit/token
+        url: nats://nats:4222
+      prober:
+        namespace: default
+        serviceAccount: example-prober
+      scope: devel
+      stream: url-shortener-audit
+      subject: url-shortener.audit.url-shortener
+    drain:
+      seconds: 20
+    listen:
+      address: :8080
+    log:
+      level: info
+    probes:
+      address: :7070
+    tls:
+      address: :8443
+      caFile: /var/run/identity/ca.crt
+      certFile: /var/run/identity/tls.crt
+      keyFile: /var/run/identity/tls.key
+      mode: permissive
+      peers:
+      - namespace: default
+        serviceAccount: example-web
+      - namespace: default
+        serviceAccount: example-stat
+      - namespace: default
+        serviceAccount: example-prober
+      trustDomain: example.invalid
+
+---
+# Source: url-shortener/templates/components.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: example-web-config
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: web
+data:
+  web.yaml: |
+    assets:
+      directory: /app/assets
+    csp:
+      connectSrc: []
+      mode: report-only
+    drain:
+      seconds: 20
+    listen:
+      address: :8080
+    log:
+      level: info
+    probes:
+      address: :7070
+    tls:
+      caFile: /var/run/identity/ca.crt
+      certFile: /var/run/identity/tls.crt
+      keyFile: /var/run/identity/tls.key
+      mode: strict
+      peers:
+      - namespace: default
+        serviceAccount: example-urls
+      trustDomain: example.invalid
+    urls:
+      address: https://example-urls:8443
+
+---
+# Source: url-shortener/templates/components.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: example-stat-config
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: stat
+data:
+  stat.yaml: |
+    drain:
+      seconds: 20
+    events:
+      consumer:
+        durable: default-example-stat
+        stream: default-example-events
+        subject: default-example.redirect
+      nats:
+        tokenFile: /var/run/events/token
+        url: nats://nats:4222
+    log:
+      level: info
+    probes:
+      address: :7070
+    tls:
+      caFile: /var/run/identity/ca.crt
+      certFile: /var/run/identity/tls.crt
+      keyFile: /var/run/identity/tls.key
+      mode: strict
+      peers:
+      - namespace: default
+        serviceAccount: example-urls
+      trustDomain: example.invalid
+    urls:
+      address: https://example-urls:8443
+
+---
+# Source: url-shortener/templates/components.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: example-log-config
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: log
+data:
+  log.yaml: |
+    archive:
+      batch:
+        maxRecords: 500
+        maxSeconds: 60
+      bucket:
+        name: archive
+      prefix: url-shortener/requests
+    drain:
+      seconds: 20
+    events:
+      consumer:
+        durable: default-example-log
+        stream: default-example-events
+        subject: default-example.log
+      nats:
+        tokenFile: /var/run/events/token
+        url: nats://nats:4222
+    log:
+      level: info
+    probes:
+      address: :7070
+
+---
+# Source: url-shortener/templates/prober-config.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: example-prober
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: prober
+data:
+  prober.yaml: |
+    probes:
+      address: ":7070"
+    log:
+      level: "info"
+    drain:
+      seconds: 5
+    interval: "10s"
+    keyPrefix: "probe-"
+    statSettle: "60s"
+    tls:
+      mode: strict
+      certFile: /var/run/identity/tls.crt
+      keyFile: /var/run/identity/tls.key
+      caFile: /var/run/identity/ca.crt
+      trustDomain: example.invalid
+      peers:
+        - namespace: default
+          serviceAccount: example-urls
+        - namespace: default
+          serviceAccount: example-redirect
+    urls:
+      address: https://example-urls:8443
+    redirect:
+      address: https://example-redirect:8443
+
+---
+# Source: url-shortener/templates/identity-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: example-request-identity
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+rules:
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificaterequests"]
+    verbs: ["create"]
+
+---
+# Source: url-shortener/templates/identity-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: example-request-identity
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: example-request-identity
+subjects:
+  - kind: ServiceAccount
+    name: example-redirect
+    namespace: default
+  - kind: ServiceAccount
+    name: example-urls
+    namespace: default
+  - kind: ServiceAccount
+    name: example-web
+    namespace: default
+  - kind: ServiceAccount
+    name: example-stat
+    namespace: default
+  - kind: ServiceAccount
+    name: example-log
+    namespace: default
+  - kind: ServiceAccount
+    name: example-prober
+    namespace: default
+
+---
+# Source: url-shortener/templates/components.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: example-redirect
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+spec:
+  selector:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/component: redirect
+  ports:
+    
+    - name: http
+      port: 8080
+      targetPort: http
+    - name: https
+      port: 8443
+      targetPort: https
+
+---
+# Source: url-shortener/templates/components.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: example-urls
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+spec:
+  selector:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/component: urls
+  ports:
+    
+    - name: http
+      port: 8080
+      targetPort: http
+    - name: https
+      port: 8443
+      targetPort: https
+
+---
+# Source: url-shortener/templates/components.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: example-web
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+spec:
+  selector:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/component: web
+  ports:
+    
+    - name: http
+      port: 8080
+      targetPort: http
+
+---
+# Source: url-shortener/templates/components.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: example-redirect
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: url-shortener
+      app.kubernetes.io/instance: example
+      app.kubernetes.io/component: redirect
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: url-shortener
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/version: "0.0.0"
+        app.kubernetes.io/component: redirect
+      annotations:
+        # Restart on a configuration change. Without this a `helm upgrade`
+        # that only edits the ConfigMap changes nothing at all: the pods keep
+        # the file they started with, and the deploy reads as successful.
+        checksum/config: 887d3c6550a99a76ce263d387107832a725d64ed090d16eabeca92a5b3a66deb
+    spec:
+      serviceAccountName: example-redirect
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: url-shortener
+              app.kubernetes.io/instance: example
+              app.kubernetes.io/component: redirect
+      containers:
+        - name: redirect
+          image: ghcr.io/truvity/url-shortener/redirect:0.0.0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          args: ["-config", "/etc/url-shortener/redirect.yaml"]
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "example-redirect"
+            - name: OTEL_TRACES_EXPORTER
+              value: "none"
+            - name: OTEL_METRICS_EXPORTER
+              value: "none"
+            - name: OTEL_LOGS_EXPORTER
+              value: "none"
+            - name: PGHOST
+              value: pg.default.svc.cluster.example
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: url_shortener
+            - name: PGUSER
+              value: url_shortener_app
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGSSLROOTCERT
+              value: /etc/url-shortener-pg-ca/ca-certificates.crt
+            - name: CNPG_CLIENT_PASSWORD_FILE
+              value: /etc/url-shortener-pg-password/password
+            - name: PGAPPNAME
+              value: example-redirect
+            - name: CNPG_CLIENT_POOL_MAX
+              value: "10"
+          ports:
+            
+            - name: http
+              containerPort: 8080
+            - name: probes
+              containerPort: 7070
+            - name: https
+              containerPort: 8443
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: probes
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: probes
+            periodSeconds: 5
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /etc/url-shortener
+              readOnly: true
+            
+            - name: identity
+              mountPath: /var/run/identity
+              readOnly: true
+            
+            - mountPath: /etc/url-shortener-pg-ca
+              name: database-ca
+              readOnly: true
+            - mountPath: /etc/url-shortener-pg-password
+              name: database-password
+              readOnly: true
+            - mountPath: /var/run/events
+              name: events-token
+              readOnly: true
+            - mountPath: /var/run/audit
+              name: audit-token
+              readOnly: true
+          resources:
+            limits:
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 64Mi
+      volumes:
+        - name: config
+          configMap:
+            name: example-redirect-config
+        
+        - name: identity
+          csi:
+            driver: spiffe.csi.cert-manager.io
+            readOnly: true
+        
+        - configMap:
+            name: pg-ca
+          name: database-ca
+        - name: database-password
+          secret:
+            defaultMode: 288
+            items:
+            - key: password
+              path: password
+            secretName: app
+        - name: events-token
+          projected:
+            sources:
+            - serviceAccountToken:
+                audience: nats
+                expirationSeconds: 3600
+                path: token
+        - name: audit-token
+          projected:
+            sources:
+            - serviceAccountToken:
+                audience: nats
+                expirationSeconds: 3600
+                path: token
+
+---
+# Source: url-shortener/templates/components.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: example-urls
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: url-shortener
+      app.kubernetes.io/instance: example
+      app.kubernetes.io/component: urls
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: url-shortener
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/version: "0.0.0"
+        app.kubernetes.io/component: urls
+      annotations:
+        # Restart on a configuration change. Without this a `helm upgrade`
+        # that only edits the ConfigMap changes nothing at all: the pods keep
+        # the file they started with, and the deploy reads as successful.
+        checksum/config: 00b302512df23ce730f84d17ac18c0fe2f74d867b533f03e4c87431ab00f0484
+    spec:
+      serviceAccountName: example-urls
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: url-shortener
+              app.kubernetes.io/instance: example
+              app.kubernetes.io/component: urls
+      containers:
+        - name: urls
+          image: ghcr.io/truvity/url-shortener/urls:0.0.0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          args: ["-config", "/etc/url-shortener/urls.yaml"]
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "example-urls"
+            - name: OTEL_TRACES_EXPORTER
+              value: "none"
+            - name: OTEL_METRICS_EXPORTER
+              value: "none"
+            - name: OTEL_LOGS_EXPORTER
+              value: "none"
+            - name: PGHOST
+              value: pg.default.svc.cluster.example
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: url_shortener
+            - name: PGUSER
+              value: url_shortener_app
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGSSLROOTCERT
+              value: /etc/url-shortener-pg-ca/ca-certificates.crt
+            - name: CNPG_CLIENT_PASSWORD_FILE
+              value: /etc/url-shortener-pg-password/password
+            - name: PGAPPNAME
+              value: example-urls
+            - name: CNPG_CLIENT_POOL_MAX
+              value: "20"
+          ports:
+            
+            - name: http
+              containerPort: 8080
+            - name: probes
+              containerPort: 7070
+            - name: https
+              containerPort: 8443
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: probes
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: probes
+            periodSeconds: 5
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /etc/url-shortener
+              readOnly: true
+            
+            - name: identity
+              mountPath: /var/run/identity
+              readOnly: true
+            
+            - mountPath: /etc/url-shortener-pg-ca
+              name: database-ca
+              readOnly: true
+            - mountPath: /etc/url-shortener-pg-password
+              name: database-password
+              readOnly: true
+            - mountPath: /var/run/audit
+              name: audit-token
+              readOnly: true
+          resources:
+            limits:
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 64Mi
+      volumes:
+        - name: config
+          configMap:
+            name: example-urls-config
+        
+        - name: identity
+          csi:
+            driver: spiffe.csi.cert-manager.io
+            readOnly: true
+        
+        - configMap:
+            name: pg-ca
+          name: database-ca
+        - name: database-password
+          secret:
+            defaultMode: 288
+            items:
+            - key: password
+              path: password
+            secretName: app
+        - name: audit-token
+          projected:
+            sources:
+            - serviceAccountToken:
+                audience: nats
+                expirationSeconds: 3600
+                path: token
+
+---
+# Source: url-shortener/templates/components.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: example-web
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: url-shortener
+      app.kubernetes.io/instance: example
+      app.kubernetes.io/component: web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: url-shortener
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/version: "0.0.0"
+        app.kubernetes.io/component: web
+      annotations:
+        # Restart on a configuration change. Without this a `helm upgrade`
+        # that only edits the ConfigMap changes nothing at all: the pods keep
+        # the file they started with, and the deploy reads as successful.
+        checksum/config: 8a39b9b24430deb151ba48833bd9ca2473b16cc3d77832801f5d14b7a70e3d0a
+    spec:
+      serviceAccountName: example-web
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: url-shortener
+              app.kubernetes.io/instance: example
+              app.kubernetes.io/component: web
+      containers:
+        - name: web
+          image: ghcr.io/truvity/url-shortener/web:0.0.0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          args: ["-config", "/etc/url-shortener/web.yaml"]
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "example-web"
+            - name: OTEL_TRACES_EXPORTER
+              value: "none"
+            - name: OTEL_METRICS_EXPORTER
+              value: "none"
+            - name: OTEL_LOGS_EXPORTER
+              value: "none"
+          ports:
+            
+            - name: http
+              containerPort: 8080
+            - name: probes
+              containerPort: 7070
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: probes
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: probes
+            periodSeconds: 5
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /etc/url-shortener
+              readOnly: true
+            
+            - name: identity
+              mountPath: /var/run/identity
+              readOnly: true
+            
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              cpu: 50m
+              memory: 96Mi
+      volumes:
+        - name: config
+          configMap:
+            name: example-web-config
+        
+        - name: identity
+          csi:
+            driver: spiffe.csi.cert-manager.io
+            readOnly: true
+        
+
+---
+# Source: url-shortener/templates/components.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: example-stat
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: url-shortener
+      app.kubernetes.io/instance: example
+      app.kubernetes.io/component: stat
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: url-shortener
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/version: "0.0.0"
+        app.kubernetes.io/component: stat
+      annotations:
+        # Restart on a configuration change. Without this a `helm upgrade`
+        # that only edits the ConfigMap changes nothing at all: the pods keep
+        # the file they started with, and the deploy reads as successful.
+        checksum/config: 5bb38d052e63e61d35997b0dd3e50daf606482324654c4a16b0c613336f0eb51
+    spec:
+      serviceAccountName: example-stat
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: url-shortener
+              app.kubernetes.io/instance: example
+              app.kubernetes.io/component: stat
+      containers:
+        - name: stat
+          image: ghcr.io/truvity/url-shortener/stat:0.0.0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          args: ["-config", "/etc/url-shortener/stat.yaml"]
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "example-stat"
+            - name: OTEL_TRACES_EXPORTER
+              value: "none"
+            - name: OTEL_METRICS_EXPORTER
+              value: "none"
+            - name: OTEL_LOGS_EXPORTER
+              value: "none"
+            - name: JAVA_TOOL_OPTIONS
+              value: -XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError
+          ports:
+            
+            - name: probes
+              containerPort: 7070
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: probes
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: probes
+            periodSeconds: 5
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /etc/url-shortener
+              readOnly: true
+            
+            - name: identity
+              mountPath: /var/run/identity
+              readOnly: true
+            
+            - mountPath: /var/run/events
+              name: events-token
+              readOnly: true
+          resources:
+            limits:
+              memory: 384Mi
+            requests:
+              cpu: 50m
+              memory: 256Mi
+      volumes:
+        - name: config
+          configMap:
+            name: example-stat-config
+        
+        - name: identity
+          csi:
+            driver: spiffe.csi.cert-manager.io
+            readOnly: true
+        
+        - name: events-token
+          projected:
+            sources:
+            - serviceAccountToken:
+                audience: nats
+                expirationSeconds: 3600
+                path: token
+
+---
+# Source: url-shortener/templates/components.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: example-log
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: url-shortener
+      app.kubernetes.io/instance: example
+      app.kubernetes.io/component: log
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: url-shortener
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/version: "0.0.0"
+        app.kubernetes.io/component: log
+      annotations:
+        # Restart on a configuration change. Without this a `helm upgrade`
+        # that only edits the ConfigMap changes nothing at all: the pods keep
+        # the file they started with, and the deploy reads as successful.
+        checksum/config: 20753e30af4dd151604e2d7e10967f5379e5b2edfe1f248fff7c587a86a0660e
+    spec:
+      serviceAccountName: example-log
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: url-shortener
+              app.kubernetes.io/instance: example
+              app.kubernetes.io/component: log
+      containers:
+        - name: log
+          image: ghcr.io/truvity/url-shortener/log:0.0.0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          args: ["-config", "/etc/url-shortener/log.yaml"]
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "example-log"
+            - name: OTEL_TRACES_EXPORTER
+              value: "none"
+            - name: OTEL_METRICS_EXPORTER
+              value: "none"
+            - name: OTEL_LOGS_EXPORTER
+              value: "none"
+          ports:
+            
+            - name: probes
+              containerPort: 7070
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: probes
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: probes
+            periodSeconds: 5
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /etc/url-shortener
+              readOnly: true
+            
+            - name: identity
+              mountPath: /var/run/identity
+              readOnly: true
+            
+            - mountPath: /var/run/events
+              name: events-token
+              readOnly: true
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              cpu: 50m
+              memory: 128Mi
+      volumes:
+        - name: config
+          configMap:
+            name: example-log-config
+        
+        - name: identity
+          csi:
+            driver: spiffe.csi.cert-manager.io
+            readOnly: true
+        
+        - name: events-token
+          projected:
+            sources:
+            - serviceAccountToken:
+                audience: nats
+                expirationSeconds: 3600
+                path: token
+
+---
+# Source: url-shortener/templates/prober.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: example-prober
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: prober
+spec:
+  replicas: 1
+  # Recreate, not the RollingUpdate default: with one replica, a maxUnavailable
+  # of 25% rounds down to 0, so RollingUpdate would leave the OLD pod running,
+  # and producing synthetic traffic, for as long as the new one fails to come
+  # up. That hides a broken prober from anything reading its metrics as a
+  # monitoring gate. Recreate stops the old pod first, so a bad rollout shows up
+  # as MISSING traffic instead.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: url-shortener
+      app.kubernetes.io/instance: example
+      app.kubernetes.io/component: prober
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: url-shortener
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/version: "0.0.0"
+        app.kubernetes.io/component: prober
+      annotations:
+        # Restart on a configuration change, as service-lib's workloads do.
+        checksum/config: c7dc0109adeebc70af0544de73a00de36ca4055ac9dfd2f371296fa77819e6ee
+    spec:
+      # Named only while the transport identity is on: the CSI driver derives
+      # this pod's SPIFFE identity from the account it runs as.
+      serviceAccountName: example-prober
+      # No Kubernetes API access at all: this workload only speaks HTTP to two
+      # Services. The certificate named by serviceAccountName arrives through
+      # the CSI driver's own request, which this flag does not govern.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: prober
+          image: ghcr.io/truvity/url-shortener/prober:0.0.0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          args: ["-config", "/etc/url-shortener/prober.yaml"]
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "example-prober"
+            - name: OTEL_TRACES_EXPORTER
+              value: "none"
+            - name: OTEL_METRICS_EXPORTER
+              value: "none"
+            - name: OTEL_LOGS_EXPORTER
+              value: "none"
+          ports:
+            - name: probes
+              containerPort: 7070
+          livenessProbe:
+            # Nothing but the process: a liveness probe that checked a
+            # journey's success would restart a healthy process the moment its
+            # TARGET went down, which is the one time it is doing its job.
+            httpGet: { path: /health/live, port: probes }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /health/ready, port: probes }
+            periodSeconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /etc/url-shortener
+              readOnly: true
+            - name: identity
+              mountPath: /var/run/identity
+              readOnly: true
+          resources:
+            limits:
+              memory: 128Mi
+            requests:
+              cpu: 10m
+              memory: 32Mi
+      volumes:
+        - name: config
+          configMap:
+            name: example-prober
+        - name: identity
+          csi:
+            driver: spiffe.csi.cert-manager.io
+            readOnly: true
+
+---
+# Source: url-shortener/templates/sample.yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: example-sample
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: sample
+spec:
+  schedule: "5 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: url-shortener
+            app.kubernetes.io/instance: example
+            app.kubernetes.io/managed-by: Helm
+            app.kubernetes.io/version: "0.0.0"
+            app.kubernetes.io/component: sample
+        spec:
+          restartPolicy: Never
+          serviceAccountName: example-urls
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: sample
+              image: ghcr.io/truvity/url-shortener/urls:0.0.0
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+              args: ["sample", "-config", "/etc/url-shortener/urls.yaml"]
+              env:
+                - name: OTEL_SERVICE_NAME
+                  value: "example-urls"
+                - name: OTEL_TRACES_EXPORTER
+                  value: "none"
+                - name: OTEL_METRICS_EXPORTER
+                  value: "none"
+                - name: OTEL_LOGS_EXPORTER
+                  value: "none"
+                - name: PGHOST
+                  value: pg.default.svc.cluster.example
+                - name: PGPORT
+                  value: "5432"
+                - name: PGDATABASE
+                  value: url_shortener
+                - name: PGUSER
+                  value: url_shortener_app
+                - name: PGSSLMODE
+                  value: verify-full
+                - name: PGSSLROOTCERT
+                  value: /etc/url-shortener-pg-ca/ca-certificates.crt
+                - name: CNPG_CLIENT_PASSWORD_FILE
+                  value: /etc/url-shortener-pg-password/password
+                - name: PGAPPNAME
+                  value: example-urls
+                - name: CNPG_CLIENT_POOL_MAX
+                  value: "20"
+              volumeMounts:
+                - name: config
+                  mountPath: /etc/url-shortener
+                  readOnly: true
+                - mountPath: /etc/url-shortener-pg-ca
+                  name: database-ca
+                  readOnly: true
+                - mountPath: /etc/url-shortener-pg-password
+                  name: database-password
+                  readOnly: true
+                - mountPath: /var/run/audit
+                  name: audit-token
+                  readOnly: true
+              resources:
+                limits:
+                  memory: 128Mi
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+          volumes:
+            - name: config
+              configMap:
+                name: example-urls-config
+            - configMap:
+                name: pg-ca
+              name: database-ca
+            - name: database-password
+              secret:
+                defaultMode: 288
+                items:
+                - key: password
+                  path: password
+                secretName: app
+            - name: audit-token
+              projected:
+                sources:
+                - serviceAccountToken:
+                    audience: nats
+                    expirationSeconds: 3600
+                    path: token
+---
+# Source: url-shortener/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: example-migrate
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: migrate
+  annotations:
+    "helm.sh/hook": "pre-install,pre-upgrade"
+    "helm.sh/hook-delete-policy": "before-hook-creation,hook-succeeded"
+    "helm.sh/hook-weight": "-10"
+
+---
+# Source: url-shortener/templates/migrate-config.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: example-migrate-config
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: migrate
+  annotations:
+    "helm.sh/hook": "pre-install,pre-upgrade"
+    "helm.sh/hook-delete-policy": "before-hook-creation,hook-succeeded"
+    "helm.sh/hook-weight": "-5"
+data:
+  migrate.yaml: |
+    appRole: url_shortener_app
+    log:
+      level: info
+    ownerRole: url_shortener_owner
+
+---
+# Source: url-shortener/templates/migrate.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: example-migrate
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: url-shortener
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/version: "0.0.0"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: example-migrate
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: ghcr.io/truvity/url-shortener/migrate:0.0.0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          args: ["-config", "/etc/url-shortener/migrate.yaml"]
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "example-migrate"
+            - name: OTEL_TRACES_EXPORTER
+              value: "none"
+            - name: OTEL_METRICS_EXPORTER
+              value: "none"
+            - name: OTEL_LOGS_EXPORTER
+              value: "none"
+            - name: PGHOST
+              value: "pg.default.svc.cluster.example"
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: "url_shortener"
+            - name: PGUSER
+              value: "url_shortener_owner"
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGSSLROOTCERT
+              value: /etc/url-shortener-pg-ca/ca-certificates.crt
+            - name: CNPG_CLIENT_PASSWORD_FILE
+              value: /etc/url-shortener-pg-password/password
+            - name: PGAPPNAME
+              value: "example-migrate"
+            - name: CNPG_CLIENT_STATEMENT_TIMEOUT
+              value: "10m"
+          volumeMounts:
+            - name: database-ca
+              mountPath: /etc/url-shortener-pg-ca
+              readOnly: true
+            - name: database-password
+              mountPath: /etc/url-shortener-pg-password
+              readOnly: true
+            - name: config
+              mountPath: /etc/url-shortener
+              readOnly: true
+          resources:
+            limits:
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 64Mi
+      volumes:
+        - name: database-ca
+          configMap:
+            name: pg-ca
+        - name: database-password
+          secret:
+            secretName: owner
+            defaultMode: 0440
+            items:
+              - key: password
+                path: password
+        - name: config
+          configMap:
+            name: example-migrate-config
+
