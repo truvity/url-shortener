@@ -1,0 +1,39 @@
+# Audit on, with the prober on: what an install that meters renders. The
+# transport is on for both components the prober calls (the chart refuses
+# audit with the prober otherwise), and the prober is admitted by both.
+#
+# The golden beside this is the only render that differs from what the chart
+# rendered before `audit` existed: every other golden is unchanged, which is
+# the check that audit off is byte for byte what it was.
+database:
+  host: pg
+  clusterDomain: cluster.example
+  tls:
+    rootCA:
+      configMapName: pg-ca
+  migration:
+    passwordSecret: owner
+  app:
+    passwordSecret: app
+events:
+  url: nats://nats:4222
+  auth:
+    audience: nats
+archive:
+  bucket:
+    name: archive
+tls:
+  mode: permissive
+  trustDomain: example.invalid
+  peers:
+    redirect:
+      - namespace: default
+        serviceAccount: example-prober
+    urls:
+      - namespace: default
+        serviceAccount: example-prober
+prober:
+  enabled: true
+audit:
+  enabled: true
+  customer: internal

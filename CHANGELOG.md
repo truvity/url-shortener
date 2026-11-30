@@ -6,6 +6,34 @@ subjects under them are the GitHub Release's own list.
 
 ## Unreleased
 
+### Added
+
+- **Usage metering and security records for audit's writer, off by default**
+  (`audit` in `charts/url-shortener`, and in the `urls` and `redirect`
+  configuration). On, `urls` and `redirect` send their records through
+  truvity/audit's emitter (`github.com/truvity/audit/emitter` 0.22.0) over
+  atoom's `transport/nats` 0.12.0 in the process, to the stream
+  `url-shortener-audit`, subject `url-shortener.audit.url-shortener` (both
+  values). The action table is `internal/audit/actions.yaml`:
+  `url-shortener.link.create` (metered `url-shortener.links.created` when a row
+  is written, not on a reuse), `url-shortener.link.redirect` (metered
+  `url-shortener.redirects.served` on a 302, not on a 404),
+  `url-shortener.link.update`, `.delete` and `.restore` (records only), and
+  `url-shortener.usage.sample` (the gauge `url-shortener.links.stored`, the
+  links live and unexpired, sent by the hourly CronJob `urls sample` at minute
+  5). A metered call fails when its record is not made durable: a create
+  answers Unavailable (insert, emit, commit) and a redirect 503. The prober is
+  recorded and never metered, and audit with the prober needs the transport on
+  for both components it calls. `audit.customer` has no default. Audit is
+  forced off in a namespace named `ci-*`, `emp-*` or `*-test`, and off renders
+  byte for byte what the chart rendered before.
+- **`urls catalogue [--release V] [--meters]`** prints the payload of the
+  project's `AuditCatalogue` (with `action_meters`) or of its `Meter`
+  document; the committed `deploy/audit/audit-catalogue.json` and
+  `deploy/audit/meter.json` are held to the table by `just check-catalogue`
+  in `drift`. Both are unsigned: the owner signs them before a writer reads
+  them.
+
 ### Fixed
 
 - **An expired link no longer redirects.** `GET /r/{url_key}` answers an

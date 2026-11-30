@@ -497,6 +497,8 @@ class Redirect(ServiceConfig):
     listen: Listen
     tls: Tls | None = None
     events: RedirectEvents
+    #: Usage and security records for audit's writer, sent by audit's emitter over NATS JetStream in this process. Absent, or `enabled: false`, sends nothing and fails nothing.
+    audit: RedirectAudit | None = None
 
 
 class RedirectEvents(_Closed):
@@ -505,6 +507,24 @@ class RedirectEvents(_Closed):
     redirectSubject: NonEmptyString
     #: Where the request log is published. A separate subject from the redirect, for the same reason.
     requestSubject: NonEmptyString
+
+
+class RedirectAudit(_Closed):
+    """Usage and security records for audit's writer, sent by audit's emitter over NATS JetStream in this process. Absent, or `enabled: false`, sends nothing and fails nothing."""
+    #: Whether records are sent. Off, the rest of this block is not read.
+    enabled: bool
+    #: The connection to the broker that holds the audit stream.
+    nats: Nats
+    #: The JetStream stream of the audit log, made by the deployment of the project's audit writer and never by this service.
+    stream: NonEmptyString
+    #: The subject a record is published to; the stream captures it.
+    subject: NonEmptyString
+    #: The customer of this installation: customer_id of every usage event. Required when enabled.
+    customer: NonEmptyString | None = None
+    #: The scope of the log: metadata.log_name of every record, and the second half of its actor. Required when enabled.
+    scope: NonEmptyString | None = None
+    #: The account the release's prober runs as. A call whose transport identity names it is recorded as the prober's, with no usage. Absent when the release runs no prober.
+    prober: TlsPeer | None = None
 
 
 class Stat(ServiceConfig):
@@ -531,6 +551,26 @@ class Urls(ServiceConfig):
     model_config = ConfigDict(extra="forbid")
     listen: Listen
     tls: Tls | None = None
+    #: Usage and security records for audit's writer, sent by audit's emitter over NATS JetStream in this process. Absent, or `enabled: false`, sends nothing and fails nothing.
+    audit: UrlsAudit | None = None
+
+
+class UrlsAudit(_Closed):
+    """Usage and security records for audit's writer, sent by audit's emitter over NATS JetStream in this process. Absent, or `enabled: false`, sends nothing and fails nothing."""
+    #: Whether records are sent. Off, the rest of this block is not read.
+    enabled: bool
+    #: The connection to the broker that holds the audit stream.
+    nats: Nats
+    #: The JetStream stream of the audit log, made by the deployment of the project's audit writer and never by this service.
+    stream: NonEmptyString
+    #: The subject a record is published to; the stream captures it.
+    subject: NonEmptyString
+    #: The customer of this installation: customer_id of every usage event. Required when enabled.
+    customer: NonEmptyString | None = None
+    #: The scope of the log: metadata.log_name of every record, and the second half of its actor. Required when enabled.
+    scope: NonEmptyString | None = None
+    #: The account the release's prober runs as. A call whose transport identity names it is recorded as the prober's, with no usage. Absent when the release runs no prober.
+    prober: TlsPeer | None = None
 
 
 class Web(ServiceConfig):

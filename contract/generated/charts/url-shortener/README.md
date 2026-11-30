@@ -149,6 +149,16 @@
 | `podSecurity.runAsUser` | NonNegativeInt | `65532` |  |
 | `podSecurity.runAsGroup` | NonNegativeInt | `65532` |  |
 | `podSecurity.fsGroup` | NonNegativeInt | `65532` |  |
+| `audit.enabled` | boolean | `false` |  |
+| `audit.customer` | string | `""` | customer_id of every usage event. Required when enabled. |
+| `audit.scope` | string | `""` | metadata.log_name of every record. Empty is the release's namespace. |
+| `audit.stream` | NonEmptyString | `"url-shortener-audit"` |  |
+| `audit.subject` | NonEmptyString | `"url-shortener.audit.url-shortener"` |  |
+| `audit.nats.url` | string | `""` | Empty is events.url. |
+| `audit.nats.audience` | string | `""` | Empty is events.auth.audience. |
+| `audit.nats.expirationSeconds` | PositiveInt | `3600` |  |
+| `audit.sample.schedule` | NonEmptyString | `"5 * * * *"` |  |
+| `audit.sample.resources` | OpenObject | `{"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"memory": "128Mi"}}` | Passed to Kubernetes verbatim. |
 | `prober.enabled` | boolean | `false` |  |
 | `prober.interval` | NonEmptyString | `"10s"` |  |
 | `prober.keyPrefix` | NonEmptyString | `"probe-"` |  |

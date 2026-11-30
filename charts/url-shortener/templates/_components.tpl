@@ -81,6 +81,12 @@ client's environment: this component's share of the server's limit. */ -}}
 {{- $mounts = concat $mounts (include "url-shortener.eventsTokenMount" $root | fromYamlArray) -}}
 {{- end -}}
 {{- end -}}
+{{- if and (or (eq $name "redirect") (eq $name "urls")) (include "url-shortener.auditOn" $root) -}}
+{{- /* The audit connection's own token: a separate connection from the
+events one, whatever authenticates that. */ -}}
+{{- $volumes = concat $volumes (include "url-shortener.auditTokenVolume" $root | fromYamlArray) -}}
+{{- $mounts = concat $mounts (include "url-shortener.auditTokenMount" $root | fromYamlArray) -}}
+{{- end -}}
 {{- if or (eq $name "stat") (eq $name "log") -}}
 {{- $volumes = concat $volumes (include "url-shortener.eventsTokenVolume" $root | fromYamlArray) -}}
 {{- $mounts = concat $mounts (include "url-shortener.eventsTokenMount" $root | fromYamlArray) -}}
@@ -233,6 +239,7 @@ the password is a mounted file the client re-reads.
   "nats" (include "url-shortener.natsConfig" (dict "root" $root "identity" true) | fromJson)
   "redirectSubject" (include "url-shortener.redirectSubject" $root)
   "requestSubject" (include "url-shortener.requestSubject" $root)) -}}
+{{- with include "url-shortener.auditConfig" $root | fromJson -}}{{- $_ := set $cfg "audit" . -}}{{- end -}}
 {{- else if eq $name "urls" -}}
 {{- /*
 This release's OWN callers first, and then whoever the operator added.
@@ -252,6 +259,7 @@ its own account; `redirect` and `log` never call it, so they are not admitted.
 {{- $peers = concat $peers ($v.tls.peers.urls | default list) -}}
 {{- $tls := include "url-shortener.servingTLS" (dict "root" $root "component" "urls" "peers" $peers) | fromJson -}}
 {{- if $tls -}}{{- $_ := set $cfg "tls" $tls -}}{{- end -}}
+{{- with include "url-shortener.auditConfig" $root | fromJson -}}{{- $_ := set $cfg "audit" . -}}{{- end -}}
 {{- else if eq $name "stat" -}}
 {{- $tls := include "url-shortener.clientTLS" $root | fromJson -}}
 {{- if $tls -}}{{- $_ := set $cfg "tls" $tls -}}{{- end -}}

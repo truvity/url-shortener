@@ -1,0 +1,118 @@
+# The action table of url-shortener, in audit's table format
+# (truvity/audit docs/reference/action-table-and-catalogue.md). It is the one
+# source of the records `urls` and `redirect` send: the emitter's rows, the
+# JSON Schema of each action, the catalogue (deploy/audit/audit-catalogue.json)
+# and the Meter document (deploy/audit/meter.json) are all generated from it.
+# Run `just catalogue` after a change, and read the diff.
+#
+# The names are frozen at the first release that emits: the prefix is the
+# product's name exactly, hyphen kept. Within a major version the table only
+# grows, and a meter is never renamed, retyped or dropped without being
+# retired.
+#
+# `emit` and `meters` are the keys audit lists as planned; their form here is
+# the emitter's (Row.Meters) and the Meter document's.
+schema: 1
+ocsf: 1.9.0
+product: url-shortener
+
+# The value types of the product object, from audit's table format.
+types:
+  source: '^[A-Za-z_][A-Za-z0-9_.-]{0,63}$'
+  ident: '^[A-Za-z0-9._:/+=@~*-]{1,256}$'
+
+actions:
+  # A short link was created. Success with usage only when a row was written;
+  # the same long URL shortened again is a reuse (`reused: true`) and carries
+  # no usage. The order is insert, emit, commit: an emit that fails rolls the
+  # row back and the call answers Unavailable.
+  - name: url-shortener.link.create
+    actor: urls
+    class: 3004 # Entity Management
+    activity: { id: 1 } # Create
+    outcomes: [success, failure]
+    tenant: optional
+    entity: [type, uid]
+    emit: required
+    meters:
+      - name: url-shortener.links.created
+        unit: links
+        kind: count
+        outcomes: [success]
+    fields:
+      caller: { type: source, required: true }
+      reused: { type: bool }
+
+  # A short link answered 302. A 404 (unknown, deleted or expired key) is a
+  # failure and carries no usage. An emit that fails on the 302 answers 503.
+  - name: url-shortener.link.redirect
+    actor: redirect
+    class: 6003 # API Activity
+    activity: { id: 2 } # Read
+    outcomes: [success, failure]
+    tenant: optional
+    emit: required
+    meters:
+      - name: url-shortener.redirects.served
+        unit: redirects
+        kind: count
+        outcomes: [success]
+    fields:
+      key: { type: ident }
+
+  # Edits of a link: security records only, best effort, no meter.
+  - name: url-shortener.link.update
+    actor: urls
+    class: 3004
+    activity: { id: 3 } # Update
+    outcomes: [success, failure]
+    tenant: optional
+    entity: [type, uid]
+    emit: best-effort
+    fields:
+      caller: { type: source, required: true }
+
+  - name: url-shortener.link.delete
+    actor: urls
+    class: 3004
+    activity: { id: 4 } # Delete
+    outcomes: [success, failure]
+    tenant: optional
+    entity: [type, uid]
+    emit: best-effort
+    fields:
+      caller: { type: source, required: true }
+
+  - name: url-shortener.link.restore
+    actor: urls
+    class: 3004
+    activity: { id: 99, name: Restore }
+    outcomes: [success, failure]
+    tenant: optional
+    entity: [type, uid]
+    emit: best-effort
+    fields:
+      caller: { type: source, required: true }
+
+  # The hourly sample of the links stored: live and unexpired at the time of
+  # the sample (deleted_at IS NULL AND (expires_at IS NULL OR expires_at >
+  # now())). One record per run of `urls sample`. Checked against OCSF 1.9.0:
+  # Application Lifecycle, activity 99 with its name, is the class whose
+  # required attributes the emitter fills for a component reporting about
+  # itself. Datastore Activity (6005, 4 Query) reads closer but requires
+  # src_endpoint, which audit's emitter writes only for API Activity.
+  - name: url-shortener.usage.sample
+    actor: urls
+    class: 6002 # Application Lifecycle
+    activity: { id: 99, name: Usage Sample }
+    outcomes: [success]
+    tenant: optional
+    emit: required
+    meters:
+      - name: url-shortener.links.stored
+        unit: links
+        kind: gauge
+        combine: max
+        outcomes: [success]
+    fields:
+      links: { type: uint, required: true }

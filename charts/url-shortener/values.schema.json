@@ -1184,6 +1184,68 @@
         }
       }
     },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Usage metering and security records for audit's writer. Off by default, and forced off in a namespace named ci-*, emp-* or *-test.",
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "customer": {
+          "type": "string",
+          "pattern": "^([A-Za-z0-9._:/+=@~*-]{1,256})?$",
+          "description": "customer_id of every usage event. Required when enabled."
+        },
+        "scope": {
+          "type": "string",
+          "description": "metadata.log_name of every record. Empty is the release's namespace."
+        },
+        "stream": {
+          "type": "string",
+          "minLength": 1
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nats": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "Empty is events.url."
+            },
+            "audience": {
+              "type": "string",
+              "description": "Empty is events.auth.audience."
+            },
+            "expirationSeconds": {
+              "type": "integer",
+              "minimum": 600
+            }
+          }
+        },
+        "sample": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "schedule": {
+              "type": "string",
+              "minLength": 1
+            },
+            "resources": {
+              "type": "object",
+              "description": "Passed to Kubernetes verbatim."
+            }
+          }
+        }
+      }
+    },
     "prober": {
       "type": "object",
       "additionalProperties": false,
