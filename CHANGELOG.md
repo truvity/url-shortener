@@ -4,7 +4,7 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
-## Unreleased
+## v1.58.0
 
 ### Fixed
 
