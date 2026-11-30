@@ -1,0 +1,38 @@
+# Releases cut by truvity-ci-automation through the shared auto-release
+# (truvity/ci-workflows v7.1.0). A merge titled `chore: release vX.Y.Z`
+# whose CHANGELOG.md has `## vX.Y.Z` on top is released at once, exactly
+# that version; a `fix:` or `security`-labelled merge at once, as the
+# next patch; anything else on Monday's batch (cron below, staggered per
+# repository so Monday's releases do not race each other's pin PRs).
+#
+# DOUBLY GUARDED, off by default: the issuer must be configured for the
+# organisation AND vars.AUTO_RELEASE must be "true"; flipping it is the
+# deliberate policy act. Pause it (AUTO_RELEASE) while a window touches
+# this product: every tag auto-promotes to devel. The v* tag ruleset must
+# carry the tagging App's bypass, or the push is rejected.
+#
+# NO APP KEY HERE. The job exchanges its own GitHub identity token at the
+# access-roster issuer for an installation token of the catalogue App,
+# narrowed to this repository. `id-token: write` below is what the
+# exchange needs; the shared workflow can only narrow what is granted.
+name: Auto Release
+
+on:
+  schedule:
+    - cron: "7 7 * * 1"
+  workflow_dispatch:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+  id-token: write # the token exchange, in the shared workflow's job
+
+jobs:
+  tag:
+    if: vars.AUTO_RELEASE == 'true' && vars.ACCESS_ROSTER_ISSUER != ''
+    uses: truvity/ci-workflows/.github/workflows/auto-release.yaml@f0cdced3f974d769e32919ca5e2852315fae4f1b # v7.1.0
+    with:
+      token-source: access-roster
+      access-roster-issuer: ${{ vars.ACCESS_ROSTER_ISSUER }}
+      github-app: truvity-ci-automation
