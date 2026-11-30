@@ -184,6 +184,12 @@ const (
 	// dbComponent is the slot's component: one database for the product.
 	dbComponent = App
 
+	// dbLane is the slot's lane. Each install has its own Cluster, named after
+	// the release, so the lane needs no run id; with one, the grants Job
+	// (<cluster>-<component>-<lane>-grants) ran past Kubernetes' 63-byte label
+	// limit on master (us-r<run>-a<n> twice).
+	dbLane = "ci"
+
 	// clusterDomain is the Kubernetes cluster domain, the chart's default
 	// (database.clusterDomain).
 	clusterDomain = "cluster.local"
@@ -198,15 +204,14 @@ func (c Config) DatabaseHost() string {
 	return c.Cluster() + "-rw." + c.Namespace + ".svc." + clusterDomain
 }
 
-// DatabaseName is the slot's database, <component>_<lane> with "-" as "_";
-// the lane is the release.
+// DatabaseName is the slot's database, <component>_<lane> with "-" as "_".
 func (c Config) DatabaseName() string {
-	return strings.ReplaceAll(dbComponent+"_"+c.Release, "-", "_")
+	return strings.ReplaceAll(dbComponent+"_"+dbLane, "-", "_")
 }
 
 // RoleSecret is a role's (owner or app) client certificate Secret of the slot.
 func (c Config) RoleSecret(role string) string {
-	return c.Cluster() + "-role-" + dbComponent + "-" + c.Release + "-" + role
+	return c.Cluster() + "-role-" + dbComponent + "-" + dbLane + "-" + role
 }
 
 // ServerCASecret is the Cluster's own server authority (CNPG's, key ca.crt).
@@ -223,7 +228,7 @@ func (c Config) DBSet() []string {
 	return []string{
 		"clusterName=" + c.Cluster(),
 		"slot.component=" + dbComponent,
-		"slot.lane=" + c.Release,
+		"slot.lane=" + dbLane,
 		"slot.appConnectionLimit=30",
 		"reclaimPolicy=delete",
 		"clientCertificateIssuerRef.name=" + c.ClientIssuer(),

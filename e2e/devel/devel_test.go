@@ -27,9 +27,9 @@ func TestTheNamesDeriveFromTheRelease(t *testing.T) {
 		c.Cluster():           "us-r42-a1-infra-pg",
 		c.DBRelease():         "us-r42-a1-db",
 		c.DatabaseHost():      "us-r42-a1-infra-pg-rw.ci-example.svc." + "cluster.local",
-		c.DatabaseName():      "url_shortener_us_r42_a1",
-		c.RoleSecret("owner"): "us-r42-a1-infra-pg-role-url-shortener-us-r42-a1-owner",
-		c.RoleSecret("app"):   "us-r42-a1-infra-pg-role-url-shortener-us-r42-a1-app",
+		c.DatabaseName():      "url_shortener_ci",
+		c.RoleSecret("owner"): "us-r42-a1-infra-pg-role-url-shortener-ci-owner",
+		c.RoleSecret("app"):   "us-r42-a1-infra-pg-role-url-shortener-ci-app",
 		c.ServerCASecret():    "us-r42-a1-infra-pg-ca",
 		c.ClientIssuer():      "us-r42-a1-infra-pg-client",
 		c.Host():              "us-r42-a1.installs.example.test",
@@ -258,7 +258,7 @@ func TestTheDatabaseReleaseAndTheApplicationNameTheSameSlot(t *testing.T) {
 
 	for _, want := range []string{
 		"clusterName=" + c.Cluster(),
-		"slot.lane=" + c.Release,
+		"slot.lane=ci",
 		"reclaimPolicy=delete",
 		"clientCertificateIssuerRef.name=" + c.ClientIssuer(),
 		"clientCertificateIssuerRef.kind=Issuer",
