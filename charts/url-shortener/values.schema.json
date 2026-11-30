@@ -1202,7 +1202,7 @@
         },
         "scope": {
           "type": "string",
-          "description": "metadata.log_name of every record. Empty is the release's namespace."
+          "description": "metadata.log_name of every record: the scope of the audit writer's AuditLog. Required when enabled."
         },
         "stream": {
           "type": "string",

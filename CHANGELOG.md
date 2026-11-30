@@ -24,9 +24,15 @@ subjects under them are the GitHub Release's own list.
   5). A metered call fails when its record is not made durable: a create
   answers Unavailable (insert, emit, commit) and a redirect 503. The prober is
   recorded and never metered, and audit with the prober needs the transport on
-  for both components it calls. `audit.customer` has no default. Audit is
+  for both components it calls. `audit.customer` and `audit.scope` (the
+  writer's `AuditLog` scope) have no default and are required when enabled.
+  With audit on, `redirect` is not ready while its audit connection is down,
+  so an instance that could only answer 503 leaves the Service. Audit is
   forced off in a namespace named `ci-*`, `emp-*` or `*-test`, and off renders
   byte for byte what the chart rendered before.
+- **The prober's links expire ten minutes after it creates them**, so the
+  links stored (live and unexpired) drop them within one hourly sample: the
+  prober is never metered, its links included.
 - **`urls catalogue [--release V] [--meters]`** prints the payload of the
   project's `AuditCatalogue` (with `action_meters`) or of its `Meter`
   document; the committed `deploy/audit/audit-catalogue.json` and

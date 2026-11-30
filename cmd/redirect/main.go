@@ -107,8 +107,9 @@ func run() error {
 	// process that is doing exactly what it should. Exiting here instead is
 	// what turned a one-minute database reload into a crash loop.
 	var (
-		pool   atomic.Pointer[runtime.Database]
-		stream atomic.Pointer[nats.Conn]
+		pool     atomic.Pointer[runtime.Database]
+		stream   atomic.Pointer[nats.Conn]
+		auditing atomic.Pointer[audit.Auditor]
 	)
 	probes := runtime.Probes(cfg.Probes.Address, func(ctx context.Context) error {
 		db := pool.Load()
@@ -120,6 +121,17 @@ func run() error {
 		}
 		if nc := stream.Load(); nc == nil || !nc.IsConnected() {
 			return errors.New("not connected to the event stream")
+		}
+		// With audit on, an instance whose audit connection is down could
+		// only answer 503: it leaves the Service until the connection is back.
+		if cfg.Audit.Enabled {
+			a := auditing.Load()
+			if a == nil {
+				return errors.New("audit: not connected yet")
+			}
+			if err := a.Ready(); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -174,6 +186,7 @@ func run() error {
 		return err
 	}
 	defer stopAudit()
+	auditing.Store(auditor)
 
 	manager := redirect.NewManager(log, storeClient, subjectPublisher{
 		publisher: publisher,

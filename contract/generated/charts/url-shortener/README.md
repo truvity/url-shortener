@@ -151,7 +151,7 @@
 | `podSecurity.fsGroup` | NonNegativeInt | `65532` |  |
 | `audit.enabled` | boolean | `false` |  |
 | `audit.customer` | string | `""` | customer_id of every usage event. Required when enabled. |
-| `audit.scope` | string | `""` | metadata.log_name of every record. Empty is the release's namespace. |
+| `audit.scope` | string | `""` | metadata.log_name of every record: the scope of the audit writer's AuditLog. Required when enabled. |
 | `audit.stream` | NonEmptyString | `"url-shortener-audit"` |  |
 | `audit.subject` | NonEmptyString | `"url-shortener.audit.url-shortener"` |  |
 | `audit.nats.url` | string | `""` | Empty is events.url. |

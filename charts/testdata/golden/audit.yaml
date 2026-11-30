@@ -99,7 +99,7 @@ data:
       prober:
         namespace: default
         serviceAccount: example-prober
-      scope: default
+      scope: devel
       stream: url-shortener-audit
       subject: url-shortener.audit.url-shortener
     drain:
@@ -150,7 +150,7 @@ data:
       prober:
         namespace: default
         serviceAccount: example-prober
-      scope: default
+      scope: devel
       stream: url-shortener-audit
       subject: url-shortener.audit.url-shortener
     drain:
@@ -488,7 +488,7 @@ spec:
         # Restart on a configuration change. Without this a `helm upgrade`
         # that only edits the ConfigMap changes nothing at all: the pods keep
         # the file they started with, and the deploy reads as successful.
-        checksum/config: 69b896664598c429d2861c1ff6d6733f39364c112b7fb09b381968e8a0bea444
+        checksum/config: 887d3c6550a99a76ce263d387107832a725d64ed090d16eabeca92a5b3a66deb
     spec:
       serviceAccountName: example-redirect
       securityContext:
@@ -664,7 +664,7 @@ spec:
         # Restart on a configuration change. Without this a `helm upgrade`
         # that only edits the ConfigMap changes nothing at all: the pods keep
         # the file they started with, and the deploy reads as successful.
-        checksum/config: e6b21eb1bbb368c9a44797ed254e9fcd22ea0b1883ffe96fd557b60608c99b0e
+        checksum/config: 00b302512df23ce730f84d17ac18c0fe2f74d867b533f03e4c87431ab00f0484
     spec:
       serviceAccountName: example-urls
       securityContext:
