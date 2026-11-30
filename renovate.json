@@ -50,6 +50,13 @@
       ],
       "groupName": "OpenTelemetry (starter, instrumentation and SDK)",
       "automerge": false
+    },
+    {
+      "description": "pgx stays below 5.13 until truvity/cnpg's pgclient works with it: pgx 5.13 no longer keeps file-backed client certificates in TLSConfig.Certificates, and pgclient replaces TLSConfig on each new connection, so the client certificate is dropped and the shared cluster refuses the sign-in (FATAL: connection requires a valid client certificate). Remove this rule when url-shortener moves to a pgclient release that supports pgx 5.13.",
+      "matchPackageNames": [
+        "github.com/jackc/pgx/v5"
+      ],
+      "allowedVersions": "<5.13.0"
     }
   ],
   "customManagers": [
