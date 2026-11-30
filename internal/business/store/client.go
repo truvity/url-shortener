@@ -234,7 +234,12 @@ func (c *Client) GetURLByLongURL(ctx context.Context, longURL string) (*URLInfo,
 	}, nil
 }
 
-// GetURLString retrieves long URL string by url_key (for redirect)
+// GetURLString retrieves long URL string by url_key (for redirect).
+//
+// A deleted entry and an expired one (expires_at at or before now) give no
+// long URL: both are an error, so a redirect answers them as it answers a
+// key it does not know (404). The owner's reads of the entry (GetURL,
+// ListURLs) still return it with its expires_at.
 func (c *Client) GetURLString(ctx context.Context, urlKey string) (string, error) {
 	info, err := c.GetURL(ctx, urlKey)
 	if err != nil {
@@ -246,7 +251,16 @@ func (c *Client) GetURLString(ctx context.Context, urlKey string) (string, error
 	if info.DeletedAt != nil {
 		return "", fmt.Errorf("URL was deleted: %s", urlKey)
 	}
+	if expired(info.ExpiresAt, time.Now()) {
+		return "", fmt.Errorf("URL has expired: %s", urlKey)
+	}
 	return info.LongURL, nil
+}
+
+// expired reports whether an entry with this expires_at no longer redirects
+// at now. No expires_at never expires; the expiry instant itself is expired.
+func expired(expiresAt *time.Time, now time.Time) bool {
+	return expiresAt != nil && !expiresAt.After(now)
 }
 
 // FindURLByLongURL finds URL by long_url (for idempotency check)

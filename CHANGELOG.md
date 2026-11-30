@@ -6,6 +6,15 @@ subjects under them are the GitHub Release's own list.
 
 ## Unreleased
 
+### Fixed
+
+- **An expired link no longer redirects.** `GET /r/{url_key}` answers an
+  entry whose `expires_at` is at or before now with 404, as it answers a
+  deleted or unknown key; it used to redirect it. `Resolve` gives an expired
+  key the same error as a deleted one. The owner's reads (`Get`, `List`) still
+  return the entry with its `expires_at`, and an entry without `expires_at`
+  never expires.
+
 ## v1.57.0
 
 ### Added
