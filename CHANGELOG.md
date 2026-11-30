@@ -34,6 +34,8 @@ subjects under them are the GitHub Release's own list.
   in `drift`. Both are unsigned: the owner signs them before a writer reads
   them.
 
+## v1.58.0
+
 ### Fixed
 
 - **An expired link no longer redirects.** `GET /r/{url_key}` answers an
