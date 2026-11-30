@@ -43,6 +43,8 @@ func Open(cfg config.Audit, component, version string, identity *transport.Ident
 		return nil, nil, errors.New("audit: nats.url, stream and subject are required when audit is enabled")
 	case cfg.Customer == "":
 		return nil, nil, errors.New("audit: customer is required when audit is enabled")
+	case cfg.Scope == "":
+		return nil, nil, errors.New("audit: scope is required when audit is enabled")
 	}
 	opts, err := runtime.NATSOptions("url-shortener-"+component+"-audit", cfg.NATS.TokenFile)
 	if err != nil {
@@ -78,6 +80,12 @@ func Open(cfg config.Audit, component, version string, identity *transport.Ident
 		stopDriver()
 		nc.Close()
 		return nil, nil, err
+	}
+	a.ready = func() error {
+		if !nc.IsConnected() {
+			return errors.New("audit: not connected to the broker")
+		}
+		return nil
 	}
 	return a, func() { stopDriver(); _ = nc.Drain() }, nil
 }

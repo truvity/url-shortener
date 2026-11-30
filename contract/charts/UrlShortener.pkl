@@ -721,7 +721,7 @@ class Audit {
   /// customer_id of every usage event. Required when enabled.
   customer: String = ""
 
-  /// metadata.log_name of every record. Empty is the release's namespace.
+  /// metadata.log_name of every record: the scope of the audit writer's AuditLog. Required when enabled.
   scope: String = ""
 
   stream: V.NonEmptyString = "url-shortener-audit"

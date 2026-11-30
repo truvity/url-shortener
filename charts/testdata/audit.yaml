@@ -37,3 +37,4 @@ prober:
 audit:
   enabled: true
   customer: internal
+  scope: devel

@@ -20,6 +20,7 @@ import (
 
 	"github.com/truvity/url-shortener/internal/audit"
 	"github.com/truvity/url-shortener/internal/audit/audittest"
+	"github.com/truvity/url-shortener/internal/config"
 )
 
 const key = "abcd1234"
@@ -293,4 +294,33 @@ func TestTheCatalogueAloneHoldsEveryRecord(t *testing.T) {
 		seen[m.Action()] = true
 	}
 	assert.Len(t, seen, len(c.Actions), "a record of every action")
+}
+
+// Audit off is always ready, and a disabled block opens no connection.
+func TestAuditOffIsReadyAndOpensNothing(t *testing.T) {
+	var off *audit.Auditor
+	require.NoError(t, off.Ready())
+	a, stop, err := audit.Open(config.Audit{}, "redirect", "v1.0.0", nil, nil)
+	require.NoError(t, err)
+	defer stop()
+	assert.Nil(t, a)
+	require.NoError(t, a.Ready())
+}
+
+// An enabled block without its customer or scope is refused before anything is dialled.
+func TestAnEnabledBlockNeedsItsParts(t *testing.T) {
+	base := config.Audit{Enabled: true, NATS: config.NATS{URL: "nats://127.0.0.1:1"}, Stream: "s", Subject: "a.b",
+		Customer: "internal", Scope: "devel"}
+	for name, mutate := range map[string]func(*config.Audit){
+		"no customer": func(c *config.Audit) { c.Customer = "" },
+		"no scope":    func(c *config.Audit) { c.Scope = "" },
+		"no stream":   func(c *config.Audit) { c.Stream = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := base
+			mutate(&c)
+			_, _, err := audit.Open(c, "urls", "v1.0.0", nil, nil)
+			require.Error(t, err)
+		})
+	}
 }

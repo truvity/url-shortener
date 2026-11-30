@@ -54,6 +54,8 @@ type Options struct {
 
 // Auditor sends url-shortener's records. A nil Auditor sends nothing.
 type Auditor struct {
+	// ready says whether the transport can take a record now; nil is always.
+	ready    func() error
 	e        *emitter.Emitter
 	customer string
 	timeout  time.Duration
@@ -86,6 +88,16 @@ func New(o Options) (*Auditor, error) {
 		log = slog.Default()
 	}
 	return &Auditor{e: e, customer: o.Customer, timeout: timeout, log: log}, nil
+}
+
+// Ready says whether a required record can be made durable now: an error
+// while the audit connection is down, when every metered call would fail.
+// A nil Auditor (audit off) is always ready.
+func (a *Auditor) Ready() error {
+	if a == nil || a.ready == nil {
+		return nil
+	}
+	return a.ready()
 }
 
 // Release is the release a record names for a binary's version: the module version without its `v` (a tag, or Go's

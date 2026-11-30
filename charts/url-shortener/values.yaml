@@ -628,7 +628,8 @@ audit:
   # customer_id of every usage event: the customer of this installation.
   # Required when enabled, and no default: an install names its own.
   customer: ""
-  # metadata.log_name of every record. Empty means this release's namespace.
+  # metadata.log_name of every record: the scope of the audit writer's
+  # AuditLog for this install. Required when enabled, and no default.
   scope: ""
   # The JetStream stream and subject of url-shortener's audit log. They belong
   # to the deployment of url-shortener's audit writer, which makes them; this

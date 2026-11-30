@@ -651,7 +651,7 @@ named *-test), whatever the values say. Off renders nothing of audit at all,
 so the render is what it was before the block existed.
 
 On, what audit needs is refused here rather than at start-up: the customer
-(no default: an install names its own), a broker audience to mint the token
+and the scope (no default for either: an install names its own), a broker audience to mint the token
 for, and, while the prober runs, a transport identity on both components it
 calls. The prober is never metered, and the only way a component tells its
 calls apart is the identity the transport names.
@@ -664,6 +664,9 @@ Renders "yes" or nothing.
 {{- if and $a.enabled (not (hasPrefix "ci-" $ns)) (not (hasPrefix "emp-" $ns)) (not (hasSuffix "-test" $ns)) -}}
 {{- if not $a.customer -}}
 {{- fail "audit.customer is required when audit.enabled: it is customer_id of every usage event, and an install names its own" -}}
+{{- end -}}
+{{- if not $a.scope -}}
+{{- fail "audit.scope is required when audit.enabled: it is metadata.log_name of every record, and must be the scope of the audit writer's AuditLog for this install" -}}
 {{- end -}}
 {{- if not (include "url-shortener.auditAudience" .) -}}
 {{- fail "audit.nats.audience (or events.auth.audience) is required when audit.enabled: the audit connection authenticates with a projected ServiceAccount token for it" -}}
@@ -691,7 +694,7 @@ it. Returns JSON, `null` while audit is off.
 {{- if include "url-shortener.auditOn" . -}}
 {{- $a := .Values.audit -}}
 {{- $nats := dict "url" ((($a.nats | default dict).url) | default .Values.events.url) "tokenFile" "/var/run/audit/token" -}}
-{{- $cfg := dict "enabled" true "nats" $nats "stream" $a.stream "subject" $a.subject "customer" $a.customer "scope" ($a.scope | default .Release.Namespace) -}}
+{{- $cfg := dict "enabled" true "nats" $nats "stream" $a.stream "subject" $a.subject "customer" $a.customer "scope" $a.scope -}}
 {{- if .Values.prober.enabled -}}
 {{- $_ := set $cfg "prober" (dict "namespace" .Release.Namespace "serviceAccount" (include "url-shortener.proberServiceAccountName" .)) -}}
 {{- end -}}

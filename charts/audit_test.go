@@ -107,7 +107,7 @@ func TestTheRenderedAuditBlockLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, a := range map[string]config.Audit{"urls": urls.Audit, "redirect": redirect.Audit} {
-		if !a.Enabled || a.Customer != "internal" || a.Scope != "default" || a.NATS.TokenFile != "/var/run/audit/token" || a.Prober == nil {
+		if !a.Enabled || a.Customer != "internal" || a.Scope != "devel" || a.NATS.TokenFile != "/var/run/audit/token" || a.Prober == nil {
 			t.Errorf("%s: the audit block did not decode: %+v", name, a)
 		}
 	}
@@ -202,6 +202,14 @@ func TestAuditNeedsItsCustomer(t *testing.T) {
 	out, err := render(t, auditOn("--set", "audit.customer=")...)
 	if err == nil || !strings.Contains(out, "audit.customer is required") {
 		t.Errorf("audit on without a customer rendered:\n%s", out)
+	}
+}
+
+// The scope has no default either: it must be the writer's AuditLog scope.
+func TestAuditNeedsItsScope(t *testing.T) {
+	out, err := render(t, auditOn("--set", "audit.scope=")...)
+	if err == nil || !strings.Contains(out, "audit.scope is required") {
+		t.Errorf("audit on without a scope rendered:\n%s", out)
 	}
 }
 
