@@ -79,3 +79,42 @@ func TestStatHoldCanBeTurnedOff(t *testing.T) {
 		t.Fatalf("statSettle 0 still held: %v", err)
 	}
 }
+
+// creatingUrls keeps the Create requests it is sent.
+type creatingUrls struct {
+	urlshortenerv1connect.UrlsServiceClient
+
+	got []*v1.CreateRequest
+}
+
+func (c *creatingUrls) Create(_ context.Context, req *connect.Request[v1.CreateRequest]) (*connect.Response[v1.CreateResponse], error) {
+	c.got = append(c.got, req.Msg)
+	return connect.NewResponse(&v1.CreateResponse{Url: &v1.Url{Key: "abcd1234", LongUrl: req.Msg.GetLongUrl()}}), nil
+}
+
+// Every link the prober creates expires LinkLifetime after it is made, so the
+// audit sample of the links stored (live and unexpired) drops it within one
+// hourly sample: the prober is never metered, its links included.
+func TestTheProbersLinksExpire(t *testing.T) {
+	urls := &creatingUrls{}
+	p := &prober{urls: urls}
+	before := time.Now()
+	key, err := p.create(context.Background(), "https://example.com/probe-x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key != "abcd1234" || len(urls.got) != 1 {
+		t.Fatalf("key %q after %d creates", key, len(urls.got))
+	}
+	expires := urls.got[0].GetExpiresAt()
+	if expires == nil {
+		t.Fatal("the prober created a link that never expires")
+	}
+	at := expires.AsTime()
+	if at.Before(before.Add(LinkLifetime)) || at.After(time.Now().Add(LinkLifetime)) {
+		t.Errorf("expires_at %v, want %v after the create", at, LinkLifetime)
+	}
+	if LinkLifetime > 10*time.Minute {
+		t.Errorf("LinkLifetime %v: a prober link must expire within one hourly sample, and soon", LinkLifetime)
+	}
+}

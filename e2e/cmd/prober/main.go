@@ -231,6 +231,24 @@ type prober struct {
 	statSettle time.Duration
 }
 
+// LinkLifetime is how long a link the prober creates redirects. The prober
+// never deletes its links, and a pass needs its link for well under a minute
+// (the redirect, then the stat journey's patience and hold), so each one
+// expires ten minutes after it is made: the audit sample of the links stored
+// (url-shortener.links.stored, live AND unexpired) drops the prober's links
+// within one hourly sample, as the prober is never metered.
+const LinkLifetime = 10 * time.Minute
+
+// create is the "urls" journey's call: one fresh link that expires after
+// LinkLifetime. It returns the key.
+func (p *prober) create(ctx context.Context, longURL string) (string, error) {
+	url, err := journey.CreateURLExpiring(ctx, p.urls, longURL, time.Now().Add(LinkLifetime))
+	if err != nil {
+		return "", err
+	}
+	return url.GetKey(), nil
+}
+
 // loop runs one pass immediately, then one every interval, until ctx is
 // done.
 func (p *prober) loop(ctx context.Context, interval time.Duration) {
@@ -257,11 +275,7 @@ func (p *prober) once(ctx context.Context) {
 	longURL := fmt.Sprintf("https://example.com/%s%s", p.keyPrefix, randomSuffix())
 
 	key, ok := record(ctx, p, journey.Urls, func() (string, error) {
-		url, err := journey.CreateURL(ctx, p.urls, longURL)
-		if err != nil {
-			return "", err
-		}
-		return url.GetKey(), nil
+		return p.create(ctx, longURL)
 	})
 	if !ok {
 		return
