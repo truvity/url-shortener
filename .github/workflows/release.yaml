@@ -3,13 +3,14 @@
 # cannot be got wrong). Hosted runner, GHCR through the repository's own
 # GITHUB_TOKEN. The loaders (ts/, python/, kotlin/) are not released.
 #
-# The tag is cut by the release bot (truvity-ci-automation, auto-release.yaml
-# on ci-workflows v7.1.0): AUTO_RELEASE is armed for this repository
-# (truvity/nexus#113, 12-01). It tags the top CHANGELOG heading when that is
-# newer than the latest tag: at once on a merge titled "chore: release vX.Y.Z",
-# on a "fix:" merge or a merge labelled security, otherwise on the Monday run.
-# A tag deploys to devel through Kargo, so merging a release heading needs a
-# slot from arch first. To pause, set the repository variable AUTO_RELEASE=false.
+# Cut by the release bot (auto-release.yaml, ci-workflows v7.1.0, App
+# truvity-ci-automation), or by a person with the release-tags bypass.
+# The bot tags the version of the top CHANGELOG.md heading when it is newer
+# than the latest tag, at once on a merge titled "chore: release vX.Y.Z", on
+# a "fix:" merge or a merge labelled "security", and otherwise on Monday.
+# A tag of this repository is promoted to devel by Kargo, so the tag needs
+# a slot from arch; open no window without setting the repository variable
+# AUTO_RELEASE=false first, and unset it when the window ends.
 name: Release
 
 on:
