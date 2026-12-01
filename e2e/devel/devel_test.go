@@ -62,13 +62,23 @@ func TestEveryAppAccountButTheArchiversIsMadeByTheInstall(t *testing.T) {
 		"serviceAccount.create=false",
 		"serviceAccount.components.log.name=" + devel.StandingS3Account,
 		"route.hostname=" + c.Host(),
-		"route.parentRef.kind=ListenerSet",
+		"exposure.parentRefs[0].kind=ListenerSet",
+		"exposure.parentRefs[0].name=url-shortener-installs",
+		"exposure.parentRefs[0].namespace=envoy-gateway-system",
+		"exposure.parentRefs[1].kind=ListenerSet",
+		"exposure.parentRefs[1].name=url-shortener-installs",
+		"exposure.parentRefs[1].namespace=edge-shared-generic-cloudflare",
 		"installName=" + c.Release,
 		"archive.prefix=" + c.ArchivePrefix(),
 	} {
 		if !strings.Contains(set, want) {
 			t.Errorf("the application values lack %q", want)
 		}
+	}
+
+	// route.parentRef would win over the list: the install must not set it.
+	if strings.Contains(set, "route.parentRef.") {
+		t.Errorf("the application values set route.parentRef, which wins over exposure.parentRefs")
 	}
 
 	// The standing account must never be one the install creates or deletes.

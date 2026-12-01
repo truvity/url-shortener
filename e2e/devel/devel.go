@@ -53,12 +53,9 @@ const (
 	// ACK resources).
 	StandingS3Account = "tenant-test-s3"
 
-	// ParentName names the ListenerSet a release's route attaches to: the
-	// per-install wildcard group.
+	// ParentName names the ListenerSets a release's route attaches to: the
+	// per-install wildcard group, one per Gateway (ParentNamespaces).
 	ParentName = App + "-installs"
-
-	// ParentNamespace is the namespace that ListenerSet lives in.
-	ParentNamespace = "envoy-gateway-system"
 
 	// NATSAudience is the audience of the ServiceAccount token the
 	// consumers present to the broker.
@@ -66,6 +63,16 @@ const (
 
 	releasePrefix = "us-r"
 )
+
+// ParentNamespaces are the namespaces of the ListenerSets a release's route
+// attaches to, in order (exposure.parentRefs). Two while devel's per-install
+// wildcards move from the old `public` Gateway (envoy-gateway-system) to the
+// shared per-company Gateway (edge-shared-generic-cloudflare):
+// the route names both, so the move has no gap. Once the company one carries
+// the traffic the envoy-gateway-system entry goes.
+func ParentNamespaces() []string {
+	return []string{"envoy-gateway-system", "edge-shared-generic-cloudflare"}
+}
 
 // Config is everything an install needs from outside the repository.
 type Config struct {
@@ -313,13 +320,21 @@ func (c Config) AppSet() []string {
 		"serviceAccount.create=false",
 		"serviceAccount.components.log.name=" + StandingS3Account,
 
-		// The route: the public host, on the installs ListenerSet.
+		// The route: the public host, on the installs ListenerSets
+		// (exposure.parentRefs; route.parentRef.name stays empty, or it
+		// would win over the list).
 		"route.enabled=true",
 		"route.hostname=" + c.Host(),
-		"route.parentRef.name=" + ParentName,
-		"route.parentRef.group=gateway.networking.k8s.io",
-		"route.parentRef.kind=ListenerSet",
-		"route.parentRef.namespace=" + ParentNamespace,
+	}
+
+	for i, ns := range ParentNamespaces() {
+		p := fmt.Sprintf("exposure.parentRefs[%d].", i)
+		set = append(set,
+			p+"name="+ParentName,
+			p+"group=gateway.networking.k8s.io",
+			p+"kind=ListenerSet",
+			p+"namespace="+ns,
+		)
 	}
 
 	return set
