@@ -358,9 +358,8 @@
         }
       }
     },
-    "https://github.com/truvity/sluis/releases/download/v1.87.0/sluisctl_1.87.0_nix-flake.tar.gz#sluisctl": {
-      "last_modified": "1970-01-01T00:00:00Z",
-      "resolved": "tarball+https://github.com/truvity/sluis/releases/download/v1.87.0/sluisctl_1.87.0_nix-flake.tar.gz?narHash=sha256-toOAfsvgWirrlviI6RNSOTb1rspgD%2BYjR3KiYSNb0mE%3D#sluisctl"
+    "https://github.com/truvity/sluis/releases/download/v1.89.0/sluisctl_1.89.0_nix-flake.tar.gz#sluisctl": {
+      "resolved": "tarball+https://github.com/truvity/sluis/releases/download/v1.89.0/sluisctl_1.89.0_nix-flake.tar.gz?narHash=sha256-WRbr02iEdulH9TGqMdwrr9acTwMsadwtawBxtLiJxaE%3D#sluisctl"
     },
     "just-lsp@0.6.2": {
       "last_modified": "2026-08-27T07:16:00Z",
