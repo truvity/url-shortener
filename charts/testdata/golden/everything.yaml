@@ -519,6 +519,7 @@ spec:
         checksum/config: 2e0e94cac37a9b8e110659b1516fb7298ce64ae5fffb8ca24a96a11b766d1757
     spec:
       serviceAccountName: example-redirect
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1234
@@ -542,6 +543,7 @@ spec:
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL
@@ -685,6 +687,7 @@ spec:
         checksum/config: 58c33285b7a22dcb6201e7002e30e492e2d5a7c79f79287e89b1c3651b940c65
     spec:
       serviceAccountName: example-urls
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1234
@@ -708,6 +711,7 @@ spec:
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL
@@ -849,6 +853,7 @@ spec:
         checksum/config: 986b6fec65e4e8538f6f30cd16210812d9f0ec28cbde71794da193296c26db09
     spec:
       serviceAccountName: example-web
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1234
@@ -872,6 +877,7 @@ spec:
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL
@@ -979,6 +985,7 @@ spec:
         checksum/config: 47e01380a8812beefa72774fc5b371ca0be47edb0c50ec0202b9d1ae1a7b7ff1
     spec:
       serviceAccountName: example-stat
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1234
@@ -1002,6 +1009,7 @@ spec:
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL
@@ -1109,6 +1117,7 @@ spec:
         checksum/config: 51d30cb016cf0e5c4dae975b2bed5ae3a7d5bf1a91bce5cad97398fb714da08f
     spec:
       serviceAccountName: app-account
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1234
@@ -1132,6 +1141,7 @@ spec:
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL
@@ -1272,6 +1282,7 @@ spec:
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL
@@ -1598,6 +1609,7 @@ spec:
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL

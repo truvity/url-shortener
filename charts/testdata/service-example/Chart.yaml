@@ -12,5 +12,5 @@ appVersion: "0.0.0"
 # published it, at the version go.mod pins for the Go module.
 dependencies:
   - name: service-lib
-    version: 1.58.0
+    version: 1.59.0
     repository: oci://ghcr.io/truvity/charts
