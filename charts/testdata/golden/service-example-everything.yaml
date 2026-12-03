@@ -115,6 +115,7 @@ spec:
         checksum/config: cc6186f164f0a93b003ee29ab1fff0302aecdcb61cb5f436f686a32462cd92ec
     spec:
       serviceAccountName: echo-account
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1234
@@ -138,6 +139,7 @@ spec:
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL

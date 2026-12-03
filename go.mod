@@ -14,7 +14,7 @@ require (
 	github.com/neilotoole/slogt/v2 v2.0.0
 	github.com/stretchr/testify v1.12.1
 	github.com/truvity/cnpg/v2 v2.43.1
-	github.com/truvity/policy v1.58.0
+	github.com/truvity/policy v1.59.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/metric v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0

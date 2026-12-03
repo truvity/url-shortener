@@ -95,6 +95,7 @@ spec:
         checksum/config: 7ba5f605ad61fd49df31da7adb4b16413b6a964c4b8241ea2d695d7eba4ed02d
     spec:
       serviceAccountName: r-echo
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -118,6 +119,7 @@ spec:
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL
