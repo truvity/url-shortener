@@ -1,6 +1,6 @@
 dependencies:
 - name: service-lib
   repository: oci://ghcr.io/truvity/charts
-  version: 1.54.2
-digest: sha256:9dbe2811d09b5ebd6d34f8055563ec6d36002819898691086679ac8259ddccb8
-generated: "2026-10-23T00:16:14.085141304+02:00"
+  version: 1.58.0
+digest: sha256:da4fda28c209819a49d67ba42b5c302b30718093f1d0ceb48c7aec183ed62eef
+generated: "2026-12-03T15:09:27.644196727+07:00"

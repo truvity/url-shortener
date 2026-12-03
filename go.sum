@@ -138,8 +138,8 @@ github.com/truvity/cnpg/v2 v2.43.1 h1:0mMbOMsE0P2dexywWyKX5ju/y6moRBeAAQfMhYKA14
 github.com/truvity/cnpg/v2 v2.43.1/go.mod h1:aSw+oRCiB5LNAW0vu/OiUIZNL+Q6lizegzQ+QdVdRiM=
 github.com/truvity/ocictl v0.12.0 h1:KMxN/XRISWr8dbl2wxuGN8g3yghmxZZseJQlYih8XqM=
 github.com/truvity/ocictl v0.12.0/go.mod h1:r+ttqNz8WOpqNJ8XJGDrD73cEYakOOnaRO8bWoTyx2o=
-github.com/truvity/policy v1.57.2-0.20261203070200-92c261b3be4d h1:1kEMtjUn9MtIOp2qX49Hqrr+ebd5Rn2AL+woZRhdBMU=
-github.com/truvity/policy v1.57.2-0.20261203070200-92c261b3be4d/go.mod h1:btgI4EWdXksikuc2K9Qz8Jufem1zKCQZuaIuY9DmaSc=
+github.com/truvity/policy v1.58.0 h1:RFFOWXVuWOry/SCrtkmO4Nv8BlZ3C3dy3XCsiJXXpok=
+github.com/truvity/policy v1.58.0/go.mod h1:btgI4EWdXksikuc2K9Qz8Jufem1zKCQZuaIuY9DmaSc=
 github.com/urfave/cli/v3 v3.11.0 h1:P/euJp99kb9p0tlVY+iYTLYYTAQlfl0hR2gUO1Img1Q=
 github.com/urfave/cli/v3 v3.11.0/go.mod h1:ysVLtOEmg2tOy6PknnYVhDoouyC/6N42TMeoMzskhso=
 github.com/valyala/bytebufferpool v1.0.0 h1:GqA5TC/0021Y/b9FG4Oi9Mr3q7XYx6KllzawFIhcdPw=
