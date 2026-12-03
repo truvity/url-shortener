@@ -9,11 +9,11 @@ require (
 	connectrpc.com/otelconnect v0.10.0
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/gofiber/fiber/v3 v3.7.0
-	github.com/jackc/pgx/v5 v5.12.0
+	github.com/jackc/pgx/v5 v5.13.0
 	github.com/nats-io/nats.go v1.56.0
 	github.com/neilotoole/slogt/v2 v2.0.0
 	github.com/stretchr/testify v1.12.1
-	github.com/truvity/cnpg/v2 v2.43.1
+	github.com/truvity/cnpg/v2 v2.44.0
 	github.com/truvity/policy v1.59.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/metric v1.47.0
