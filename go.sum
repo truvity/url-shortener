@@ -138,8 +138,8 @@ github.com/truvity/cnpg/v2 v2.43.1 h1:0mMbOMsE0P2dexywWyKX5ju/y6moRBeAAQfMhYKA14
 github.com/truvity/cnpg/v2 v2.43.1/go.mod h1:aSw+oRCiB5LNAW0vu/OiUIZNL+Q6lizegzQ+QdVdRiM=
 github.com/truvity/ocictl v0.12.0 h1:KMxN/XRISWr8dbl2wxuGN8g3yghmxZZseJQlYih8XqM=
 github.com/truvity/ocictl v0.12.0/go.mod h1:r+ttqNz8WOpqNJ8XJGDrD73cEYakOOnaRO8bWoTyx2o=
-github.com/truvity/policy v1.54.2 h1:fHDt1tSQ7cvrb4C3SsqhylKtvBAc2fdFZOLEIJCPwTU=
-github.com/truvity/policy v1.54.2/go.mod h1:7zlVclPiBas2TvfUjZ/CxkZ47PU1iss5xa+lEi8vNkw=
+github.com/truvity/policy v1.57.2-0.20261203070200-92c261b3be4d h1:1kEMtjUn9MtIOp2qX49Hqrr+ebd5Rn2AL+woZRhdBMU=
+github.com/truvity/policy v1.57.2-0.20261203070200-92c261b3be4d/go.mod h1:btgI4EWdXksikuc2K9Qz8Jufem1zKCQZuaIuY9DmaSc=
 github.com/urfave/cli/v3 v3.11.0 h1:P/euJp99kb9p0tlVY+iYTLYYTAQlfl0hR2gUO1Img1Q=
 github.com/urfave/cli/v3 v3.11.0/go.mod h1:ysVLtOEmg2tOy6PknnYVhDoouyC/6N42TMeoMzskhso=
 github.com/valyala/bytebufferpool v1.0.0 h1:GqA5TC/0021Y/b9FG4Oi9Mr3q7XYx6KllzawFIhcdPw=
@@ -188,8 +188,8 @@ go.opentelemetry.io/otel/metric/x v0.69.0 h1:DjRLr15H83v+hCW7JA9NoJvOkYTtmq5YoDR
 go.opentelemetry.io/otel/metric/x v0.69.0/go.mod h1:uVvsMPMFFyj/HUQfrUnH3JjnOQ1dwFDorgFLRBasM0k=
 go.opentelemetry.io/otel/sdk v1.47.0 h1:zWXEr4j2lFefG87TU6Yg8a7ngfohIKFZHKp0Hf5hC6I=
 go.opentelemetry.io/otel/sdk v1.47.0/go.mod h1:VUc24kiOeoGsxG8G9ULx3fWKvB7jMhnGE8Oi607lgR0=
-go.opentelemetry.io/otel/sdk/log v0.22.0 h1:PRL+s6P63XT4E/bheEflopPUpVxuvANqZwtt89yhoGk=
-go.opentelemetry.io/otel/sdk/log v0.22.0/go.mod h1:JNp0sBELrjCTcu5W3GzABVypeU6vDJjBS+X0JISuz+g=
+go.opentelemetry.io/otel/sdk/log v1.47.0 h1:W4N/ZfgpkRRnmARnqYoQ6BrWA0mrj8IzVDNLlpmUJZY=
+go.opentelemetry.io/otel/sdk/log v1.47.0/go.mod h1:Wu74Z2EmOKXi2FleSNAb0Hyau2G+r5kubSEMJw5aAMs=
 go.opentelemetry.io/otel/sdk/log/logtest v0.22.0 h1:infPnfNrhCNgOUZRs3gWUg8vhoBUHihq02gwK05gzlg=
 go.opentelemetry.io/otel/sdk/log/logtest v0.22.0/go.mod h1:gkQZA3z15Bv3KU9vigBTi8dFechSozRP7v94X4VZv+s=
 go.opentelemetry.io/otel/sdk/metric v1.47.0 h1:lfISg2j93VT6yqdk9OfUaZmw/GfcZqCCV3jdXtsPnKw=

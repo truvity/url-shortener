@@ -11,6 +11,115 @@ from typing import Any
 SCHEMA_BASE = "https://github.com/truvity/policy/schemas/"
 
 SHARED_SCHEMAS: dict[str, dict[str, Any]] = {
+    "https://github.com/truvity/policy/schemas/calls.json": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://github.com/truvity/policy/schemas/calls.json",
+        "title": "calls",
+        "description": "The who-calls-whom catalog for workload mutual TLS: for each callee, the identities outside its own release that may call it, per environment. It renders as the `peers` of the `tls` fragment (fragments/tls.json). Grants only: a chart grants its own release's account to itself.",
+        "type": "object",
+        "additionalProperties": False,
+        "required": [
+            "services"
+        ],
+        "properties": {
+            "services": {
+                "type": "object",
+                "description": "Keyed by '<project>/<component>': the project that owns the chart and the key the chart exposes as 'tls.peers.<component>'.",
+                "propertyNames": {
+                    "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?/[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                },
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": [
+                        "environments"
+                    ],
+                    "properties": {
+                        "gateway_fronted": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": "An edge terminates TLS and forwards cleartext to this component, so it can never be strict."
+                        },
+                        "environments": {
+                            "type": "object",
+                            "description": "Keyed by environment name. List an environment even with no peers: an empty list says somebody looked and granted nobody; an absent one says nobody has.",
+                            "additionalProperties": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "properties": {
+                                    "strict": {
+                                        "type": "boolean",
+                                        "default": False,
+                                        "description": "Run this component with tls mode strict where the estate enforces it. Inert elsewhere."
+                                    },
+                                    "peers": {
+                                        "type": "array",
+                                        "items": {
+                                            "$ref": "#/$defs/peer"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "$defs": {
+            "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+                "description": "One account or project name, never a pattern."
+            },
+            "peer": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": [
+                    "serviceAccount",
+                    "why"
+                ],
+                "properties": {
+                    "project": {
+                        "$ref": "#/$defs/name",
+                        "description": "A project of the estate; its namespace is its own name, so none is stated."
+                    },
+                    "platform": {
+                        "$ref": "#/$defs/name",
+                        "description": "A caller that is not a project (an ingress gateway, say); it states its own namespace."
+                    },
+                    "namespace": {
+                        "$ref": "#/$defs/name"
+                    },
+                    "serviceAccount": {
+                        "$ref": "#/$defs/name"
+                    },
+                    "why": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Required: a grant with no reason is the shape a stale grant takes."
+                    }
+                },
+                "oneOf": [
+                    {
+                        "required": [
+                            "project"
+                        ],
+                        "not": {
+                            "required": [
+                                "namespace"
+                            ]
+                        }
+                    },
+                    {
+                        "required": [
+                            "platform",
+                            "namespace"
+                        ]
+                    }
+                ]
+            }
+        }
+    },
     "https://github.com/truvity/policy/schemas/fragments/bucket.json": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": "https://github.com/truvity/policy/schemas/fragments/bucket.json",
@@ -195,7 +304,7 @@ SHARED_SCHEMAS: dict[str, dict[str, Any]] = {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": "https://github.com/truvity/policy/schemas/fragments/platform.json",
         "title": "platform",
-        "description": "What the platform provides one component of a service chart: the image, the replicas, the account it runs as, how it is probed, where its identity is mounted, which secrets reach it as files, and how it exports telemetry. The shape of the `platform` block of a chart's values, read by the library chart (decision 0009). Nothing here is the service's own configuration: that is the chart's `config` block, which is the service's schema and nothing else.",
+        "description": "What the platform provides one component of a service chart: the image, the process it runs and the steps before it, the replicas, the account it runs as, how it is probed, where its identity is mounted, which secrets reach it as files, and how it exports telemetry. The shape of the `platform` block of a chart's values, read by the library chart (decision 0009). Nothing here is the service's own configuration: that is the chart's `config` block, which is the service's schema and nothing else.",
         "type": "object",
         "additionalProperties": False,
         "properties": {
@@ -230,6 +339,43 @@ SHARED_SCHEMAS: dict[str, dict[str, Any]] = {
                     "Never"
                 ],
                 "description": "Defaults to IfNotPresent."
+            },
+            "command": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": "The process this component runs, when its image's entry point is not it: one image that serves several processes (a web server and its workers, say) runs each as its own component with its own command (twelve-factor XII: the same image with a different entry point). It replaces the image's entry point; the file's path still arrives as `config` says, in `pathEnv` or as the `pathFlag` argument after it. Absent: the image's entry point."
+            },
+            "prepare": {
+                "type": "array",
+                "description": "Steps that run to completion, in order, in the pod before the process starts. Each runs the given command, with no argument, in the component's image, with its file, environment, secrets, mounts, resources and security context, so a step sees what the process will see. For producing what the process reads into the pod's own volumes (`volumes`), such as generated assets. Not for waiting on a dependency, which readiness answers, nor for checking the pod's identity, which a restart in the same pod can never re-admit (decision 0013).",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": [
+                        "name",
+                        "command"
+                    ],
+                    "properties": {
+                        "name": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$",
+                            "description": "The step's container name: unique in the pod, and never the component's own."
+                        },
+                        "command": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                                "type": "string",
+                                "minLength": 1
+                            },
+                            "description": "The step, as the container's command."
+                        }
+                    }
+                }
             },
             "replicas": {
                 "type": "integer",
@@ -870,5 +1016,492 @@ SHARED_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": [
             "probes"
         ]
+    },
+    "https://github.com/truvity/policy/schemas/tenant.v1/access.json": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://github.com/truvity/policy/schemas/tenant.v1/access.json",
+        "title": "tenant.v1 access",
+        "description": "tenant/access.yaml: groups of people, and the grants those groups hold on the company's own projects. A grant is a request, bounded by the company's access ceiling; it is not the access itself.",
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "groups": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": [
+                        "name"
+                    ],
+                    "properties": {
+                        "name": {
+                            "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name"
+                        },
+                        "members": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/email"
+                            },
+                            "description": "Each address must be in an e-mail domain the company holds; the checker refuses it otherwise."
+                        }
+                    }
+                }
+            },
+            "grants": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": [
+                        "group",
+                        "project",
+                        "scope"
+                    ],
+                    "properties": {
+                        "group": {
+                            "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name",
+                            "description": "A group this bundle defines."
+                        },
+                        "project": {
+                            "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name",
+                            "description": "A project this bundle defines."
+                        },
+                        "scope": {
+                            "enum": [
+                                "read",
+                                "write",
+                                "admin"
+                            ]
+                        },
+                        "why": {
+                            "type": "string",
+                            "description": "Required, and refused when empty. It is checked by the validator rather than the schema so that a missing reason is reported with its own code (missing-reason) and not as a generic shape failure."
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "https://github.com/truvity/policy/schemas/tenant.v1/alerts.json": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://github.com/truvity/policy/schemas/tenant.v1/alerts.json",
+        "title": "tenant.v1 alerts",
+        "description": "tenant/alerts.yaml: where a company's alerts go. A route sends one project's alerts to a receiver the bundle defines. A receiver's credentials are never in the bundle: a webhook receiver names the secret that holds its address.",
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "receivers": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": [
+                        "name",
+                        "kind",
+                        "target"
+                    ],
+                    "properties": {
+                        "name": {
+                            "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name"
+                        },
+                        "kind": {
+                            "enum": [
+                                "email",
+                                "webhook"
+                            ]
+                        },
+                        "target": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 254,
+                            "description": "An e-mail address for kind email; the NAME of a secret holding the address for kind webhook."
+                        }
+                    },
+                    "allOf": [
+                        {
+                            "if": {
+                                "properties": {
+                                    "kind": {
+                                        "const": "webhook"
+                                    }
+                                },
+                                "required": [
+                                    "kind"
+                                ]
+                            },
+                            "then": {
+                                "properties": {
+                                    "target": {
+                                        "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name"
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "if": {
+                                "properties": {
+                                    "kind": {
+                                        "const": "email"
+                                    }
+                                },
+                                "required": [
+                                    "kind"
+                                ]
+                            },
+                            "then": {
+                                "properties": {
+                                    "target": {
+                                        "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/email"
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            },
+            "routes": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": [
+                        "project",
+                        "receiver"
+                    ],
+                    "properties": {
+                        "project": {
+                            "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name",
+                            "description": "A project this bundle defines."
+                        },
+                        "receiver": {
+                            "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name",
+                            "description": "A receiver this bundle defines."
+                        },
+                        "severity": {
+                            "enum": [
+                                "info",
+                                "warning",
+                                "critical"
+                            ],
+                            "description": "Omitted means every severity."
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "https://github.com/truvity/policy/schemas/tenant.v1/ci.json": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://github.com/truvity/policy/schemas/tenant.v1/ci.json",
+        "title": "tenant.v1 ci",
+        "description": "tenant/ci.yaml: requests for the platform's CI to run for one of the company's projects, from one repository, for the named environments.",
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "requests": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": [
+                        "name",
+                        "project",
+                        "repository"
+                    ],
+                    "properties": {
+                        "name": {
+                            "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name"
+                        },
+                        "project": {
+                            "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name",
+                            "description": "A project this bundle defines."
+                        },
+                        "repository": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$",
+                            "description": "owner/name. The owner must be the company's registered source-hosting organisation."
+                        },
+                        "environments": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "https://github.com/truvity/policy/schemas/tenant.v1/clients.json": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://github.com/truvity/policy/schemas/tenant.v1/clients.json",
+        "title": "tenant.v1 clients",
+        "description": "tenant/clients.yaml: the OIDC clients a company asks the platform's identity provider to register. A client belongs to one of the company's own projects. A client's secret is never in the bundle.",
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "clients": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": [
+                        "name",
+                        "project",
+                        "kind"
+                    ],
+                    "properties": {
+                        "name": {
+                            "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name"
+                        },
+                        "project": {
+                            "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name",
+                            "description": "A project this bundle defines."
+                        },
+                        "kind": {
+                            "enum": [
+                                "web",
+                                "spa",
+                                "native",
+                                "service"
+                            ]
+                        },
+                        "redirect_uris": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/redirectUri"
+                            }
+                        },
+                        "post_logout_redirect_uris": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/redirectUri"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "https://github.com/truvity/policy/schemas/tenant.v1/defs.json": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json",
+        "title": "tenant.v1 definitions",
+        "description": "The scalar shapes the tenant.v1 sections share. Not a document: a section references these by $ref.",
+        "$defs": {
+            "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 63,
+                "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+                "description": "One bare name, never a pattern: a glob in a name is a grant to everything it matches, including what does not exist yet."
+            },
+            "host": {
+                "type": "string",
+                "maxLength": 253,
+                "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+                "description": "One DNS name, never a wildcard."
+            },
+            "email": {
+                "type": "string",
+                "maxLength": 254,
+                "pattern": "^[A-Za-z0-9._%+-]+@[a-z0-9]([a-z0-9.-]*[a-z0-9])?$",
+                "description": "One address, never a pattern."
+            },
+            "redirectUri": {
+                "type": "string",
+                "maxLength": 2048,
+                "pattern": "^(https://[^*\\s]+|http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?(/[^*\\s]*)?)$",
+                "description": "An https URL, or a plain-http loopback URL for a native client. No wildcard: a pattern in a redirect is an open redirect."
+            }
+        }
+    },
+    "https://github.com/truvity/policy/schemas/tenant.v1/github.json": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://github.com/truvity/policy/schemas/tenant.v1/github.json",
+        "title": "tenant.v1 github",
+        "description": "tenant/github.yaml: source-hosting rows. Only the organisation key is checked here; the rest of the shape belongs to the tool that applies the rows, which has its own loader and its own refusals. The additional properties are therefore allowed on purpose.",
+        "type": "object",
+        "required": [
+            "organization"
+        ],
+        "properties": {
+            "organization": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 39,
+                "pattern": "^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$",
+                "description": "The organisation name. It must equal the one in the company's registration (wrong-org)."
+            }
+        },
+        "additionalProperties": True
+    },
+    "https://github.com/truvity/policy/schemas/tenant.v1/manifest.json": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://github.com/truvity/policy/schemas/tenant.v1/manifest.json",
+        "title": "tenant.v1 manifest",
+        "description": "tenant/tenant.yaml: which company the bundle is for and which interface it was written for. The company must match the platform's registration; the checker refuses a bundle whose manifest says otherwise.",
+        "type": "object",
+        "additionalProperties": False,
+        "required": [
+            "schema",
+            "company",
+            "interface"
+        ],
+        "properties": {
+            "schema": {
+                "const": "tenant.v1",
+                "description": "The bundle format."
+            },
+            "company": {
+                "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name",
+                "description": "The company's slug, as the platform registered it."
+            },
+            "interface": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The interface revision the bundle was written for. It only grows and a step only adds; a checker reads its own revision and the one before it, and refuses a newer one."
+            }
+        }
+    },
+    "https://github.com/truvity/policy/schemas/tenant.v1/projects.json": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://github.com/truvity/policy/schemas/tenant.v1/projects.json",
+        "title": "tenant.v1 projects",
+        "description": "tenant/projects.yaml: the projects a company runs and the endpoints each publishes. A project name is unique across the platform, not only within the company.",
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "projects": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": [
+                        "name"
+                    ],
+                    "properties": {
+                        "name": {
+                            "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name"
+                        },
+                        "description": {
+                            "type": "string",
+                            "maxLength": 500
+                        },
+                        "environments": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name"
+                            },
+                            "description": "The environments the project runs in. Omitted means the platform's default set."
+                        },
+                        "endpoints": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": [
+                                    "name",
+                                    "host"
+                                ],
+                                "properties": {
+                                    "name": {
+                                        "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name"
+                                    },
+                                    "host": {
+                                        "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/host",
+                                        "description": "Must be in a zone the company owns; the checker refuses it otherwise."
+                                    },
+                                    "visibility": {
+                                        "enum": [
+                                            "internal",
+                                            "public"
+                                        ],
+                                        "default": "internal"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "https://github.com/truvity/policy/schemas/tenant.v1/registry.json": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://github.com/truvity/policy/schemas/tenant.v1/registry.json",
+        "title": "tenant.v1 registry",
+        "description": "tenant/registry.yaml: container-registry project rows the platform hosts for a company. A row names a registry the company holds; the checker refuses one it does not.",
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "projects": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": [
+                        "project",
+                        "registry"
+                    ],
+                    "properties": {
+                        "project": {
+                            "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name",
+                            "description": "A project this bundle defines."
+                        },
+                        "registry": {
+                            "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name",
+                            "description": "One of the registries in the company's registration."
+                        },
+                        "repositories": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "https://github.com/truvity/policy/schemas/tenant.v1/status.json": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://github.com/truvity/policy/schemas/tenant.v1/status.json",
+        "title": "tenant.v1 status",
+        "description": "tenant/status.yaml: the entities a company shows on the platform's status page, each tied to one of its projects.",
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "entities": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": [
+                        "name",
+                        "project",
+                        "title"
+                    ],
+                    "properties": {
+                        "name": {
+                            "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name"
+                        },
+                        "project": {
+                            "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name",
+                            "description": "A project this bundle defines."
+                        },
+                        "title": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                        },
+                        "endpoint": {
+                            "$ref": "https://github.com/truvity/policy/schemas/tenant.v1/defs.json#/$defs/name",
+                            "description": "An endpoint of that project; the entity reports that endpoint's health."
+                        }
+                    }
+                }
+            }
+        }
     }
 }
