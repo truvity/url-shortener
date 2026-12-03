@@ -130,8 +130,17 @@
       },
       "$id": "https://github.com/truvity/policy/schemas/fragments/platform.json",
       "additionalProperties": false,
-      "description": "What the platform provides one component of a service chart: the image, the replicas, the account it runs as, how it is probed, where its identity is mounted, which secrets reach it as files, and how it exports telemetry. The shape of the `platform` block of a chart's values, read by the library chart (decision 0009). Nothing here is the service's own configuration: that is the chart's `config` block, which is the service's schema and nothing else.",
+      "description": "What the platform provides one component of a service chart: the image, the process it runs and the steps before it, the replicas, the account it runs as, how it is probed, where its identity is mounted, which secrets reach it as files, and how it exports telemetry. The shape of the `platform` block of a chart's values, read by the library chart (decision 0009). Nothing here is the service's own configuration: that is the chart's `config` block, which is the service's schema and nothing else.",
       "properties": {
+        "command": {
+          "description": "The process this component runs, when its image's entry point is not it: one image that serves several processes (a web server and its workers, say) runs each as its own component with its own command (twelve-factor XII: the same image with a different entry point). It replaces the image's entry point; the file's path still arrives as `config` says, in `pathEnv` or as the `pathFlag` argument after it. Absent: the image's entry point.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
         "config": {
           "additionalProperties": false,
           "description": "How the file reaches the process. The path is ONE argument or ONE environment variable, never both (decision 0002).",
@@ -255,6 +264,34 @@
             }
           },
           "type": "object"
+        },
+        "prepare": {
+          "description": "Steps that run to completion, in order, in the pod before the process starts. Each runs the given command, with no argument, in the component's image, with its file, environment, secrets, mounts, resources and security context, so a step sees what the process will see. For producing what the process reads into the pod's own volumes (`volumes`), such as generated assets. Not for waiting on a dependency, which readiness answers, nor for checking the pod's identity, which a restart in the same pod can never re-admit (decision 0013).",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "command": {
+                "description": "The step, as the container's command.",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "name": {
+                "description": "The step's container name: unique in the pod, and never the component's own.",
+                "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "command"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "probes": {
           "additionalProperties": false,
