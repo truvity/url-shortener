@@ -406,7 +406,7 @@ export const sharedSchemas: Record<string, object> = {
       "podSecurity": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Who the process is. Every field defaults to 65532, the unprivileged user the runtime images run as; `fsGroup` is the one that matters, because a CSI driver writes what it mounts owned by root.",
+        "description": "Who the process is, and what it may write. The three ids default to 65532, the unprivileged user the runtime images run as; `fsGroup` is the one that matters, because a CSI driver writes what it mounts owned by root.",
         "properties": {
           "runAsUser": {
             "type": "integer",
@@ -419,6 +419,10 @@ export const sharedSchemas: Record<string, object> = {
           "fsGroup": {
             "type": "integer",
             "minimum": 1
+          },
+          "readOnlyRootFilesystem": {
+            "type": "boolean",
+            "description": "Defaults to true, for the process and every step before it: what they write goes to a volume the chart names (`volumes`), such as an emptyDir at /tmp. False only for an image that writes beside itself and cannot be told otherwise."
           }
         }
       },
@@ -430,6 +434,10 @@ export const sharedSchemas: Record<string, object> = {
           "create": {
             "type": "boolean",
             "description": "False where the platform creates the accounts; they must then exist. Defaults to true."
+          },
+          "automountToken": {
+            "type": "boolean",
+            "description": "Whether the pod gets a token for the cluster's API. Defaults to false: a service does not talk to the API, and workload identity projects its own token. True for a component that does (a controller, leader election); its rights are still the platform's to grant."
           },
           "name": {
             "type": "string",
