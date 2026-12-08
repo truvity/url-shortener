@@ -241,13 +241,6 @@ func TestParseHold(t *testing.T) {
 	}
 }
 
-// The value gemaal reads: its own layout, UTC, no colon (a label cannot hold one).
-func TestTheMarkerLabel(t *testing.T) {
-	if devel.LabelSleepHold != "gemaal.io/sleep-hold" {
-		t.Errorf("%q", devel.LabelSleepHold)
-	}
-}
-
 func secret(keep, marker string) devel.ReleaseSecret {
 	return devel.ReleaseSecret{Release: "r", Name: "sh.helm.release.v1.r.v1", KeepUntil: keep, SleepHold: marker}
 }
@@ -263,9 +256,9 @@ func TestAHoldIsOursOnlyWhileTheMarkerEqualsIt(t *testing.T) {
 		stale  bool
 		remove string
 	}{
-		"match":              {secret(ours, ours), true, false, "gemaal.io/keep-until- gemaal.io/sleep-hold-"},
-		"mismatch":           {secret(theirs, ours), false, true, "gemaal.io/sleep-hold-"},
-		"keep-until removed": {secret("", ours), false, true, "gemaal.io/sleep-hold-"},
+		"match":              {secret(ours, ours), true, false, "gemaal.io/keep-until- gemaal.io/sleep-hold- gemaal.io/sleep-hold-prev-"},
+		"mismatch":           {secret(theirs, ours), false, true, "gemaal.io/sleep-hold- gemaal.io/sleep-hold-prev-"},
+		"keep-until removed": {secret("", ours), false, true, "gemaal.io/sleep-hold- gemaal.io/sleep-hold-prev-"},
 		"absent":             {secret("", ""), false, false, ""},
 		"theirs, no marker":  {secret(theirs, ""), false, false, ""},
 	} {
@@ -273,7 +266,7 @@ func TestAHoldIsOursOnlyWhileTheMarkerEqualsIt(t *testing.T) {
 			t.Errorf("%s: ours %v stale %v", name, tc.s.OurHold(), tc.s.StaleMarker())
 		}
 
-		if got := strings.Join(devel.ReleaseLabels(tc.s), " "); got != tc.remove {
+		if got := strings.Join(devel.ReleaseLabels(tc.s, repairNow), " "); got != tc.remove {
 			t.Errorf("%s: removes %q, want %q", name, got, tc.remove)
 		}
 	}
@@ -317,6 +310,9 @@ func TestAHoldDoesNotReplaceALongerOne(t *testing.T) {
 	}
 }
 
+// The value gemaal reads: its own layout, UTC, no colon (a label cannot hold
+// one); and the three label names it reads and writes (gemaal's
+// pkg/harness/sleep_hold.go), which this tooling must spell the same.
 func TestKeepUntilIsInGemaalsLayout(t *testing.T) {
 	at := time.Date(2026, 12, 15, 14, 30, 5, 0, time.FixedZone("x", 2*3600))
 
@@ -324,8 +320,14 @@ func TestKeepUntilIsInGemaalsLayout(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 
-	if devel.LabelKeepUntil != "gemaal.io/keep-until" {
-		t.Errorf("the label is %q", devel.LabelKeepUntil)
+	for got, want := range map[string]string{
+		devel.LabelKeepUntil:     "gemaal.io/keep-until",
+		devel.LabelSleepHold:     "gemaal.io/sleep-hold",
+		devel.LabelSleepHoldPrev: "gemaal.io/sleep-hold-prev",
+	} {
+		if got != want {
+			t.Errorf("the label is %q, want %q", got, want)
+		}
 	}
 }
 

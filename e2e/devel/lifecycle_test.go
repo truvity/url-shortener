@@ -145,6 +145,7 @@ func TestStatusIsReadable(t *testing.T) {
 		Workloads: []devel.Workload{{Kind: "deployment", Name: "us-emp-jsmit-web", Replicas: 0, Saved: "2"}},
 		Database:  devel.DatabaseState{Exists: true, Hibernated: true, Created: now.Add(-50 * time.Hour)},
 		Hold:      "20261215T123005Z",
+		HoldOurs:  true,
 	}
 
 	out := r.Render()

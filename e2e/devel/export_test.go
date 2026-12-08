@@ -7,6 +7,7 @@ const (
 )
 
 var (
-	HelmArgs  = helmArgs
-	FromEnvIn = fromEnv
+	HelmArgs    = helmArgs
+	FromEnvIn   = fromEnv
+	HelmVersion = helmVersion
 )

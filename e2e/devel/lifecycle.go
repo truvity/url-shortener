@@ -490,9 +490,11 @@ type StatusReport struct {
 	Releases  []Listed
 	Workloads []Workload
 	Database  DatabaseState
-	// Hold is the newest keep-until stamp on the lane's releases, if any.
-	Hold string
-	Now  time.Time
+	// Hold is the newest keep-until on the lane's releases, if any, whoever
+	// set it; HoldOurs says whether `sleep` or `wake` did.
+	Hold     string
+	HoldOurs bool
+	Now      time.Time
 }
 
 // Status gathers and prints the lane's state: lane, namespace, releases,
@@ -527,11 +529,7 @@ func Status(ctx context.Context, c Config, w io.Writer) error {
 	}
 
 	if secrets, err := releaseSecrets(ctx, c); err == nil {
-		for _, sec := range secrets {
-			if sec.OurHold() && sec.KeepUntil > r.Hold { // the layout sorts as time does
-				r.Hold = sec.KeepUntil
-			}
-		}
+		r.Hold, r.HoldOurs = NewestHold(secrets)
 	}
 
 	_, err = io.WriteString(w, r.Render())
@@ -560,8 +558,11 @@ func (r StatusReport) Render() string {
 
 	fmt.Fprintf(&b, "state      %s\n", state)
 
-	if r.Hold != "" {
-		fmt.Fprintf(&b, "hold       against the platform's TTL sweep until %s (UTC)\n", r.Hold)
+	switch {
+	case r.Hold != "" && r.HoldOurs:
+		fmt.Fprintf(&b, "hold       ours (sleep or wake), against the platform's TTL sweep until %s (UTC)\n", r.Hold)
+	case r.Hold != "":
+		fmt.Fprintf(&b, "hold       somebody else's keep-until, against the platform's TTL sweep until %s (UTC); not set by this tooling\n", r.Hold)
 	}
 
 	if len(r.Releases) > 0 {
