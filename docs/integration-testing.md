@@ -67,17 +67,38 @@ built in one place, `NewNames` in `e2e/devel/lane.go`, and pinned by tests.
 * **The namespace** is `E2E_NAMESPACE` when set; otherwise this repository's CI
   namespace in CI, and `emp-<slug>` for a person. Moving every lane into one
   shared namespace per installation is that variable and nothing else.
-* **The component is `us`**, not `url-shortener`. The platform's database
-  release names a Job `<cluster>-<component>-<lane>-grants`, and its pods carry
-  that name as a label, which Kubernetes caps at 63 bytes; with the product's
-  full name a CI lane overran it, which is why the lane used to be a constant.
-  With the short token the lane of any run id fits, a lane that would not is
-  refused instead of cut, and a test holds the bound.
+* **The component is `us`**, not `url-shortener`: a documented exception to the
+  platform's database naming (`url_shortener_<lane>`), forced by length. The
+  platform's database release names a Job
+  `<cluster>-<component>-<lane>-grants`, and its pods carry that name as a
+  label, which Kubernetes caps at 63 bytes. The cluster is the lane's own
+  (`<component>-<lane>-infra-pg`), so with `c` the component's length and `l`
+  the lane's the Job's name is `2c + 2l + 19` bytes, and `c + l <= 22`. The
+  product's full name (`c = 13`) leaves 9 bytes for the lane, and a CI lane
+  (`ci-` and an 11-digit run id) is 14; `us` (`c = 2`) leaves 20, which holds a
+  12-digit run id and a 16-character slug. A lane that would not fit is refused,
+  never cut, and tests hold the bound. The token is one constant
+  (`Component` in `e2e/devel/lane.go`): when the lanes move to the shared test
+  cluster, whose name is not per lane, the budget is another one and the
+  exception ends with a one-line change.
 * **Ledger labels.** All three releases carry `gemaal.io/execution-id=<lane>`
   (and `gemaal.io/ttl` when `E2E_TTL`, a Go duration, is set) on the release
-  Secret, so the platform's sweeper can attribute them. Until it sweeps the
-  namespace, `e2ectl sweep` removes CI lanes (`us-ci-*`) not touched for three
-  hours; it never touches a person's lane.
+  Secret, so the platform's sweeper can attribute them; the label is exactly
+  the lane, and the platform's workarounds find a lane's releases by it. Until
+  the platform sweeps the namespace, `e2ectl sweep` removes CI lanes
+  (`us-ci-*`) idle for three hours, by the newest update of the lane's three
+  releases; it never touches the current lane or a person's. A failing sweep is
+  logged and does not fail `just up`.
+* **A CI lane has no job suffix.** `ci-<run id>` is one lane per run, so a
+  matrix of jobs in one workflow would install the same lane several times and
+  collide. Add a job token to the lane (`E2E_LANE`) before running one.
+* **A re-run repairs its lane.** A cancelled attempt can leave a release
+  `pending-install`, `pending-upgrade` or `uninstalling`, which helm will not
+  upgrade ("another operation is in progress"). `just up` removes such releases
+  first (a CI lane is removed whole and installed afresh; on a person's lane
+  only the application release is removed, and a half-finished database or
+  infrastructure release is refused with the way out, because removing it would
+  drop the data).
 
 ## An employee's lane
 
@@ -99,7 +120,7 @@ just e2e-test              # the suite against it; fails clearly if there is no 
 just status                # lane, namespace, releases, readiness, age (read only)
 just logs -f web           # pod logs: all of them, or one component
 just reset                 # clear the lane's data; keeps the database Cluster and the stream
-just sleep                 # idle: workloads to zero, database hibernated, data kept
+just sleep                 # idle: workloads to zero, database hibernated, a 7d hold against the TTL sweep (below)
 just wake                  # back (`just up` wakes first, so a new version restores the replicas too)
 just down                  # remove the lane now
 ```
@@ -109,9 +130,37 @@ just down                  # remove the lane now
 StatefulSet of the lane gets the annotation `gemaal.io/replicas-before-sleep`
 with its count and is scaled to zero through the scale subresource; the lane's
 own database Cluster gets CloudNativePG's `cnpg.io/hibernation=on`, which
-stops the instances and keeps the volumes. Waking reverses it, the database
-first. `just down` wakes a sleeping lane first (a hibernated Cluster cannot drop
-its database).
+stops the instances and keeps the volumes. Waking removes that annotation,
+brings the database back first, then the workloads. `just down` wakes a
+sleeping lane first (a hibernated Cluster cannot drop its database).
+
+**What keeps a sleeping lane's data, and for how long.** Scaling to zero and
+hibernating protect nothing from the platform's TTL sweep: it expires a lane
+whose releases were last updated longer ago than the tier's TTL (14 hours for an
+employee on devel), and it does not read either marker. Until the platform's
+engine sleeps idle employee lanes instead of deleting them (INF-2365), the
+only reason a sleeping lane keeps its data is a **keep-until hold**, which
+`sleep` stamps first: the label `gemaal.io/keep-until` (UTC, layout
+`20060102T150405Z`) on the newest revision Secret of each of the lane's three
+releases, for `E2E_SLEEP_HOLD` from now (default `7d`, an interim value until it
+is decided what cleans up a lane that has been asleep for long). A lane asleep
+longer than the hold is deleted with its data. `wake` replaces the hold with a
+short grace, `E2E_WAKE_HOLD` (default `14h`), because the releases were last
+updated before the sleep and would otherwise be expired at once; `just up`
+upgrades them, which refreshes that clock and drops the hold. `just status`
+shows a hold.
+
+**Helm 4 and the replica count.** On a person's lane, `just up` passes helm's
+`--force-conflicts` when `helm version` is 4 or newer (a probe that fails is a
+warning): server-side apply otherwise fails with a conflict with `kubectl
+(subresource scale)` on `.spec.replicas` when the chart's count differs from the
+live one `sleep` or `wake` left. A CI lane never gets it.
+
+**Not yet verified for people.** A namespace `emp-<slug>` may lack the
+`tenancy-crd-admin` access that CI's namespace has, so whether a person can
+create the CNPG and JetStream objects the infrastructure release renders is not
+established (platform tracks it as INF-2364). `just up` may fail at the
+`-infra` release for a person until then.
 
 `reset` recycles the application and database releases (the database is dropped
 and made again empty, the migration runs again); the infrastructure release,

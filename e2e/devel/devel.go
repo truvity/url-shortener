@@ -95,6 +95,17 @@ type Config struct {
 	// TTL is the optional gemaal ledger time-to-live stamped on the three
 	// releases, a Go duration (E2E_TTL); absent, the tier default applies.
 	TTL string
+	// CI is true in a CI run: its lane is disposable.
+	CI bool
+	// ForceConflicts adds helm's --force-conflicts to the upgrades; set by
+	// Install and Reset for a person's lane on helm 4 or newer (see
+	// WithHelmFlags).
+	ForceConflicts bool
+	// SleepHold is how long `sleep` holds the lane against the platform's
+	// TTL sweep (E2E_SLEEP_HOLD, default 7d); WakeHold is the grace `wake`
+	// leaves a woken lane (E2E_WAKE_HOLD, default 14h). See Sleep.
+	SleepHold time.Duration
+	WakeHold  time.Duration
 }
 
 // requiredVariables are the estate's particulars an install, a test and a
@@ -143,6 +154,16 @@ func fromEnv(ctx context.Context, env func(string) string, whoami func(context.C
 		}
 	}
 
+	var err error
+
+	if c.SleepHold, err = holdFromEnv(env, "E2E_SLEEP_HOLD", DefaultSleepHold); err != nil {
+		return Config{}, err
+	}
+
+	if c.WakeHold, err = holdFromEnv(env, "E2E_WAKE_HOLD", DefaultWakeHold); err != nil {
+		return Config{}, err
+	}
+
 	lane, err := ResolveLane(ctx, env, whoami)
 	if err != nil {
 		return Config{}, err
@@ -153,7 +174,7 @@ func fromEnv(ctx context.Context, env func(string) string, whoami func(context.C
 		return Config{}, err
 	}
 
-	c.Namespace, c.Lane, c.Names, c.Release = lane.Namespace, lane.Name, names, names.Release
+	c.Namespace, c.Lane, c.Names, c.Release, c.CI = lane.Namespace, lane.Name, names, names.Release, lane.CI
 
 	return c, nil
 }

@@ -18,10 +18,17 @@ import (
 // name, the public host's label and the gemaal ledger's execution id, so
 // that one string finds everything that belongs to it.
 //
-// The component is the product's short token. The grants Job of the
-// platform's database release is named <cluster>-<component>-<lane>-grants
-// and must fit a 63-byte label; the product's full name does not leave room
-// for a run id twice over (see NewNames).
+// The component is the product's short token, in ONE place: this constant.
+// The grants Job of the platform's database release is named
+// <cluster>-<component>-<lane>-grants and must fit a 63-byte label. With c
+// the component's length and l the lane's, that name is 2c+2l+19 bytes, so
+// c+l <= 22: the product's full name (c=13) leaves 9 bytes for the lane,
+// less than a CI lane (14); `us` (c=2) leaves 20. It is a documented
+// exception to the platform's database naming (url_shortener_<lane>), see
+// docs/integration-testing.md. When the lanes move to the shared test
+// cluster, whose name is not per lane, the budget is no longer this one and
+// the exception goes: set Component to the product's full name, the one
+// line this change is.
 const (
 	// Component is the product's short token in every name of a lane.
 	Component = "us"
@@ -152,6 +159,9 @@ func (n Names) Selector() string {
 type Lane struct {
 	Name      string
 	Namespace string
+	// CI is true for a CI run (GITHUB_RUN_ID set): its lane is disposable,
+	// a person's is not.
+	CI bool
 }
 
 // ResolveLane decides the lane and the namespace from the environment, and
@@ -180,7 +190,7 @@ func ResolveLane(ctx context.Context, env func(string) string, whoami func(conte
 			namespace = DefaultNamespace
 		}
 
-		return Lane{Name: lane, Namespace: namespace}, nil
+		return Lane{Name: lane, Namespace: namespace, CI: true}, nil
 	}
 
 	if lane != "" && namespace != "" {

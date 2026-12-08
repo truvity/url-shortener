@@ -333,8 +333,9 @@ snapshot:
 
 # Bring the lane up: build (or reuse dist/charts with `just up reuse`), then an
 # idempotent helm upgrade --install of the infrastructure, the database and
-# the application. A sleeping lane is woken first, so a new version also
-# brings its replicas back. Prints the host.
+# the application. A cancelled earlier attempt's half-finished releases are
+# repaired first, and a sleeping lane is woken, so a new version also brings
+# its replicas back. Prints the host.
 [doc("Install or upgrade your lane (`just up reuse` skips the build); prints the host")]
 up mode="build":
     #!/usr/bin/env bash
@@ -344,7 +345,9 @@ up mode="build":
         reuse) ls dist/charts/url-shortener-*.tgz >/dev/null ;;
         *) echo "usage: just up [reuse]" >&2; exit 2 ;;
     esac
-    go run ./e2e/cmd/e2ectl sweep
+    # The sweep is housekeeping of other lanes: its failure is logged, not this
+    # lane's failure.
+    go run ./e2e/cmd/e2ectl sweep || echo "warning: the sweep of stale lanes failed; carrying on" >&2
     go run ./e2e/cmd/e2ectl install
     go run ./e2e/cmd/e2ectl wait
     go run ./e2e/cmd/e2ectl url
@@ -391,7 +394,10 @@ logs *args:
     go run ./e2e/cmd/e2ectl logs {{ args }}
 
 # Put an idle lane to sleep: every workload scaled to zero, the database
-# hibernated, the data kept. `just wake` (or `just up`) restores it.
+# hibernated, and a keep-until hold (E2E_SLEEP_HOLD, 7d) so the platform's TTL
+# sweep does not delete it meanwhile. The hold is the only thing that keeps the
+# data, until the platform's engine sleeps idle lanes (INF-2365). `just wake`
+# (or `just up`) restores it.
 # TODO: `gemaalctl sleep` does this for the platform; switch when it is released.
 [doc("Sleep your lane: scale to zero, hibernate the database, keep the data")]
 sleep:
@@ -408,7 +414,7 @@ wake:
 # Install the lane (the old name of `up reuse`, which does not build)
 [doc("Deprecated: use `just up reuse`")]
 e2e-install:
-    go run ./e2e/cmd/e2ectl sweep
+    -go run ./e2e/cmd/e2ectl sweep
     go run ./e2e/cmd/e2ectl install
     go run ./e2e/cmd/e2ectl wait
 

@@ -16,11 +16,17 @@ import (
 var Components = []string{"redirect", "urls", "web", "stat", "log"}
 
 // THE INTERIM SLEEP. An idle person's lane sleeps (every workload scaled to
-// zero, the database hibernated, the data kept) instead of being deleted, and
-// wakes on `just wake`. The sibling `gemaalctl sleep` / `gemaalctl wake` do
-// the same for the platform; until a release of gemaal carries them this is
-// plain kubectl on the lane's own objects and uses the same annotation, so
-// the two interoperate.
+// zero, the database hibernated, the data kept) and wakes on `just wake`. The
+// sibling `gemaalctl sleep` / `gemaalctl wake` do the same for the platform;
+// until a release of gemaal carries them this is plain kubectl on the lane's
+// own objects and uses the same annotation, so the two interoperate.
+//
+// A SLEEP DOES NOT, BY ITSELF, KEEP THE DATA. gemaal's TTL sweep reads
+// neither the annotation nor the hibernation; it deletes a lane whose
+// releases were last updated longer ago than the tier's TTL. Sleep therefore
+// stamps a keep-until hold (hold.go) first, and the data survives only as
+// long as the hold. Until the platform's engine sleeps idle employee lanes
+// instead of deleting them (INF-2365), that hold is the whole protection.
 //
 // TODO: replace Sleep and Wake with `gemaalctl sleep` / `gemaalctl wake`
 // once released, and keep this file's Status and the replicas annotation
@@ -214,9 +220,12 @@ func apply(ctx context.Context, c Config, actions []Action) error {
 	return nil
 }
 
-// Sleep scales the lane's workloads to zero (the count kept in the
-// replicas-before-sleep annotation) and hibernates its database Cluster,
-// keeping the data. A lane already asleep stays so.
+// Sleep holds the lane against the platform's TTL sweep (keep-until, for
+// SleepHold), scales its workloads to zero (the count kept in the
+// replicas-before-sleep annotation) and hibernates its database Cluster. The
+// hold goes first: a sleep that dies half way must not leave an idle lane
+// that the sweep may take. A lane already asleep stays so, and its hold is
+// renewed.
 func Sleep(ctx context.Context, c Config) error {
 	ws, err := workloads(ctx, c)
 	if err != nil {
@@ -232,6 +241,15 @@ func Sleep(ctx context.Context, c Config) error {
 		return fmt.Errorf("lane %s has no install in %s: nothing to put to sleep", c.Lane, c.Namespace)
 	}
 
+	hold := c.SleepHold
+	if hold <= 0 {
+		hold = DefaultSleepHold
+	}
+
+	if err := Hold(ctx, c, hold); err != nil {
+		return err
+	}
+
 	step("scaling %d workload(s) of %s to zero", len(SleepActions(ws)), c.Lane)
 
 	if err := apply(ctx, c, SleepActions(ws)); err != nil {
@@ -239,7 +257,7 @@ func Sleep(ctx context.Context, c Config) error {
 	}
 
 	if db.Exists && !db.Hibernated {
-		step("hibernating the database %s (its data stays)", c.Cluster())
+		step("hibernating the database %s", c.Cluster())
 
 		if out, err := output(kubectl(ctx, "-n", c.Namespace, "annotate", "cluster.postgresql.cnpg.io/"+c.Cluster(), AnnotationHibernation+"=on", "--overwrite")); err != nil {
 			return fmt.Errorf("hibernate %s: %w: %s", c.Cluster(), err, out)
@@ -250,29 +268,34 @@ func Sleep(ctx context.Context, c Config) error {
 }
 
 // Wake undoes Sleep: the database first (and a wait for it), then every
-// workload back to its recorded count. A lane that is awake, or has no
-// install, is left alone.
+// workload back to its recorded count, and the sleep's long hold is replaced
+// by WakeHold, a grace to work in: the lane's releases were last updated
+// before it slept, so without the grace the next sweep would take it at once.
+// A lane that is awake, or has no install, is left alone.
 func Wake(ctx context.Context, c Config) error {
 	db, err := database(ctx, c)
 	if err != nil {
 		return err
 	}
 
+	ws, err := workloads(ctx, c)
+	if err != nil {
+		return err
+	}
+
+	wasAsleep := Asleep(ws, db)
+
 	if db.Hibernated {
 		step("waking the database %s", c.Cluster())
 
-		if out, err := output(kubectl(ctx, "-n", c.Namespace, "annotate", "cluster.postgresql.cnpg.io/"+c.Cluster(), AnnotationHibernation+"=off", "--overwrite")); err != nil {
+		// Removed, not set to off: the Cluster is as if never hibernated.
+		if out, err := output(kubectl(ctx, "-n", c.Namespace, "annotate", "cluster.postgresql.cnpg.io/"+c.Cluster(), AnnotationHibernation+"-")); err != nil {
 			return fmt.Errorf("wake %s: %w: %s", c.Cluster(), err, out)
 		}
 
 		if out, err := output(kubectl(ctx, "-n", c.Namespace, "wait", "--for=condition=Ready", "cluster.postgresql.cnpg.io/"+c.Cluster(), "--timeout="+clusterTimeout)); err != nil {
 			return fmt.Errorf("the database did not become ready: %w: %s", err, out)
 		}
-	}
-
-	ws, err := workloads(ctx, c)
-	if err != nil {
-		return err
 	}
 
 	actions, err := WakeActions(ws)
@@ -298,7 +321,16 @@ func Wake(ctx context.Context, c Config) error {
 		}
 	}
 
-	return nil
+	if !wasAsleep {
+		return nil
+	}
+
+	grace := c.WakeHold
+	if grace <= 0 {
+		grace = DefaultWakeHold
+	}
+
+	return Hold(ctx, c, grace)
 }
 
 // Asleep reports whether any part of the lane is put to sleep.
@@ -336,7 +368,7 @@ func CheckInstalled(listed []Listed, n Names, namespace string, asleep bool) err
 	}
 
 	if len(problems) > 0 {
-		return fmt.Errorf("lane %s has no working install in %s (%s): run `just up`", n.Lane, namespace, strings.Join(problems, "; "))
+		return fmt.Errorf("lane %s has no working install in %s (%s): run `just up` (it also repairs a half-finished release)", n.Lane, namespace, strings.Join(problems, "; "))
 	}
 
 	if asleep {
@@ -376,6 +408,8 @@ func Reset(ctx context.Context, c Config) error {
 	if err != nil {
 		return err
 	}
+
+	c = c.WithHelmFlags(ctx)
 
 	if err := Wake(ctx, c); err != nil {
 		return err
@@ -448,7 +482,9 @@ type StatusReport struct {
 	Releases  []Listed
 	Workloads []Workload
 	Database  DatabaseState
-	Now       time.Time
+	// Hold is the newest keep-until stamp on the lane's releases, if any.
+	Hold string
+	Now  time.Time
 }
 
 // Status gathers and prints the lane's state: lane, namespace, releases,
@@ -482,6 +518,14 @@ func Status(ctx context.Context, c Config, w io.Writer) error {
 		}
 	}
 
+	if secrets, err := releaseSecrets(ctx, c); err == nil {
+		for _, sec := range secrets {
+			if sec.KeepUntil > r.Hold { // the layout sorts as time does
+				r.Hold = sec.KeepUntil
+			}
+		}
+	}
+
 	_, err = io.WriteString(w, r.Render())
 
 	return err
@@ -507,6 +551,10 @@ func (r StatusReport) Render() string {
 	}
 
 	fmt.Fprintf(&b, "state      %s\n", state)
+
+	if r.Hold != "" {
+		fmt.Fprintf(&b, "hold       against the platform's TTL sweep until %s (UTC)\n", r.Hold)
+	}
 
 	if len(r.Releases) > 0 {
 		b.WriteString("\nreleases\n")
