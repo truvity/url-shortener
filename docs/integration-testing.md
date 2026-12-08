@@ -147,8 +147,9 @@ employee on devel), and it does not read either marker. Until the platform's
 engine sleeps idle employee lanes instead of deleting them, the
 only reason a sleeping lane keeps its data is a **keep-until hold**, which
 `sleep` stamps first: the label `gemaal.io/keep-until` (UTC, layout
-`20060102T150405Z`) on the newest revision Secret of each of the lane's three
-releases, for `E2E_SLEEP_HOLD` from now (default `7d`, an interim value until it
+`20060102T150405Z`), with the marker `gemaal.io/sleep-hold=true` next to it (the
+wake's grace carries `gemaal.io/sleep-hold=wake`), on the newest revision Secret
+of each of the lane's three releases, for `E2E_SLEEP_HOLD` from now (default `7d`, an interim value until it
 is decided what cleans up a lane that has been asleep for long; at most `7d`,
 which is as long as gemaal grants, and a larger value is refused). Running
 `just sleep` again renews the hold from then. A lane asleep longer than the
@@ -158,14 +159,21 @@ updated before the sleep and would otherwise be expired at once. A helm
 upgrade carries the Secret's labels into the next revision, so the label
 survives upgrades by itself: `just up` clears the hold explicitly once the
 application release is upgraded (the upgrades have refreshed the clock by then),
-which also clears one a `sleep` that died half way left. `just status` shows a
+which also clears one a `sleep` that died half way left. Only a hold with the
+marker is cleared, and the marker goes with it: a keep-until a person set
+themselves (no marker) is left alone. `just status` shows a
 hold.
 
 **Helm 4 and the replica count.** On a person's lane, `just up` passes helm's
-`--force-conflicts` when `helm version` is 4 or newer (a probe that fails is a
-warning): server-side apply otherwise fails with a conflict with `kubectl
-(subresource scale)` on `.spec.replicas` when the chart's count differs from the
-live one `sleep` or `wake` left. A CI lane never gets it.
+`--server-side=true --force-conflicts` together when `helm version` is 4 or
+newer (a probe that fails is a warning): server-side apply otherwise fails with a
+conflict with `kubectl (subresource scale)` on `.spec.replicas` when the chart's
+count differs from the live one `sleep` or `wake` left. The two flags go
+together because helm 4 refuses `--force-conflicts` alone on a release that
+helm 3 installed ("forceConflicts enabled when serverSideApply disabled"): its
+default, `auto`, follows the old release's client-side apply. So a lane release
+that helm 3 installed moves to server-side apply on its first helm 4 upgrade. A
+CI lane never gets the flags.
 
 **Not yet verified for people.** A namespace `emp-<slug>` may lack the
 `tenancy-crd-admin` access that CI's namespace has, so whether a person can

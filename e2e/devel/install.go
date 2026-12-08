@@ -164,7 +164,10 @@ func releaseHold(ctx context.Context, c Config) {
 func helmArgs(c Config, release, chart, version string, set []string) []string {
 	args := []string{"upgrade", "--install", release, chart, "--namespace", c.Namespace, "--wait", "--timeout", helmTimeout}
 	if c.ForceConflicts {
-		args = append(args, "--force-conflicts")
+		// Together: helm 4 refuses --force-conflicts alone on a release helm 3
+		// installed ("forceConflicts enabled when serverSideApply disabled"),
+		// because the default, auto, follows the old release's client-side apply.
+		args = append(args, "--server-side=true", "--force-conflicts")
 	}
 
 	args = append(args, "--labels", strings.Join(c.Names.Ledger(c.TTL), ","))
