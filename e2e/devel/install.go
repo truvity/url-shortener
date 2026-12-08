@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -71,8 +72,10 @@ func ChartTgzs(dir string) (app, infra string, err error) {
 	return app, infra, nil
 }
 
-// Install deploys the install into the CI namespace through the Kubernetes
-// API:
+// Install deploys the lane's install into its namespace through the Kubernetes
+// API, idempotently (every step is `helm upgrade --install`, so a second run
+// upgrades what is there) and on a sleeping lane first wakes it, because a
+// chart upgrade does not put back the replicas `sleep` took away:
 //
 //  1. the accounts, which the charts take by name and never invent;
 //  2. the infrastructure release (the database Cluster with its own client CA,
@@ -87,6 +90,10 @@ func ChartTgzs(dir string) (app, infra string, err error) {
 func Install(ctx context.Context, c Config) error {
 	appTgz, infraTgz, err := ChartTgzs(c.ChartsDir)
 	if err != nil {
+		return err
+	}
+
+	if err := Wake(ctx, c); err != nil {
 		return err
 	}
 
@@ -132,16 +139,26 @@ func Install(ctx context.Context, c Config) error {
 	return nil
 }
 
-func helmInstall(ctx context.Context, c Config, release, chart, version string, set []string) error {
+// helmArgs is one `helm upgrade --install` of the lane, stamped with the
+// gemaal ledger labels (helm's --labels, on the release Secret) so the
+// platform's sweeper can attribute the release to its lane.
+func helmArgs(c Config, release, chart, version string, set []string) []string {
 	args := []string{"upgrade", "--install", release, chart, "--namespace", c.Namespace, "--wait", "--timeout", helmTimeout}
+	args = append(args, "--labels", strings.Join(c.Names.Ledger(c.TTL), ","))
+
 	if version != "" {
 		args = append(args, "--version", version)
 	}
+
 	for _, s := range set {
 		args = append(args, "--set", s)
 	}
 
-	cmd := helm(ctx, args...)
+	return args
+}
+
+func helmInstall(ctx context.Context, c Config, release, chart, version string, set []string) error {
+	cmd := helm(ctx, helmArgs(c, release, chart, version, set)...)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 
@@ -165,21 +182,30 @@ func (c Config) ensureAccounts(ctx context.Context) error {
 // Uninstall removes what Install made, in the reverse order: the application,
 // the database release (reclaim delete drops the database and its roles while
 // the Cluster still stands), then the infrastructure. It is meant for
-// `if: always()`: it tolerates everything already being gone.
+// `if: always()`: it tolerates everything already being gone, and wakes a
+// sleeping lane first (a hibernated Cluster cannot drop its database).
 func Uninstall(ctx context.Context, c Config) error {
+	if err := Wake(ctx, c); err != nil {
+		fmt.Fprintf(os.Stderr, "uninstall: could not wake the lane first (%v); trying anyway\n", err)
+	}
+
+	return uninstallRelease(ctx, c.Namespace, c.Release)
+}
+
+func uninstallRelease(ctx context.Context, namespace, release string) error {
 	var errs []error
 
-	for _, release := range []string{c.Release, c.DBRelease(), c.InfraRelease()} {
-		step("uninstalling %s", release)
+	for _, name := range []string{release, release + "-db", release + "-infra"} {
+		step("uninstalling %s", name)
 
-		out, err := output(helm(ctx, "uninstall", release, "--namespace", c.Namespace, "--wait", "--timeout", helmTimeout, "--ignore-not-found"))
+		out, err := output(helm(ctx, "uninstall", name, "--namespace", namespace, "--wait", "--timeout", helmTimeout, "--ignore-not-found"))
 		if err != nil {
-			errs = append(errs, fmt.Errorf("helm uninstall %s: %w: %s", release, err, out))
+			errs = append(errs, fmt.Errorf("helm uninstall %s: %w: %s", name, err, out))
 		}
 	}
 
-	args := []string{"-n", c.Namespace, "delete", "--ignore-not-found", "--wait=false"}
-	for _, sa := range c.Accounts() {
+	args := []string{"-n", namespace, "delete", "--ignore-not-found", "--wait=false"}
+	for _, sa := range accountsOf(release) {
 		args = append(args, "serviceaccount/"+sa)
 	}
 
@@ -190,34 +216,26 @@ func Uninstall(ctx context.Context, c Config) error {
 	return errors.Join(errs...)
 }
 
-// Sweep uninstalls the pairs of earlier runs that were killed before their
+// Sweep uninstalls the CI lanes of earlier runs that were killed before their
 // own cleanup (a cancelled job is SIGKILLed past every trap, and `always()`
-// does not survive a runner that vanished). Only releases made for a run
-// (IsRunRelease) older than maxAge are touched, and never this install's.
+// does not survive a runner that vanished). Only CI lanes (IsCILane) older
+// than maxAge are touched, and never this lane. A person's lane is never
+// swept: it sleeps.
+//
+// TODO: retire this when the platform's sweeper (gemaal, by the ledger
+// labels Install stamps) covers the namespace the CI lanes live in.
 func Sweep(ctx context.Context, c Config, maxAge time.Duration) error {
-	out, err := helm(ctx, "list", "--namespace", c.Namespace, "--output", "json").Output()
+	listed, err := listReleases(ctx, c.Namespace)
 	if err != nil {
-		return fmt.Errorf("list releases: %w", err)
-	}
-
-	var releases []struct {
-		Name    string `json:"name"`
-		Updated string `json:"updated"`
-	}
-
-	if err := json.Unmarshal(out, &releases); err != nil {
-		return fmt.Errorf("parse the release list: %w", err)
+		return err
 	}
 
 	var errs []error
 
-	for _, name := range StaleReleases(releases2(releases), c.Release, maxAge, time.Now()) {
+	for _, name := range StaleReleases(listed, c.Release, maxAge, time.Now()) {
 		step("sweeping %s", name)
 
-		other := c
-		other.Release = name
-
-		if err := Uninstall(ctx, other); err != nil {
+		if err := uninstallRelease(ctx, c.Namespace, name); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -227,17 +245,40 @@ func Sweep(ctx context.Context, c Config, maxAge time.Duration) error {
 
 // Listed is one row of `helm list`.
 type Listed struct {
-	Name    string
-	Updated time.Time
+	Name     string
+	Status   string
+	Chart    string
+	Revision string
+	Updated  time.Time
 }
 
-func releases2(in []struct {
-	Name    string `json:"name"`
-	Updated string `json:"updated"`
-}) []Listed {
-	out := make([]Listed, 0, len(in))
+func listReleases(ctx context.Context, namespace string) ([]Listed, error) {
+	out, err := helm(ctx, "list", "--namespace", namespace, "--output", "json").Output()
+	if err != nil {
+		return nil, fmt.Errorf("list releases: %w", err)
+	}
 
-	for _, r := range in {
+	return ParseReleases(out)
+}
+
+// ParseReleases reads `helm list --output json`; a row whose timestamp does
+// not parse is skipped.
+func ParseReleases(data []byte) ([]Listed, error) {
+	var rows []struct {
+		Name     string `json:"name"`
+		Updated  string `json:"updated"`
+		Status   string `json:"status"`
+		Chart    string `json:"chart"`
+		Revision string `json:"revision"`
+	}
+
+	if err := json.Unmarshal(data, &rows); err != nil {
+		return nil, fmt.Errorf("parse the release list: %w", err)
+	}
+
+	out := make([]Listed, 0, len(rows))
+
+	for _, r := range rows {
 		// helm prints "2026-10-22 21:00:00.123456 +0000 UTC".
 		trimmed := r.Updated
 		if i := strings.Index(trimmed, " m="); i >= 0 {
@@ -249,15 +290,28 @@ func releases2(in []struct {
 			continue
 		}
 
-		out = append(out, Listed{Name: r.Name, Updated: t})
+		out = append(out, Listed{Name: r.Name, Status: r.Status, Chart: r.Chart, Revision: r.Revision, Updated: t})
 	}
 
-	return out
+	return out, nil
 }
 
-// StaleReleases picks the application releases to sweep: made for a run,
-// not this install's, last updated before now-maxAge. The infra release
-// (-infra) of a pair is removed with its application release, and one whose
+// IsCILane reports whether a release name belongs to a CI lane
+// (us-ci-<run>, with or without -infra and -db) or to the run-and-attempt
+// scheme this package used before lanes (us-r<run>-a<n>): only those are
+// ever swept. A person's lane is not.
+func IsCILane(name string) bool {
+	return strings.HasPrefix(name, Component+"-"+ciLanePrefix) || legacyRun.MatchString(name)
+}
+
+// legacyRun is the pre-lane CI release (us-r<run>-a<attempt>); the sweep
+// still removes what an earlier run of the old scheme left, and this goes
+// with it.
+var legacyRun = regexp.MustCompile(`^us-r[0-9]+-a[0-9]+$`)
+
+// StaleReleases picks the application releases to sweep: a CI lane's, not
+// the current one, last updated before now-maxAge. The infra and database
+// releases of a lane are removed with its application release, and one whose
 // application release is gone is picked by its own name.
 func StaleReleases(listed []Listed, current string, maxAge time.Duration, now time.Time) []string {
 	seen := map[string]bool{}
@@ -265,8 +319,8 @@ func StaleReleases(listed []Listed, current string, maxAge time.Duration, now ti
 	var out []string
 
 	for _, r := range listed {
-		name := strings.TrimSuffix(r.Name, "-infra")
-		if !IsRunRelease(name) || name == current || seen[name] {
+		name := strings.TrimSuffix(strings.TrimSuffix(r.Name, "-infra"), "-db")
+		if !IsCILane(name) || name == current || seen[name] {
 			continue
 		}
 
@@ -299,7 +353,7 @@ func Diagnose(ctx context.Context, c Config) {
 		}
 	}
 
-	sel := "app.kubernetes.io/instance in (" + c.Release + "," + c.DBRelease() + "," + c.InfraRelease() + ")"
+	sel := c.Names.Selector()
 
 	section("pods", "get", "pods", "-l", sel, "-o", "wide")
 	section("jobs", "get", "jobs", "-l", sel)
@@ -317,12 +371,13 @@ func Diagnose(ctx context.Context, c Config) {
 	section("describe", "describe", "pods", "-l", "app.kubernetes.io/instance="+c.Release)
 }
 
-// Env is what the test process reads: the release's public base URL, and
-// the names the Kubernetes-door tests need.
+// Env is what the test process reads: the lane's public base URL, and the
+// lane and namespace (so the test process does not ask the cluster who the
+// person is a second time).
 func Env(c Config) map[string]string {
 	return map[string]string{
 		"E2E_URL":       c.BaseURL(),
 		"E2E_NAMESPACE": c.Namespace,
-		"E2E_RELEASE":   c.Release,
+		"E2E_LANE":      c.Lane,
 	}
 }

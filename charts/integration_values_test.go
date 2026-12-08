@@ -13,9 +13,15 @@ import (
 // refuses fails the first run on a cluster, an hour after the change that
 // broke it. So they are rendered here, on every `go test`.
 func develConfig() devel.Config {
+	names, err := devel.NewNames(devel.Component, "ci-42")
+	if err != nil {
+		panic(err)
+	}
+
 	return devel.Config{
-		Namespace: "ci-example", InstallsDomain: "installs.example.test", Issuer: "https://issuer.example.test",
-		ArchiveBucket: "test-bucket", ArchiveRegion: "eu-central-1", Release: "us-r42-a1",
+		Namespace: "ci-example", Lane: "ci-42", Names: names, Release: names.Release,
+		InstallsDomain: "installs.example.test", Issuer: "https://issuer.example.test",
+		ArchiveBucket: "test-bucket", ArchiveRegion: "eu-central-1",
 	}
 }
 

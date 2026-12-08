@@ -1,0 +1,262 @@
+package devel
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+)
+
+// THE LANE. An install belongs to a lane, and the lane is the unit everything
+// else hangs on: `ci-<GITHUB_RUN_ID>` for a CI run (no attempt suffix: a
+// re-run reuses its lane), `emp-<slug>` for a person (the slug is the one in
+// the `emp:{slug}` group of the person's cluster token, as gemaal's harness
+// reads it). The lane is the same in every release name, the database's
+// name, the public host's label and the gemaal ledger's execution id, so
+// that one string finds everything that belongs to it.
+//
+// The component is the product's short token. The grants Job of the
+// platform's database release is named <cluster>-<component>-<lane>-grants
+// and must fit a 63-byte label; the product's full name does not leave room
+// for a run id twice over (see NewNames).
+const (
+	// Component is the product's short token in every name of a lane.
+	Component = "us"
+
+	// LedgerDomain prefixes gemaal's ledger labels (gemaal pkg/harness).
+	LedgerDomain = "gemaal.io"
+
+	// LabelExecutionID attributes a release to its lane in the ledger.
+	LabelExecutionID = LedgerDomain + "/execution-id"
+
+	// LabelTTL is the optional time-to-live from last activity.
+	LabelTTL = LedgerDomain + "/ttl"
+
+	// AnnotationReplicasBeforeSleep records a workload's replica count while
+	// its lane sleeps; gemaalctl sleep/wake use the same annotation.
+	AnnotationReplicasBeforeSleep = LedgerDomain + "/replicas-before-sleep"
+
+	// AnnotationHibernation is CloudNativePG's hibernation switch on a Cluster.
+	AnnotationHibernation = "cnpg.io/hibernation"
+
+	ciLanePrefix       = "ci-"
+	employeeLanePrefix = "emp-"
+
+	// employeeGroupPrefix marks the per-person group in a cluster token.
+	employeeGroupPrefix = "emp:"
+
+	// Kubernetes' bounds: a label value or a Job name is 63 bytes, a Helm
+	// release 53 (and the infra release adds "-infra"), and the charts' own
+	// installName 40.
+	maxLabel       = 63
+	maxHelmRelease = 53
+	maxInstallName = 40
+)
+
+var (
+	laneShape = regexp.MustCompile(`^[a-z][a-z0-9-]*[a-z0-9]$`)
+	slugShape = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	digits    = regexp.MustCompile(`^[0-9]+$`)
+)
+
+// Names is everything derived from (component, lane). It is the only place a
+// name of a lane is built; the rest of the package reads these fields.
+type Names struct {
+	Component string
+	Lane      string
+
+	// Release is the application release, <component>-<lane>; Infra and DB
+	// are its companions <release>-infra and <release>-db.
+	Release string
+	Infra   string
+	DB      string
+
+	// Cluster is the database Cluster the infra chart renders, <infra>-pg.
+	Cluster string
+
+	// Database is the slot's database, <component>_<lane> with "-" as "_".
+	Database string
+
+	// HostLabel is the one label under the installs wildcard.
+	HostLabel string
+
+	// ExecutionID is the gemaal ledger's execution id: the lane.
+	ExecutionID string
+
+	// GrantsJob is the name of the database release's grants Job, the longest
+	// name derived from the lane and the one that bounds it.
+	GrantsJob string
+}
+
+// NewNames derives the names of a lane and refuses a pair whose derived
+// names would not fit Kubernetes' bounds, rather than cutting them: a cut
+// name is two lanes that collide.
+func NewNames(component, lane string) (Names, error) {
+	for what, v := range map[string]string{"component": component, "lane": lane} {
+		if !laneShape.MatchString(v) {
+			return Names{}, fmt.Errorf("%s %q must be lower-case letters, digits and -, starting with a letter", what, v)
+		}
+	}
+
+	n := Names{Component: component, Lane: lane}
+	n.Release = component + "-" + lane
+	n.Infra = n.Release + "-infra"
+	n.DB = n.Release + "-db"
+	n.Cluster = n.Infra + "-pg"
+	n.Database = strings.ReplaceAll(component+"_"+lane, "-", "_")
+	n.HostLabel = n.Release
+	n.ExecutionID = lane
+	n.GrantsJob = n.Cluster + "-" + component + "-" + lane + "-grants"
+
+	for _, b := range []struct {
+		what  string
+		value string
+		max   int
+	}{
+		{"installName (the release)", n.Release, maxInstallName},
+		{"infra release", n.Infra, maxHelmRelease},
+		{"database release", n.DB, maxHelmRelease},
+		{"database grants Job", n.GrantsJob, maxLabel},
+		{"database owner role", n.Database + "_owner", maxLabel},
+		{"host label", n.HostLabel, maxLabel},
+		{"execution id", n.ExecutionID, maxLabel},
+	} {
+		if len(b.value) > b.max {
+			return Names{}, fmt.Errorf("lane %q: the %s %q is %d characters, over the %d-character bound; use a shorter lane (E2E_LANE)", lane, b.what, b.value, len(b.value), b.max)
+		}
+	}
+
+	return n, nil
+}
+
+// Ledger is the gemaal ledger stamp of a lane, as helm --labels pairs: the
+// execution id always, the ttl when one is set.
+func (n Names) Ledger(ttl string) []string {
+	pairs := []string{LabelExecutionID + "=" + n.ExecutionID}
+	if ttl != "" {
+		pairs = append(pairs, LabelTTL+"="+ttl)
+	}
+
+	return pairs
+}
+
+// Selector selects every object the lane's three releases made.
+func (n Names) Selector() string {
+	return "app.kubernetes.io/instance in (" + n.Release + "," + n.DB + "," + n.Infra + ")"
+}
+
+// Lane is where an install lives: its name and its namespace.
+type Lane struct {
+	Name      string
+	Namespace string
+}
+
+// ResolveLane decides the lane and the namespace from the environment, and
+// from the cluster token only for a person who set neither override:
+//
+//	lane       E2E_LANE, else ci-<GITHUB_RUN_ID> in CI, else emp-<slug>
+//	namespace  E2E_NAMESPACE, else DefaultNamespace in CI, else emp-<slug>
+//
+// <slug> is the one `emp:{slug}` group of the caller's own token
+// (`kubectl auth whoami`). CI never reaches it. The shared per-installation
+// namespace is configuration: set E2E_NAMESPACE.
+func ResolveLane(ctx context.Context, env func(string) string, whoami func(context.Context) ([]byte, error)) (Lane, error) {
+	lane := strings.TrimSpace(env("E2E_LANE"))
+	namespace := strings.TrimSpace(env("E2E_NAMESPACE"))
+
+	if run := strings.TrimSpace(env("GITHUB_RUN_ID")); run != "" {
+		if !digits.MatchString(run) {
+			return Lane{}, fmt.Errorf("GITHUB_RUN_ID %q is not a number", run)
+		}
+
+		if lane == "" {
+			lane = ciLanePrefix + run
+		}
+
+		if namespace == "" {
+			namespace = DefaultNamespace
+		}
+
+		return Lane{Name: lane, Namespace: namespace}, nil
+	}
+
+	if lane != "" && namespace != "" {
+		return Lane{Name: lane, Namespace: namespace}, nil
+	}
+
+	slug, err := slugFromCluster(ctx, whoami)
+	if err != nil {
+		return Lane{}, err
+	}
+
+	if lane == "" {
+		lane = employeeLanePrefix + slug
+	}
+
+	if namespace == "" {
+		namespace = employeeLanePrefix + slug
+	}
+
+	return Lane{Name: lane, Namespace: namespace}, nil
+}
+
+func slugFromCluster(ctx context.Context, whoami func(context.Context) ([]byte, error)) (string, error) {
+	out, err := whoami(ctx)
+	if err != nil {
+		return "", fmt.Errorf("who am I (kubectl auth whoami): %w; run `sluisctl login` and `just kubeconfig`, or set E2E_LANE and E2E_NAMESPACE", err)
+	}
+
+	return SlugFromWhoami(out)
+}
+
+// SlugFromWhoami reads the person's slug from a SelfSubjectReview document
+// (`kubectl auth whoami -o json`): exactly one `emp:{slug}` group. None is
+// not an employee session, several is an ambiguous identity; both refuse
+// rather than guess (gemaal pkg/identity does the same).
+func SlugFromWhoami(data []byte) (string, error) {
+	var review struct {
+		Status struct {
+			UserInfo struct {
+				Groups []string `json:"groups"`
+			} `json:"userInfo"`
+		} `json:"status"`
+	}
+
+	if err := json.Unmarshal(data, &review); err != nil {
+		return "", fmt.Errorf("parse kubectl auth whoami output: %w", err)
+	}
+
+	var slugs []string
+
+	for _, g := range review.Status.UserInfo.Groups {
+		if slug, ok := strings.CutPrefix(g, employeeGroupPrefix); ok && slug != "" {
+			slugs = append(slugs, slug)
+		}
+	}
+
+	switch len(slugs) {
+	case 0:
+		return "", errors.New("the cluster token carries no emp:{slug} group: not an employee session? (set E2E_LANE and E2E_NAMESPACE to name the lane yourself)")
+	case 1:
+		slug := strings.ToLower(slugs[0])
+		if !slugShape.MatchString(slug) {
+			return "", fmt.Errorf("the emp: group %q is not a usable name (lower-case letters, digits and -); set E2E_LANE and E2E_NAMESPACE", slugs[0])
+		}
+
+		return slug, nil
+	default:
+		return "", fmt.Errorf("the cluster token carries %d emp:{slug} groups (%s): ambiguous identity; set E2E_LANE and E2E_NAMESPACE", len(slugs), strings.Join(slugs, ", "))
+	}
+}
+
+// kubectlWhoami asks the cluster who the caller is: the caller's own token,
+// through the kubeconfig the first door uses.
+func kubectlWhoami(ctx context.Context) ([]byte, error) {
+	cmd := kubectl(ctx, "auth", "whoami", "-o", "json")
+	cmd.Stderr = os.Stderr
+
+	return cmd.Output()
+}
