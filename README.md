@@ -239,7 +239,9 @@ public host: see [docs/integration-testing.md](docs/integration-testing.md). It
 runs in `.github/workflows/integration.yaml` on pushes to `master`, on release
 tags and on manual dispatch, never on a pull request from a fork; a person with
 access runs `just up`, `just e2e-test`, `just sleep` and `just down` on their
-own lane.
+own lane. `just sleep` keeps a lane's data only through a time-limited hold
+against the platform's TTL sweep (7 days by default), until the platform's own
+sleeping of idle lanes exists; see the document.
 
 ## Consumers
 

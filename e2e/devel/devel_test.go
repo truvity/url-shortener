@@ -134,9 +134,17 @@ func TestStaleReleases(t *testing.T) {
 		{Name: "us-ci-2-infra", Updated: old}, // its application release is already gone
 		{Name: "us-ci-3", Updated: fresh},     // a run in progress
 		{Name: "us-ci-4", Updated: old},       // this lane
-		{Name: "us-r5-a1", Updated: old},      // the scheme before lanes
-		{Name: "us-registry", Updated: old},   // not that scheme's shape
-		{Name: "us-emp-jane", Updated: old},   // a person's, never swept
+		// An old -infra next to a fresh application release: a lane in use.
+		{Name: "us-ci-6-infra", Updated: old},
+		{Name: "us-ci-6", Updated: fresh},
+		{Name: "us-ci-6-db", Updated: old},
+		// The other way round: the application release is the old one, the
+		// database release is fresh, so the lane is in use as well.
+		{Name: "us-ci-7", Updated: old},
+		{Name: "us-ci-7-db", Updated: fresh},
+		{Name: "us-r5-a1", Updated: old},    // the scheme before lanes
+		{Name: "us-registry", Updated: old}, // not that scheme's shape
+		{Name: "us-emp-jane", Updated: old}, // a person's, never swept
 		{Name: "us-emp-jane-db", Updated: old},
 		{Name: "something-else", Updated: old}, // not ours
 	}, "us-ci-4", 3*time.Hour, now)

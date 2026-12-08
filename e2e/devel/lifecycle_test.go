@@ -144,10 +144,11 @@ func TestStatusIsReadable(t *testing.T) {
 		Releases:  []devel.Listed{{Name: "us-emp-jsmit", Status: "deployed", Chart: "url-shortener-0.1.0", Revision: "3", Updated: now.Add(-90 * time.Minute)}},
 		Workloads: []devel.Workload{{Kind: "deployment", Name: "us-emp-jsmit-web", Replicas: 0, Saved: "2"}},
 		Database:  devel.DatabaseState{Exists: true, Hibernated: true, Created: now.Add(-50 * time.Hour)},
+		Hold:      "20261215T123005Z",
 	}
 
 	out := r.Render()
-	for _, want := range []string{"lane       emp-jsmit", "namespace  emp-jsmit", "https://us-emp-jsmit.installs.example.test", "asleep (run `just wake`)", "deployed", "updated 1h30m ago", "0/0 ready  (asleep, was 2)", "hibernated (data kept), created 2d2h ago"} {
+	for _, want := range []string{"lane       emp-jsmit", "namespace  emp-jsmit", "https://us-emp-jsmit.installs.example.test", "asleep (run `just wake`)", "TTL sweep until 20261215T123005Z", "deployed", "updated 1h30m ago", "0/0 ready  (asleep, was 2)", "hibernated (data kept), created 2d2h ago"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
 		}

@@ -93,6 +93,12 @@ func Install(ctx context.Context, c Config) error {
 		return err
 	}
 
+	c = c.WithHelmFlags(ctx)
+
+	if err := Repair(ctx, c); err != nil {
+		return err
+	}
+
 	if err := Wake(ctx, c); err != nil {
 		return err
 	}
@@ -141,9 +147,15 @@ func Install(ctx context.Context, c Config) error {
 
 // helmArgs is one `helm upgrade --install` of the lane, stamped with the
 // gemaal ledger labels (helm's --labels, on the release Secret) so the
-// platform's sweeper can attribute the release to its lane.
+// platform's sweeper can attribute the release to its lane. The label is
+// gemaal.io/execution-id=<lane>, exactly: the platform's CNPG-stall
+// workaround finds the lane's releases by it.
 func helmArgs(c Config, release, chart, version string, set []string) []string {
 	args := []string{"upgrade", "--install", release, chart, "--namespace", c.Namespace, "--wait", "--timeout", helmTimeout}
+	if c.ForceConflicts {
+		args = append(args, "--force-conflicts")
+	}
+
 	args = append(args, "--labels", strings.Join(c.Names.Ledger(c.TTL), ","))
 
 	if version != "" {
@@ -253,7 +265,9 @@ type Listed struct {
 }
 
 func listReleases(ctx context.Context, namespace string) ([]Listed, error) {
-	out, err := helm(ctx, "list", "--namespace", namespace, "--output", "json").Output()
+	// --all: by default helm lists only deployed and failed releases, which
+	// hides exactly the half-finished ones (pending-*, uninstalling).
+	out, err := helm(ctx, "list", "--all", "--namespace", namespace, "--output", "json").Output()
 	if err != nil {
 		return nil, fmt.Errorf("list releases: %w", err)
 	}
@@ -309,27 +323,36 @@ func IsCILane(name string) bool {
 // with it.
 var legacyRun = regexp.MustCompile(`^us-r[0-9]+-a[0-9]+$`)
 
-// StaleReleases picks the application releases to sweep: a CI lane's, not
-// the current one, last updated before now-maxAge. The infra and database
-// releases of a lane are removed with its application release, and one whose
-// application release is gone is picked by its own name.
+// laneOf is the lane's application release a release row belongs to.
+func laneOf(name string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(name, "-infra"), "-db")
+}
+
+// StaleReleases picks the CI lanes to sweep: not the current one, and idle,
+// by the newest `updated` of the lane's releases (as gemaal ages a tenant): an
+// old -infra next to a fresh application or database release is a lane in
+// use. Each lane is returned once, by its application release name, which
+// also names a lane whose application release is already gone.
 func StaleReleases(listed []Listed, current string, maxAge time.Duration, now time.Time) []string {
-	seen := map[string]bool{}
+	newest := map[string]time.Time{}
+
+	for _, r := range listed {
+		name := laneOf(r.Name)
+		if !IsCILane(name) || name == current {
+			continue
+		}
+
+		if r.Updated.After(newest[name]) {
+			newest[name] = r.Updated
+		}
+	}
 
 	var out []string
 
-	for _, r := range listed {
-		name := strings.TrimSuffix(strings.TrimSuffix(r.Name, "-infra"), "-db")
-		if !IsCILane(name) || name == current || seen[name] {
-			continue
+	for name, updated := range newest {
+		if now.Sub(updated) >= maxAge {
+			out = append(out, name)
 		}
-
-		if now.Sub(r.Updated) < maxAge {
-			continue
-		}
-
-		seen[name] = true
-		out = append(out, name)
 	}
 
 	sort.Strings(out)
