@@ -134,11 +134,11 @@ func TestDatabaseReadyReadsTheReadyCondition(t *testing.T) {
 	}
 }
 
-func TestRolledOutIsWhatRolloutStatusSays(t *testing.T) {
-	ok := devel.Workload{Replicas: 2, Ready: 2, Updated: 2, Total: 2, Generation: 4, ObservedGeneration: 4}
+func TestRolledOutIsWhatRolloutStatusSaysOfADeployment(t *testing.T) {
+	ok := devel.Workload{Kind: "deployment", Replicas: 2, Ready: 2, Available: 2, Updated: 2, Total: 2, Generation: 4, ObservedGeneration: 4}
 
-	if done, say := devel.RolledOut(ok); !done {
-		t.Fatalf("a settled workload: %q", say)
+	if done, say, err := devel.RolledOut(ok); !done || err != nil {
+		t.Fatalf("a settled workload: %q %v", say, err)
 	}
 
 	for name, tc := range map[string]struct {
@@ -148,25 +148,97 @@ func TestRolledOutIsWhatRolloutStatusSays(t *testing.T) {
 		"spec not yet seen": {func(w *devel.Workload) { w.ObservedGeneration = 3 }, "not yet seen"},
 		"not updated":       {func(w *devel.Workload) { w.Updated = 1 }, "1 of 2 replicas updated"},
 		"old ones left":     {func(w *devel.Workload) { w.Total = 3 }, "1 old replica(s)"},
-		"not ready":         {func(w *devel.Workload) { w.Ready = 1 }, "1 of 2 replicas ready"},
+		// Ready but not yet available (minReadySeconds).
+		"not available": {func(w *devel.Workload) { w.Available = 1 }, "1 of 2 replicas available"},
 	} {
 		w := ok
 		tc.mod(&w)
 
-		if done, say := devel.RolledOut(w); done || !strings.Contains(say, tc.say) {
-			t.Errorf("%s: got %v %q", name, done, say)
+		if done, say, err := devel.RolledOut(w); done || err != nil || !strings.Contains(say, tc.say) {
+			t.Errorf("%s: got %v %q %v", name, done, say, err)
+		}
+	}
+}
+
+func TestRolledOutFailsAtOnceForADeploymentPastItsProgressDeadline(t *testing.T) {
+	w := devel.Workload{Kind: "deployment", Replicas: 2, Updated: 2, Total: 2, Available: 1, DeadlineExceeded: true}
+
+	if done, _, err := devel.RolledOut(w); done || err == nil || !strings.Contains(err.Error(), "ProgressDeadlineExceeded") {
+		t.Errorf("done=%v err=%v", done, err)
+	}
+}
+
+func TestRolledOutIsWhatRolloutStatusSaysOfAStatefulSet(t *testing.T) {
+	settled := devel.Workload{
+		Kind: "statefulset", Replicas: 3, Ready: 3, Updated: 3, Generation: 5, ObservedGeneration: 5,
+		UpdateStrategy: "RollingUpdate", CurrentRevision: "pg-7", UpdateRevision: "pg-7",
+	}
+
+	for name, tc := range map[string]struct {
+		mod  func(*devel.Workload)
+		done bool
+		say  string
+	}{
+		"rolling, settled":          {func(*devel.Workload) {}, true, ""},
+		"rolling, spec not seen":    {func(w *devel.Workload) { w.ObservedGeneration = 4 }, false, "not yet seen"},
+		"rolling, never observed":   {func(w *devel.Workload) { w.Generation, w.ObservedGeneration = 0, 0 }, false, "not yet seen"},
+		"rolling, not ready":        {func(w *devel.Workload) { w.Ready = 2 }, false, "2 of 3 replicas ready"},
+		"rolling, revisions differ": {func(w *devel.Workload) { w.UpdateRevision = "pg-8" }, false, "updating to revision pg-8 (current pg-7)"},
+
+		// A partition: done at updated >= replicas - partition, revisions
+		// staying apart for good.
+		"partition, reached": {func(w *devel.Workload) { w.Partition, w.Updated, w.UpdateRevision = 2, 1, "pg-8" }, true, ""},
+		"partition, beyond":  {func(w *devel.Workload) { w.Partition, w.Updated, w.UpdateRevision = 2, 3, "pg-8" }, true, ""},
+		"partition, short":   {func(w *devel.Workload) { w.Partition, w.Updated, w.UpdateRevision = 2, 0, "pg-8" }, false, "0 of 1 replicas updated (partition 2)"},
+		"partition, unready": {func(w *devel.Workload) { w.Partition, w.Updated, w.Ready = 1, 2, 1 }, false, "1 of 3 replicas ready"},
+		"partition, unseen":  {func(w *devel.Workload) { w.Partition, w.Updated, w.ObservedGeneration = 1, 2, 4 }, false, "not yet seen"},
+
+		// OnDelete: nothing replaces a pod by itself, so only readiness.
+		"ondelete, ready": {func(w *devel.Workload) {
+			w.UpdateStrategy, w.UpdateRevision, w.ObservedGeneration = "OnDelete", "pg-8", 1
+		}, true, ""},
+		"ondelete, not ready": {func(w *devel.Workload) { w.UpdateStrategy, w.Ready = "OnDelete", 1 }, false, "1 of 3 replicas ready"},
+	} {
+		w := settled
+		tc.mod(&w)
+
+		if done, say, err := devel.RolledOut(w); done != tc.done || err != nil || !strings.Contains(say, tc.say) {
+			t.Errorf("%s: got %v %q %v, want %v %q", name, done, say, err, tc.done, tc.say)
 		}
 	}
 }
 
 func TestParseWorkloadsReadsTheRolloutFields(t *testing.T) {
-	ws, err := devel.ParseWorkloads([]byte(`{"items":[{"kind":"Deployment","metadata":{"name":"w","generation":7},"spec":{"replicas":2},"status":{"observedGeneration":7,"replicas":2,"updatedReplicas":2,"readyReplicas":2}}]}`))
-	if err != nil || len(ws) != 1 {
+	ws, err := devel.ParseWorkloads([]byte(`{"items":[
+ {"kind":"Deployment","metadata":{"name":"d","generation":7},"spec":{"replicas":2},"status":{"observedGeneration":7,"replicas":2,"updatedReplicas":2,"readyReplicas":2,"availableReplicas":2}},
+ {"kind":"Deployment","metadata":{"name":"late"},"spec":{"replicas":1},"status":{"conditions":[{"type":"Available","status":"True"},{"type":"Progressing","status":"False","reason":"ProgressDeadlineExceeded"}]}},
+ {"kind":"StatefulSet","metadata":{"name":"s","generation":3},"spec":{"replicas":3,"updateStrategy":{"type":"RollingUpdate","rollingUpdate":{"partition":2}}},"status":{"observedGeneration":3,"readyReplicas":3,"updatedReplicas":1,"currentRevision":"s-1","updateRevision":"s-2"}},
+ {"kind":"StatefulSet","metadata":{"name":"od"},"spec":{"updateStrategy":{"type":"OnDelete"}},"status":{}},
+ {"kind":"StatefulSet","metadata":{"name":"plain"},"spec":{},"status":{}}
+]}`))
+	if err != nil || len(ws) != 5 {
 		t.Fatal(ws, err)
 	}
 
-	if done, say := devel.RolledOut(ws[0]); !done {
-		t.Errorf("%+v: %q", ws[0], say)
+	by := map[string]devel.Workload{}
+	for _, w := range ws {
+		by[w.Name] = w
+	}
+
+	if d := by["d"]; d.Generation != 7 || d.ObservedGeneration != 7 || d.Total != 2 || d.Updated != 2 || d.Ready != 2 || d.Available != 2 || d.DeadlineExceeded {
+		t.Errorf("deployment: %+v", d)
+	}
+
+	if !by["late"].DeadlineExceeded {
+		t.Errorf("Progressing=False, ProgressDeadlineExceeded not read: %+v", by["late"])
+	}
+
+	if s := by["s"]; s.UpdateStrategy != "RollingUpdate" || s.Partition != 2 || s.CurrentRevision != "s-1" || s.UpdateRevision != "s-2" || s.Updated != 1 {
+		t.Errorf("statefulset: %+v", s)
+	}
+
+	if by["od"].UpdateStrategy != "OnDelete" || by["plain"].UpdateStrategy != "RollingUpdate" {
+		t.Errorf("strategies: %q %q", by["od"].UpdateStrategy, by["plain"].UpdateStrategy)
 	}
 }
 
@@ -253,8 +325,8 @@ func TestWaitDatabaseTimeoutNamesTheDatabaseAndItsPhase(t *testing.T) {
 	c := laneConfig(t)
 	pollKubectl(t, []string{`{"status":{"phase":"Setting up primary"}}`}, []string{`{"items":[]}`})
 
-	err := devel.WaitDatabase(context.Background(), c, 20*time.Millisecond, tick)
-	if err == nil || !strings.Contains(err.Error(), c.Cluster()) || !strings.Contains(err.Error(), "not ready after 20ms") || !strings.Contains(err.Error(), "Setting up primary") {
+	err := devel.WaitDatabase(context.Background(), c, 400*time.Millisecond, tick)
+	if err == nil || !strings.Contains(err.Error(), c.Cluster()) || !strings.Contains(err.Error(), "not ready after 400ms") || !strings.Contains(err.Error(), "Setting up primary") {
 		t.Errorf("got %v", err)
 	}
 }
@@ -268,8 +340,8 @@ func TestWaitRolloutPollsGetUntilTheWorkloadIsRolledOut(t *testing.T) {
 
 	calls := pollKubectl(t, []string{`{}`}, []string{
 		item(`{"observedGeneration":1}`),
-		item(`{"observedGeneration":2,"replicas":2,"updatedReplicas":2,"readyReplicas":1}`),
-		item(`{"observedGeneration":2,"replicas":2,"updatedReplicas":2,"readyReplicas":2}`),
+		item(`{"observedGeneration":2,"replicas":2,"updatedReplicas":2,"readyReplicas":2,"availableReplicas":1}`),
+		item(`{"observedGeneration":2,"replicas":2,"updatedReplicas":2,"readyReplicas":2,"availableReplicas":2}`),
 	})
 
 	if err := devel.WaitRollout(context.Background(), c, "deployment/"+name, time.Minute, tick); err != nil {
@@ -286,14 +358,14 @@ func TestWaitRolloutPollsGetUntilTheWorkloadIsRolledOut(t *testing.T) {
 
 func TestWaitRolloutTimeoutSaysWhatIsMissing(t *testing.T) {
 	c := laneConfig(t)
-	pollKubectl(t, []string{`{}`}, []string{`{"items":[{"kind":"Deployment","metadata":{"name":"w","generation":1},"spec":{"replicas":2},"status":{"observedGeneration":1,"replicas":2,"updatedReplicas":2,"readyReplicas":1}}]}`})
+	pollKubectl(t, []string{`{}`}, []string{`{"items":[{"kind":"Deployment","metadata":{"name":"w","generation":1},"spec":{"replicas":2},"status":{"observedGeneration":1,"replicas":2,"updatedReplicas":2,"readyReplicas":2,"availableReplicas":1}}]}`})
 
-	err := devel.WaitRollout(context.Background(), c, "deployment/w", 20*time.Millisecond, tick)
-	if err == nil || !strings.Contains(err.Error(), "deployment/w") || !strings.Contains(err.Error(), "1 of 2 replicas ready") {
+	err := devel.WaitRollout(context.Background(), c, "deployment/w", 400*time.Millisecond, tick)
+	if err == nil || !strings.Contains(err.Error(), "deployment/w") || !strings.Contains(err.Error(), "1 of 2 replicas available") {
 		t.Errorf("got %v", err)
 	}
 
-	err = devel.WaitRollout(context.Background(), c, "deployment/gone", 20*time.Millisecond, tick)
+	err = devel.WaitRollout(context.Background(), c, "deployment/gone", 400*time.Millisecond, tick)
 	if err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Errorf("a workload that is not there: %v", err)
 	}
@@ -384,5 +456,46 @@ func TestHoldTriesEveryReleaseAndJoinsTheFailures(t *testing.T) {
 
 	if strings.Contains(err.Error(), "hold "+c.DBRelease()+":") {
 		t.Errorf("the database's hold succeeded: %v", err)
+	}
+}
+
+// A permanent error ends the wait at once, whatever the number of reads.
+func TestWaitForEndsAtOnceOnAPermanentError(t *testing.T) {
+	c := laneConfig(t)
+	name := c.Release + "-web"
+	pollKubectl(t, []string{`{}`}, []string{`{"items":[{"kind":"Deployment","metadata":{"name":"` + name + `","generation":1},"spec":{"replicas":1},"status":{"observedGeneration":1,"conditions":[{"type":"Progressing","status":"False","reason":"ProgressDeadlineExceeded"}]}}]}`})
+
+	start := time.Now()
+
+	err := devel.WaitRollout(context.Background(), c, "deployment/"+name, time.Minute, time.Hour)
+	if err == nil || !strings.Contains(err.Error(), "ProgressDeadlineExceeded") || !strings.Contains(err.Error(), "deployment/"+name) {
+		t.Errorf("got %v", err)
+	}
+
+	if time.Since(start) > 10*time.Second {
+		t.Errorf("did not fail fast: %v", time.Since(start))
+	}
+}
+
+// A kubectl that hangs is cut off with the wait's deadline: it cannot hold the
+// wait past it.
+func TestAHungGetDoesNotOutliveTheDeadline(t *testing.T) {
+	dir := t.TempDir()
+
+	if err := os.WriteFile(filepath.Join(dir, "kubectl"), []byte("#!/bin/sh\nexec sleep 60\n"), 0o700); err != nil { //nolint:gosec // a test double
+		t.Fatal(err)
+	}
+
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	start := time.Now()
+
+	err := devel.WaitDatabase(context.Background(), laneConfig(t), 300*time.Millisecond, tick)
+	if err == nil {
+		t.Fatal("a hung get is not a ready database")
+	}
+
+	if time.Since(start) > 10*time.Second {
+		t.Errorf("the wait outlived its deadline: %v", time.Since(start))
 	}
 }

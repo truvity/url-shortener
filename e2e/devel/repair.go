@@ -171,7 +171,7 @@ func Repair(ctx context.Context, c Config) error {
 	for _, name := range plan.Uninstall {
 		step("removing the half-finished release %s", name)
 
-		if out, err := output(helm(ctx, "uninstall", name, "--namespace", c.Namespace, "--wait", "--timeout", helmTimeout, "--ignore-not-found")); err != nil {
+		if out, err := output(helm(ctx, uninstallArgs(c, name)...)); err != nil {
 			return fmt.Errorf("helm uninstall %s: %w: %s", name, err, out)
 		}
 	}
