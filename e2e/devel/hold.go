@@ -2,7 +2,6 @@ package devel
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -31,15 +30,27 @@ import (
 // of deleting them (the platform owns that), that hold is the only reason a
 // sleeping lane keeps its data, and only for as long as it lasts.
 //
-// A helm upgrade writes a new revision Secret from the release's own labels,
-// so the hold does not survive `just up`, which is what is wanted: the
-// upgrade also refreshes `updated`, the TTL's clock.
+// A HELM UPGRADE CARRIES THE LABEL FORWARD. Helm 4 loads a release's Secret
+// labels into release.Labels (pkg/storage/driver/secrets.go) and an upgrade
+// writes the next revision with them merged (pkg/action/upgrade.go,
+// mergeCustomLabels), so keep-until survives every upgrade, and a sleep that
+// died after the hold must not leave it. Install therefore clears the hold
+// explicitly (Release) once the application release is upgraded; the upgrade
+// has by then refreshed `updated`, the TTL's clock. (`--labels
+// gemaal.io/keep-until=null` would clear it in the upgrade, but a FIRST
+// install stores the literal "null", which gemaal cannot parse and holds the
+// tenant for.)
 const (
 	// LabelKeepUntil holds a tenant against the TTL sweep.
 	LabelKeepUntil = LedgerDomain + "/keep-until"
 
 	// KeepUntilLayout is gemaal's label-safe timestamp layout.
 	KeepUntilLayout = "20060102T150405Z"
+
+	// MaxHold is gemaal's Hold.Max, which only its Extend RPC enforces: a
+	// hold longer than this is one gemaal would refuse to grant, so none is
+	// written. Running `sleep` again renews the hold from then.
+	MaxHold = 7 * 24 * time.Hour
 
 	// DefaultSleepHold is an interim value, until the owner decides what
 	// cleans up a lane that has been asleep for long.
@@ -93,6 +104,10 @@ func holdFromEnv(env func(string) string, name string, def time.Duration) (time.
 		return 0, fmt.Errorf("%s: %w", name, err)
 	}
 
+	if d > MaxHold {
+		return 0, fmt.Errorf("%s: %s is over 7d, the longest hold gemaal grants (its Hold.Max); run `just sleep` again to renew a hold", name, raw)
+	}
+
 	return d, nil
 }
 
@@ -108,23 +123,11 @@ type ReleaseSecret struct {
 	KeepUntil string
 }
 
-// NewestReleaseSecrets reads `kubectl get secrets -l owner=helm -o json` and
-// keeps, for each wanted release, the Secret with the highest revision: the
-// one gemaal reads the ledger from.
-func NewestReleaseSecrets(data []byte, releases []string) ([]ReleaseSecret, error) {
-	var list struct {
-		Items []struct {
-			Metadata struct {
-				Name   string            `json:"name"`
-				Labels map[string]string `json:"labels"`
-			} `json:"metadata"`
-		} `json:"items"`
-	}
-
-	if err := json.Unmarshal(data, &list); err != nil {
-		return nil, fmt.Errorf("parse the release Secrets: %w", err)
-	}
-
+// NewestReleaseSecrets reads `kubectl get secrets --show-labels --no-headers`
+// (name, type, data count, age, labels) and keeps, for each wanted release,
+// the Secret with the highest revision: the one gemaal reads the ledger from.
+// The table carries no release payload, which the JSON of a Secret would.
+func NewestReleaseSecrets(table []byte, releases []string) ([]ReleaseSecret, error) {
 	want := map[string]bool{}
 	for _, r := range releases {
 		want[r] = true
@@ -132,16 +135,33 @@ func NewestReleaseSecrets(data []byte, releases []string) ([]ReleaseSecret, erro
 
 	newest := map[string]ReleaseSecret{}
 
-	for _, it := range list.Items {
-		release := it.Metadata.Labels["name"]
+	for _, line := range strings.Split(string(table), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+
+		if len(fields) < 5 {
+			return nil, fmt.Errorf("parse the release Secrets: unexpected row %q", line)
+		}
+
+		labels := map[string]string{}
+
+		for _, kv := range strings.Split(fields[len(fields)-1], ",") {
+			if k, v, ok := strings.Cut(kv, "="); ok {
+				labels[k] = v
+			}
+		}
+
+		release := labels["name"]
 		if !want[release] {
 			continue
 		}
 
-		version, _ := strconv.Atoi(it.Metadata.Labels["version"])
+		version, _ := strconv.Atoi(labels["version"])
 
 		if cur, seen := newest[release]; !seen || version > cur.Version {
-			newest[release] = ReleaseSecret{Release: release, Name: it.Metadata.Name, Version: version, KeepUntil: it.Metadata.Labels[LabelKeepUntil]}
+			newest[release] = ReleaseSecret{Release: release, Name: fields[0], Version: version, KeepUntil: labels[LabelKeepUntil]}
 		}
 	}
 
@@ -156,7 +176,11 @@ func NewestReleaseSecrets(data []byte, releases []string) ([]ReleaseSecret, erro
 }
 
 func releaseSecrets(ctx context.Context, c Config) ([]ReleaseSecret, error) {
-	out, err := kubectl(ctx, "-n", c.Namespace, "get", "secrets", "-l", "owner=helm", "-o", "json").Output()
+	// Only this lane's three releases, and only the table: `-o json` would
+	// bring every revision's release payload.
+	selector := "owner=helm,name in (" + c.Release + "," + c.InfraRelease() + "," + c.DBRelease() + ")"
+
+	out, err := kubectl(ctx, "-n", c.Namespace, "get", "secrets", "-l", selector, "--show-labels", "--no-headers").Output()
 	if err != nil {
 		return nil, fmt.Errorf("list the lane's release Secrets: %w", err)
 	}

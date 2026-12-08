@@ -98,7 +98,13 @@ built in one place, `NewNames` in `e2e/devel/lane.go`, and pinned by tests.
   first (a CI lane is removed whole and installed afresh; on a person's lane
   only the application release is removed, and a half-finished database or
   infrastructure release is refused with the way out, because removing it would
-  drop the data).
+  drop the data). A half-finished release is also what a live operation looks
+  like, so on a person's lane one updated less than 12 minutes ago (helm's
+  10-minute timeout and slack) is taken for somebody's work in progress, for
+  example your `just up` in another terminal: `just up` stops and says when to
+  retry. A CI lane needs no such wait: it belongs to one run, and the
+  workflow's `integration` concurrency group queues runs rather than overlapping
+  them.
 
 ## An employee's lane
 
@@ -143,12 +149,17 @@ only reason a sleeping lane keeps its data is a **keep-until hold**, which
 `sleep` stamps first: the label `gemaal.io/keep-until` (UTC, layout
 `20060102T150405Z`) on the newest revision Secret of each of the lane's three
 releases, for `E2E_SLEEP_HOLD` from now (default `7d`, an interim value until it
-is decided what cleans up a lane that has been asleep for long). A lane asleep
-longer than the hold is deleted with its data. `wake` replaces the hold with a
+is decided what cleans up a lane that has been asleep for long; at most `7d`,
+which is as long as gemaal grants, and a larger value is refused). Running
+`just sleep` again renews the hold from then. A lane asleep longer than the
+hold is deleted with its data. `wake` replaces the hold with a
 short grace, `E2E_WAKE_HOLD` (default `14h`), because the releases were last
-updated before the sleep and would otherwise be expired at once; `just up`
-upgrades them, which refreshes that clock and drops the hold. `just status`
-shows a hold.
+updated before the sleep and would otherwise be expired at once. A helm
+upgrade carries the Secret's labels into the next revision, so the label
+survives upgrades by itself: `just up` clears the hold explicitly once the
+application release is upgraded (the upgrades have refreshed the clock by then),
+which also clears one a `sleep` that died half way left. `just status` shows a
+hold.
 
 **Helm 4 and the replica count.** On a person's lane, `just up` passes helm's
 `--force-conflicts` when `helm version` is 4 or newer (a probe that fails is a

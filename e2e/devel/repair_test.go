@@ -40,12 +40,19 @@ func lane(t *testing.T, name string) devel.Names {
 	return n
 }
 
+var repairNow = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+// rows are the lane's releases, last updated an hour ago.
 func rows(n devel.Names, app, db, infra string) []devel.Listed {
+	return rowsAt(n, repairNow.Add(-time.Hour), app, db, infra)
+}
+
+func rowsAt(n devel.Names, updated time.Time, app, db, infra string) []devel.Listed {
 	var out []devel.Listed
 
 	for name, st := range map[string]string{n.Release: app, n.DB: db, n.Infra: infra} {
 		if st != "" {
-			out = append(out, devel.Listed{Name: name, Status: st})
+			out = append(out, devel.Listed{Name: name, Status: st, Updated: updated})
 		}
 	}
 
@@ -56,20 +63,20 @@ func TestACILaneWithAStuckReleaseIsRemovedWhole(t *testing.T) {
 	n := lane(t, "ci-48048265300")
 
 	// The cancelled attempt: infra deployed, db deployed, app mid-upgrade.
-	plan := devel.PlanRepair(rows(n, "pending-upgrade", "deployed", "deployed"), n, true)
+	plan := devel.PlanRepair(rows(n, "pending-upgrade", "deployed", "deployed"), n, true, repairNow)
 	if got, want := fmt.Sprint(plan.Uninstall), fmt.Sprint([]string{n.Release, n.DB, n.Infra}); got != want || len(plan.Refuse) != 0 {
 		t.Errorf("got %+v, want uninstall %s", plan, want)
 	}
 
 	// Cancelled in the first install, so only infra exists, pending.
-	plan = devel.PlanRepair(rows(n, "", "", "pending-install"), n, true)
+	plan = devel.PlanRepair(rows(n, "", "", "pending-install"), n, true, repairNow)
 	if fmt.Sprint(plan.Uninstall) != fmt.Sprint([]string{n.Infra}) {
 		t.Errorf("%+v", plan)
 	}
 
 	// Another lane's stuck release is not this lane's business.
 	other := lane(t, "ci-1")
-	if plan := devel.PlanRepair(rows(other, "pending-install", "", ""), n, true); len(plan.Uninstall) != 0 || len(plan.Refuse) != 0 {
+	if plan := devel.PlanRepair(rows(other, "pending-install", "", ""), n, true, repairNow); len(plan.Uninstall) != 0 || len(plan.Refuse) != 0 {
 		t.Errorf("another lane's release was planned: %+v", plan)
 	}
 }
@@ -78,12 +85,12 @@ func TestAHealthyOrFailedLaneNeedsNoRepair(t *testing.T) {
 	n := lane(t, "ci-5")
 
 	for _, app := range []string{"deployed", "failed"} {
-		if plan := devel.PlanRepair(rows(n, app, "deployed", "deployed"), n, true); len(plan.Uninstall) != 0 || len(plan.Refuse) != 0 {
+		if plan := devel.PlanRepair(rows(n, app, "deployed", "deployed"), n, true, repairNow); len(plan.Uninstall) != 0 || len(plan.Refuse) != 0 {
 			t.Errorf("app %s: %+v", app, plan)
 		}
 	}
 
-	if plan := devel.PlanRepair(nil, n, false); len(plan.Uninstall) != 0 {
+	if plan := devel.PlanRepair(nil, n, false, repairNow); len(plan.Uninstall) != 0 {
 		t.Errorf("an empty lane: %+v", plan)
 	}
 }
@@ -92,25 +99,76 @@ func TestAHealthyOrFailedLaneNeedsNoRepair(t *testing.T) {
 func TestAPersonsDataIsNotDroppedToRepairARelease(t *testing.T) {
 	n := lane(t, "emp-jsmit")
 
-	plan := devel.PlanRepair(rows(n, "pending-upgrade", "deployed", "deployed"), n, false)
+	plan := devel.PlanRepair(rows(n, "pending-upgrade", "deployed", "deployed"), n, false, repairNow)
 	if fmt.Sprint(plan.Uninstall) != fmt.Sprint([]string{n.Release}) || len(plan.Refuse) != 0 {
 		t.Errorf("a stuck application release holds no data: %+v", plan)
 	}
 
-	plan = devel.PlanRepair(rows(n, "deployed", "pending-upgrade", "deployed"), n, false)
+	plan = devel.PlanRepair(rows(n, "deployed", "pending-upgrade", "deployed"), n, false, repairNow)
 	if len(plan.Uninstall) != 0 || len(plan.Refuse) != 1 || !strings.Contains(plan.Refuse[0], n.DB+" is pending-upgrade") {
 		t.Errorf("the database release would be uninstalled, and the database dropped: %+v", plan)
 	}
 
-	plan = devel.PlanRepair(rows(n, "pending-upgrade", "deployed", "pending-rollback"), n, false)
+	plan = devel.PlanRepair(rows(n, "pending-upgrade", "deployed", "pending-rollback"), n, false, repairNow)
 	if fmt.Sprint(plan.Uninstall) != fmt.Sprint([]string{n.Release}) || len(plan.Refuse) != 1 {
 		t.Errorf("the Cluster's release was not refused: %+v", plan)
 	}
 
 	// A removal that somebody started is finished.
-	plan = devel.PlanRepair(rows(n, "deployed", "uninstalling", "deployed"), n, false)
+	plan = devel.PlanRepair(rows(n, "deployed", "uninstalling", "deployed"), n, false, repairNow)
 	if fmt.Sprint(plan.Uninstall) != fmt.Sprint([]string{n.DB}) || len(plan.Refuse) != 0 {
 		t.Errorf("%+v", plan)
+	}
+}
+
+// A person's second `just up` in another terminal must not take the first's
+// live operation for a dead one.
+func TestAYoungHalfFinishedReleaseOfAPersonIsSomebodysWork(t *testing.T) {
+	n := lane(t, "emp-jsmit")
+
+	young := repairNow.Add(-3 * time.Minute)
+
+	plan := devel.PlanRepair(rowsAt(n, young, "pending-upgrade", "deployed", "deployed"), n, false, repairNow)
+	if plan.Busy == nil || len(plan.Uninstall) != 0 || len(plan.Refuse) != 0 || plan.Busy.Releases[0] != n.Release {
+		t.Fatalf("a 3-minute-old pending release was taken for dead: %+v", plan)
+	}
+
+	if want := young.Add(devel.RepairAfter); !plan.Busy.RetryAfter().Equal(want) {
+		t.Errorf("retry after %v, want %v", plan.Busy.RetryAfter(), want)
+	}
+
+	// Past the helm timeout and the slack, the row is dead.
+	old := repairNow.Add(-devel.RepairAfter - time.Minute)
+
+	plan = devel.PlanRepair(rowsAt(n, old, "pending-upgrade", "deployed", "deployed"), n, false, repairNow)
+	if plan.Busy != nil || fmt.Sprint(plan.Uninstall) != fmt.Sprint([]string{n.Release}) {
+		t.Errorf("a 13-minute-old pending release was not repaired: %+v", plan)
+	}
+
+	// A young row of a person's DEPLOYED lane is not a busy lane.
+	if plan := devel.PlanRepair(rowsAt(n, young, "deployed", "deployed", "deployed"), n, false, repairNow); plan.Busy != nil {
+		t.Errorf("%+v", plan)
+	}
+}
+
+// A CI lane belongs to one run, whose attempts and whose workflow runs are
+// serial (the `integration` concurrency group): a cancelled attempt is
+// re-run within seconds and its stuck release must be repaired at once.
+func TestACILaneIsRepairedAtOnceHoweverYoungTheRow(t *testing.T) {
+	n := lane(t, "ci-48048265300")
+
+	plan := devel.PlanRepair(rowsAt(n, repairNow.Add(-5*time.Second), "pending-install", "", "deployed"), n, true, repairNow)
+	if plan.Busy != nil || len(plan.Uninstall) != 2 {
+		t.Errorf("%+v", plan)
+	}
+}
+
+// What bounds a live helm operation is the helm timeout; the age rule must be
+// longer than it.
+func TestTheRepairAgeExceedsTheHelmTimeout(t *testing.T) {
+	timeout, err := time.ParseDuration(devel.HelmTimeout)
+	if err != nil || devel.RepairAfter <= timeout {
+		t.Errorf("repair after %s, helm timeout %s (%v)", devel.RepairAfter, timeout, err)
 	}
 }
 
@@ -188,17 +246,17 @@ func TestKeepUntilIsInGemaalsLayout(t *testing.T) {
 	}
 }
 
-// gemaal reads the ledger from the NEWEST revision of each release.
+// gemaal reads the ledger from the NEWEST revision of each release. The input
+// is `kubectl get secrets --show-labels --no-headers`: no release payload.
 func TestTheHoldGoesOnTheNewestRevisionOfEachRelease(t *testing.T) {
-	doc := `{"items":[
-	 {"metadata":{"name":"sh.helm.release.v1.us-emp-j.v1","labels":{"owner":"helm","name":"us-emp-j","version":"1"}}},
-	 {"metadata":{"name":"sh.helm.release.v1.us-emp-j.v2","labels":{"owner":"helm","name":"us-emp-j","version":"2","gemaal.io/keep-until":"20261215T123005Z"}}},
-	 {"metadata":{"name":"sh.helm.release.v1.us-emp-j.v10","labels":{"owner":"helm","name":"us-emp-j","version":"10"}}},
-	 {"metadata":{"name":"sh.helm.release.v1.us-emp-j-db.v1","labels":{"owner":"helm","name":"us-emp-j-db","version":"1"}}},
-	 {"metadata":{"name":"sh.helm.release.v1.other.v3","labels":{"owner":"helm","name":"other","version":"3"}}}
-	]}`
+	table := `sh.helm.release.v1.us-emp-j.v1      helm.sh/release.v1   1   3d   modifiedAt=1,name=us-emp-j,owner=helm,status=superseded,version=1
+sh.helm.release.v1.us-emp-j.v2      helm.sh/release.v1   1   2d   gemaal.io/keep-until=20261215T123005Z,modifiedAt=2,name=us-emp-j,owner=helm,status=superseded,version=2
+sh.helm.release.v1.us-emp-j.v10     helm.sh/release.v1   1   1d   gemaal.io/execution-id=emp-j,name=us-emp-j,owner=helm,status=deployed,version=10
+sh.helm.release.v1.us-emp-j-db.v1   helm.sh/release.v1   1   3d   gemaal.io/keep-until=20261215T123005Z,name=us-emp-j-db,owner=helm,status=deployed,version=1
+sh.helm.release.v1.other.v3         helm.sh/release.v1   1   3d   name=other,owner=helm,version=3
+`
 
-	got, err := devel.NewestReleaseSecrets([]byte(doc), []string{"us-emp-j", "us-emp-j-db", "us-emp-j-infra"})
+	got, err := devel.NewestReleaseSecrets([]byte(table), []string{"us-emp-j", "us-emp-j-db", "us-emp-j-infra"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,8 +266,16 @@ func TestTheHoldGoesOnTheNewestRevisionOfEachRelease(t *testing.T) {
 		names = append(names, s.Name+"/"+s.KeepUntil)
 	}
 
-	if want := "sh.helm.release.v1.us-emp-j.v10/ sh.helm.release.v1.us-emp-j-db.v1/"; strings.Join(names, " ") != want {
+	if want := "sh.helm.release.v1.us-emp-j.v10/ sh.helm.release.v1.us-emp-j-db.v1/20261215T123005Z"; strings.Join(names, " ") != want {
 		t.Errorf("got %q, want %q", strings.Join(names, " "), want)
+	}
+
+	if _, err := devel.NewestReleaseSecrets([]byte("garbage"), nil); err == nil {
+		t.Error("a row that is not a table row was accepted")
+	}
+
+	if got, err := devel.NewestReleaseSecrets(nil, []string{"x"}); err != nil || len(got) != 0 {
+		t.Errorf("no Secrets: %v %v", got, err)
 	}
 }
 
@@ -231,6 +297,26 @@ func TestTheHoldsComeFromTheEnvironment(t *testing.T) {
 		t.Errorf("%+v %v", c, err)
 	}
 
+	// gemaal's Hold.Max: nothing longer is written. 7d itself is fine.
+	env["E2E_SLEEP_HOLD"] = "7d"
+	if c, err = devel.FromEnvIn(t.Context(), envOf(env), noCluster, false); err != nil || c.SleepHold != devel.MaxHold {
+		t.Errorf("%+v %v", c, err)
+	}
+
+	for _, over := range []string{"8d", "169h", "30d"} {
+		env["E2E_SLEEP_HOLD"] = over
+
+		if _, err := devel.FromEnvIn(t.Context(), envOf(env), noCluster, false); err == nil || !strings.Contains(err.Error(), "Hold.Max") || !strings.Contains(err.Error(), "E2E_SLEEP_HOLD") {
+			t.Errorf("%s: %v", over, err)
+		}
+	}
+
+	env["E2E_SLEEP_HOLD"], env["E2E_WAKE_HOLD"] = "3d", "8d"
+	if _, err := devel.FromEnvIn(t.Context(), envOf(env), noCluster, false); err == nil || !strings.Contains(err.Error(), "E2E_WAKE_HOLD") {
+		t.Errorf("the wake hold is capped too: %v", err)
+	}
+
+	env["E2E_WAKE_HOLD"] = "2h"
 	env["E2E_SLEEP_HOLD"] = "forever"
 
 	if _, err := devel.FromEnvIn(t.Context(), envOf(env), noCluster, false); err == nil || !strings.Contains(err.Error(), "E2E_SLEEP_HOLD") {

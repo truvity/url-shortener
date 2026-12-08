@@ -142,7 +142,18 @@ func Install(ctx context.Context, c Config) error {
 		return err
 	}
 
+	releaseHold(ctx, c)
+
 	return nil
+}
+
+// releaseHold clears a keep-until hold the upgrades carried forward (see
+// hold.go): the lane is in use again and its `updated` is fresh. A failure
+// leaves a hold that expires by itself, so it is a warning.
+func releaseHold(ctx context.Context, c Config) {
+	if err := Release(ctx, c); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not clear the lane's hold against the TTL sweep: %v\n", err)
+	}
 }
 
 // helmArgs is one `helm upgrade --install` of the lane, stamped with the
