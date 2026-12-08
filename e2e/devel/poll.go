@@ -2,6 +2,7 @@ package devel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -22,7 +23,18 @@ const (
 	// pollErrorsAllowed is how many consecutive failed `get`s a poll rides
 	// out (a blip of the API server) before it gives up with the error.
 	pollErrorsAllowed = 3
+	// callTimeout bounds one call of a check (one `kubectl get`), and never
+	// past the wait's own deadline: a hung call cannot outlive it.
+	callTimeout = 30 * time.Second
 )
+
+// permanentError is a check's error that no later read will cure: the wait
+// ends with it at once.
+type permanentError struct{ error }
+
+func (e permanentError) Unwrap() error { return e.error }
+
+func permanent(err error) error { return permanentError{err} }
 
 // checkFunc asks one question of the cluster: done, a short account of where
 // it stands (for the timeout message), or an error when the question could not
@@ -42,12 +54,26 @@ func waitFor(ctx context.Context, what string, timeout, interval time.Duration, 
 	)
 
 	for {
-		done, status, err := check(ctx)
+		callCtx, cancel := context.WithDeadline(ctx, earlier(time.Now().Add(callTimeout), deadline))
+		done, status, err := check(callCtx)
+		cut := callCtx.Err() != nil
+
+		cancel()
+
+		var fatal permanentError
+		if errors.As(err, &fatal) {
+			return fmt.Errorf("%s: %w", what, err)
+		}
 
 		switch {
 		case err != nil:
 			failed++
-			last = err.Error()
+
+			// A call cut off by its own deadline says nothing of the state:
+			// the last status that was read does.
+			if !cut || last == "" {
+				last = err.Error()
+			}
 
 			if failed >= pollErrorsAllowed {
 				return fmt.Errorf("%s: %d failed reads in a row: %w", what, failed, err)
@@ -75,6 +101,14 @@ func waitFor(ctx context.Context, what string, timeout, interval time.Duration, 
 	}
 }
 
+func earlier(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+
+	return b
+}
+
 // DatabaseReady reports whether the Cluster is up (its Ready condition is
 // True) and, if not, where it stands.
 func DatabaseReady(db DatabaseState) (bool, string) {
@@ -91,19 +125,61 @@ func DatabaseReady(db DatabaseState) (bool, string) {
 }
 
 // RolledOut reports whether a workload has finished rolling out its current
-// spec, as `kubectl rollout status` decides it: the controller has seen the
-// latest generation, every replica is updated, no old one is left, and all are
-// ready. When it has not, it says what is missing.
-func RolledOut(w Workload) (bool, string) {
+// spec, as `kubectl rollout status` decides it, and when it has not, what is
+// missing. A non-nil error is a rollout that has failed for good (a
+// Deployment past its progress deadline) and is not worth waiting for.
+func RolledOut(w Workload) (done bool, status string, err error) {
+	if w.Kind == "statefulset" {
+		done, status = statefulSetRolledOut(w)
+
+		return done, status, nil
+	}
+
 	switch {
+	case w.DeadlineExceeded:
+		return false, "", errors.New("exceeded its progress deadline (Progressing=False, ProgressDeadlineExceeded)")
 	case w.ObservedGeneration < w.Generation:
-		return false, "the controller has not yet seen the latest spec"
+		return false, "the controller has not yet seen the latest spec", nil
 	case w.Updated < w.Replicas:
-		return false, fmt.Sprintf("%d of %d replicas updated", w.Updated, w.Replicas)
+		return false, fmt.Sprintf("%d of %d replicas updated", w.Updated, w.Replicas), nil
 	case w.Total > w.Updated:
-		return false, fmt.Sprintf("%d old replica(s) still terminating", w.Total-w.Updated)
+		return false, fmt.Sprintf("%d old replica(s) still terminating", w.Total-w.Updated), nil
+	case w.Available < w.Replicas:
+		// Available, not ready: it respects minReadySeconds.
+		return false, fmt.Sprintf("%d of %d replicas available", w.Available, w.Replicas), nil
+	}
+
+	return true, "", nil
+}
+
+// statefulSetRolledOut is `kubectl rollout status` for a StatefulSet.
+func statefulSetRolledOut(w Workload) (bool, string) {
+	// OnDelete: the controller never replaces a pod by itself, so there is no
+	// rollout to wait for, and rollout status itself returns at once ("not
+	// supported"). What is left to ask is that the pods are up.
+	if w.UpdateStrategy == "OnDelete" {
+		if w.Ready < w.Replicas {
+			return false, fmt.Sprintf("%d of %d replicas ready", w.Ready, w.Replicas)
+		}
+
+		return true, ""
+	}
+
+	switch {
+	case w.ObservedGeneration == 0 || w.ObservedGeneration < w.Generation:
+		return false, "the controller has not yet seen the latest spec"
 	case w.Ready < w.Replicas:
 		return false, fmt.Sprintf("%d of %d replicas ready", w.Ready, w.Replicas)
+	case w.Partition > 0:
+		// A partitioned rollout updates only the pods from the partition up
+		// and stops there: the revisions never become equal.
+		if want := w.Replicas - w.Partition; w.Updated < want {
+			return false, fmt.Sprintf("%d of %d replicas updated (partition %d)", w.Updated, want, w.Partition)
+		}
+
+		return true, ""
+	case w.CurrentRevision != w.UpdateRevision:
+		return false, fmt.Sprintf("updating to revision %s (current %s)", w.UpdateRevision, w.CurrentRevision)
 	}
 
 	return true, ""
@@ -134,7 +210,10 @@ func waitRollout(ctx context.Context, c Config, ref string, timeout, interval ti
 
 		for _, w := range ws {
 			if w.Ref() == ref {
-				done, status := RolledOut(w)
+				done, status, err := RolledOut(w)
+				if err != nil {
+					return false, "", permanent(err)
+				}
 
 				return done, status, nil
 			}

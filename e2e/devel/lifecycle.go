@@ -40,13 +40,24 @@ type Workload struct {
 	Ready    int
 	// Saved is the replicas-before-sleep annotation, empty when absent.
 	Saved string
-	// Generation, ObservedGeneration, Updated and Total are what a rollout
-	// is judged by (see RolledOut): metadata.generation, status
-	// .observedGeneration, .updatedReplicas and .replicas.
+	// What a rollout is judged by (see RolledOut): metadata.generation and
+	// the status's observedGeneration, replicas, updatedReplicas and
+	// availableReplicas.
 	Generation         int
 	ObservedGeneration int
 	Updated            int
 	Total              int
+	Available          int
+	// StatefulSet only: spec.updateStrategy.type ("RollingUpdate" when the
+	// field is absent, the API's default) and rollingUpdate.partition, and the
+	// status's currentRevision and updateRevision.
+	UpdateStrategy  string
+	Partition       int
+	CurrentRevision string
+	UpdateRevision  string
+	// DeadlineExceeded is a Deployment's Progressing condition being False
+	// with the reason ProgressDeadlineExceeded: the rollout has failed.
+	DeadlineExceeded bool
 }
 
 // Ref is the kubectl reference of the workload.
@@ -63,13 +74,27 @@ func ParseWorkloads(data []byte) ([]Workload, error) {
 				Annotations map[string]string `json:"annotations"`
 			} `json:"metadata"`
 			Spec struct {
-				Replicas *int `json:"replicas"`
+				Replicas       *int `json:"replicas"`
+				UpdateStrategy struct {
+					Type          string `json:"type"`
+					RollingUpdate struct {
+						Partition int `json:"partition"`
+					} `json:"rollingUpdate"`
+				} `json:"updateStrategy"`
 			} `json:"spec"`
 			Status struct {
-				ObservedGeneration int `json:"observedGeneration"`
-				Replicas           int `json:"replicas"`
-				UpdatedReplicas    int `json:"updatedReplicas"`
-				ReadyReplicas      int `json:"readyReplicas"`
+				ObservedGeneration int    `json:"observedGeneration"`
+				Replicas           int    `json:"replicas"`
+				UpdatedReplicas    int    `json:"updatedReplicas"`
+				ReadyReplicas      int    `json:"readyReplicas"`
+				AvailableReplicas  int    `json:"availableReplicas"`
+				CurrentRevision    string `json:"currentRevision"`
+				UpdateRevision     string `json:"updateRevision"`
+				Conditions         []struct {
+					Type   string `json:"type"`
+					Status string `json:"status"`
+					Reason string `json:"reason"`
+				} `json:"conditions"`
 			} `json:"status"`
 		} `json:"items"`
 	}
@@ -87,6 +112,19 @@ func ParseWorkloads(data []byte) ([]Workload, error) {
 			replicas = *it.Spec.Replicas
 		}
 
+		strategy := it.Spec.UpdateStrategy.Type
+		if strategy == "" {
+			strategy = "RollingUpdate"
+		}
+
+		var exceeded bool
+
+		for _, cond := range it.Status.Conditions {
+			if cond.Type == "Progressing" && cond.Status == "False" && cond.Reason == "ProgressDeadlineExceeded" {
+				exceeded = true
+			}
+		}
+
 		out = append(out, Workload{
 			Kind:     strings.ToLower(it.Kind),
 			Name:     it.Metadata.Name,
@@ -98,6 +136,13 @@ func ParseWorkloads(data []byte) ([]Workload, error) {
 			ObservedGeneration: it.Status.ObservedGeneration,
 			Updated:            it.Status.UpdatedReplicas,
 			Total:              it.Status.Replicas,
+			Available:          it.Status.AvailableReplicas,
+
+			UpdateStrategy:   strategy,
+			Partition:        it.Spec.UpdateStrategy.RollingUpdate.Partition,
+			CurrentRevision:  it.Status.CurrentRevision,
+			UpdateRevision:   it.Status.UpdateRevision,
+			DeadlineExceeded: exceeded,
 		})
 	}
 
@@ -455,7 +500,7 @@ func Reset(ctx context.Context, c Config) error {
 	for _, release := range []string{c.Release, c.DBRelease()} {
 		step("uninstalling %s", release)
 
-		if out, err := output(helm(ctx, "uninstall", release, "--namespace", c.Namespace, "--wait", "--timeout", helmTimeout, "--ignore-not-found")); err != nil {
+		if out, err := output(helm(ctx, uninstallArgs(c, release)...)); err != nil {
 			return fmt.Errorf("helm uninstall %s: %w: %s", release, err, out)
 		}
 	}

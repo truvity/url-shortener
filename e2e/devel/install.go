@@ -187,12 +187,7 @@ func releaseHold(ctx context.Context, c Config) {
 // and the poll of the Cluster after the infrastructure release (waitDatabase)
 // covers the one that matters.
 func helmArgs(c Config, release, chart, version string, set []string) []string {
-	wait := "--wait"
-	if c.LegacyWait {
-		wait = "--wait=legacy"
-	}
-
-	args := []string{"upgrade", "--install", release, chart, "--namespace", c.Namespace, wait, "--timeout", helmTimeout}
+	args := []string{"upgrade", "--install", release, chart, "--namespace", c.Namespace, c.waitFlag(), "--timeout", helmTimeout}
 	if c.ForceConflicts {
 		// Together: helm 4 refuses --force-conflicts alone on a release helm 3
 		// installed ("forceConflicts enabled when serverSideApply disabled"),
@@ -211,6 +206,22 @@ func helmArgs(c Config, release, chart, version string, set []string) []string {
 	}
 
 	return args
+}
+
+// waitFlag is helm's --wait, as `--wait=legacy` on helm 4 or newer (see
+// helmArgs for why) and plain `--wait` otherwise. Helm 4's uninstall takes
+// the same flag with the same watcher default, so it is used there too.
+func (c Config) waitFlag() string {
+	if c.LegacyWait {
+		return "--wait=legacy"
+	}
+
+	return "--wait"
+}
+
+// uninstallArgs is one `helm uninstall` of a release of the lane.
+func uninstallArgs(c Config, release string) []string {
+	return []string{"uninstall", release, "--namespace", c.Namespace, c.waitFlag(), "--timeout", helmTimeout, "--ignore-not-found"}
 }
 
 func helmInstall(ctx context.Context, c Config, release, chart, version string, set []string) error {
@@ -241,26 +252,28 @@ func (c Config) ensureAccounts(ctx context.Context) error {
 // `if: always()`: it tolerates everything already being gone, and wakes a
 // sleeping lane first (a hibernated Cluster cannot drop its database).
 func Uninstall(ctx context.Context, c Config) error {
+	c = c.WithHelmFlags(ctx)
+
 	if err := Wake(ctx, c); err != nil {
 		fmt.Fprintf(os.Stderr, "uninstall: could not wake the lane first (%v); trying anyway\n", err)
 	}
 
-	return uninstallRelease(ctx, c.Namespace, c.Release)
+	return uninstallRelease(ctx, c, c.Release)
 }
 
-func uninstallRelease(ctx context.Context, namespace, release string) error {
+func uninstallRelease(ctx context.Context, c Config, release string) error {
 	var errs []error
 
 	for _, name := range []string{release, release + "-db", release + "-infra"} {
 		step("uninstalling %s", name)
 
-		out, err := output(helm(ctx, "uninstall", name, "--namespace", namespace, "--wait", "--timeout", helmTimeout, "--ignore-not-found"))
+		out, err := output(helm(ctx, uninstallArgs(c, name)...))
 		if err != nil {
 			errs = append(errs, fmt.Errorf("helm uninstall %s: %w: %s", name, err, out))
 		}
 	}
 
-	args := []string{"-n", namespace, "delete", "--ignore-not-found", "--wait=false"}
+	args := []string{"-n", c.Namespace, "delete", "--ignore-not-found", "--wait=false"}
 	for _, sa := range accountsOf(release) {
 		args = append(args, "serviceaccount/"+sa)
 	}
@@ -281,6 +294,8 @@ func uninstallRelease(ctx context.Context, namespace, release string) error {
 // TODO: retire this when the platform's sweeper (gemaal, by the ledger
 // labels Install stamps) covers the namespace the CI lanes live in.
 func Sweep(ctx context.Context, c Config, maxAge time.Duration) error {
+	c = c.WithHelmFlags(ctx)
+
 	listed, err := listReleases(ctx, c.Namespace)
 	if err != nil {
 		return err
@@ -291,7 +306,7 @@ func Sweep(ctx context.Context, c Config, maxAge time.Duration) error {
 	for _, name := range StaleReleases(listed, c.Release, maxAge, time.Now()) {
 		step("sweeping %s", name)
 
-		if err := uninstallRelease(ctx, c.Namespace, name); err != nil {
+		if err := uninstallRelease(ctx, c, name); err != nil {
 			errs = append(errs, err)
 		}
 	}
