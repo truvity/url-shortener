@@ -138,7 +138,7 @@ sleeping lane first (a hibernated Cluster cannot drop its database).
 hibernating protect nothing from the platform's TTL sweep: it expires a lane
 whose releases were last updated longer ago than the tier's TTL (14 hours for an
 employee on devel), and it does not read either marker. Until the platform's
-engine sleeps idle employee lanes instead of deleting them (INF-2365), the
+engine sleeps idle employee lanes instead of deleting them, the
 only reason a sleeping lane keeps its data is a **keep-until hold**, which
 `sleep` stamps first: the label `gemaal.io/keep-until` (UTC, layout
 `20060102T150405Z`) on the newest revision Secret of each of the lane's three
@@ -159,7 +159,7 @@ live one `sleep` or `wake` left. A CI lane never gets it.
 **Not yet verified for people.** A namespace `emp-<slug>` may lack the
 `tenancy-crd-admin` access that CI's namespace has, so whether a person can
 create the CNPG and JetStream objects the infrastructure release renders is not
-established (platform tracks it as INF-2364). `just up` may fail at the
+established (the platform tracks it). `just up` may fail at the
 `-infra` release for a person until then.
 
 `reset` recycles the application and database releases (the database is dropped

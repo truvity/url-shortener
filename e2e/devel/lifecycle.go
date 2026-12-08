@@ -26,7 +26,7 @@ var Components = []string{"redirect", "urls", "web", "stat", "log"}
 // releases were last updated longer ago than the tier's TTL. Sleep therefore
 // stamps a keep-until hold (hold.go) first, and the data survives only as
 // long as the hold. Until the platform's engine sleeps idle employee lanes
-// instead of deleting them (INF-2365), that hold is the whole protection.
+// instead of deleting them, that hold is the whole protection.
 //
 // TODO: replace Sleep and Wake with `gemaalctl sleep` / `gemaalctl wake`
 // once released, and keep this file's Status and the replicas annotation
