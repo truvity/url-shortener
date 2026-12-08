@@ -214,8 +214,16 @@ func TestForceConflictsOnlyForAPersonOnHelm4(t *testing.T) {
 	}
 
 	c.ForceConflicts = true
-	if args := strings.Join(devel.HelmArgs(c, c.Release, "app.tgz", "", nil), " "); !strings.Contains(args, "--force-conflicts") || !strings.Contains(args, "upgrade --install") {
+	// Helm 4 refuses --force-conflicts without server-side apply on a release
+	// helm 3 installed: the two go together, in this order, or neither does.
+	args := strings.Join(devel.HelmArgs(c, c.Release, "app.tgz", "", nil), " ")
+	if !strings.Contains(args, "--server-side=true --force-conflicts") || !strings.Contains(args, "upgrade --install") {
 		t.Errorf("%s", args)
+	}
+
+	c.ForceConflicts = false
+	if args := strings.Join(devel.HelmArgs(c, c.Release, "app.tgz", "", nil), " "); strings.Contains(args, "--server-side") {
+		t.Errorf("--server-side without --force-conflicts: %s", args)
 	}
 }
 
@@ -234,6 +242,12 @@ func TestParseHold(t *testing.T) {
 }
 
 // The value gemaal reads: its own layout, UTC, no colon (a label cannot hold one).
+func TestTheMarkerIsGemaalsAndHasTwoValues(t *testing.T) {
+	if devel.LabelSleepHold != "gemaal.io/sleep-hold" || devel.MarkerSleep != "true" || devel.MarkerWake != "wake" {
+		t.Errorf("%q %q %q", devel.LabelSleepHold, devel.MarkerSleep, devel.MarkerWake)
+	}
+}
+
 func TestKeepUntilIsInGemaalsLayout(t *testing.T) {
 	at := time.Date(2026, 12, 15, 14, 30, 5, 0, time.FixedZone("x", 2*3600))
 
@@ -252,7 +266,8 @@ func TestTheHoldGoesOnTheNewestRevisionOfEachRelease(t *testing.T) {
 	table := `sh.helm.release.v1.us-emp-j.v1      helm.sh/release.v1   1   3d   modifiedAt=1,name=us-emp-j,owner=helm,status=superseded,version=1
 sh.helm.release.v1.us-emp-j.v2      helm.sh/release.v1   1   2d   gemaal.io/keep-until=20261215T123005Z,modifiedAt=2,name=us-emp-j,owner=helm,status=superseded,version=2
 sh.helm.release.v1.us-emp-j.v10     helm.sh/release.v1   1   1d   gemaal.io/execution-id=emp-j,name=us-emp-j,owner=helm,status=deployed,version=10
-sh.helm.release.v1.us-emp-j-db.v1   helm.sh/release.v1   1   3d   gemaal.io/keep-until=20261215T123005Z,name=us-emp-j-db,owner=helm,status=deployed,version=1
+sh.helm.release.v1.us-emp-j-db.v1   helm.sh/release.v1   1   3d   gemaal.io/keep-until=20261215T123005Z,gemaal.io/sleep-hold=true,name=us-emp-j-db,owner=helm,status=deployed,version=1
+sh.helm.release.v1.us-emp-j-infra.v4   helm.sh/release.v1   1   3d   gemaal.io/keep-until=20261215T123005Z,name=us-emp-j-infra,owner=helm,status=deployed,version=4
 sh.helm.release.v1.other.v3         helm.sh/release.v1   1   3d   name=other,owner=helm,version=3
 `
 
@@ -263,10 +278,12 @@ sh.helm.release.v1.other.v3         helm.sh/release.v1   1   3d   name=other,own
 
 	var names []string
 	for _, s := range got {
-		names = append(names, s.Name+"/"+s.KeepUntil)
+		names = append(names, fmt.Sprintf("%s/%s/%s/%v", s.Name, s.KeepUntil, s.SleepHold, s.OurHold()))
 	}
 
-	if want := "sh.helm.release.v1.us-emp-j.v10/ sh.helm.release.v1.us-emp-j-db.v1/20261215T123005Z"; strings.Join(names, " ") != want {
+	// The db release's hold is ours (marked); the infra release's keep-until has
+	// no marker, a person's own checkout hold, which a clearing must leave.
+	if want := "sh.helm.release.v1.us-emp-j.v10///false sh.helm.release.v1.us-emp-j-db.v1/20261215T123005Z/true/true sh.helm.release.v1.us-emp-j-infra.v4/20261215T123005Z//false"; strings.Join(names, " ") != want {
 		t.Errorf("got %q, want %q", strings.Join(names, " "), want)
 	}
 
