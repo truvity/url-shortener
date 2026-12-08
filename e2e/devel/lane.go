@@ -108,6 +108,10 @@ func NewNames(component, lane string) (Names, error) {
 		}
 	}
 
+	if err := refuseCollidingLane(lane); err != nil {
+		return Names{}, err
+	}
+
 	n := Names{Component: component, Lane: lane}
 	n.Release = component + "-" + lane
 	n.Infra = n.Release + "-infra"
@@ -137,6 +141,32 @@ func NewNames(component, lane string) (Names, error) {
 	}
 
 	return n, nil
+}
+
+// refuseCollidingLane refuses a lane whose derived names could be another
+// lane's. A lane ending in -db or -infra has an application release equal to
+// the database or infrastructure release of the lane without the suffix
+// (<component>-<lane>-db is both emp-js-db's application and emp-js's
+// database), so down, sleep and the selector would act on another lane. A lane
+// with an emp or ci segment after its prefix is refused too. These are
+// gemaal's lane rules: a slug may not end in -db or -infra nor contain an emp
+// or ci segment. The lane is refused, never rewritten.
+func refuseCollidingLane(lane string) error {
+	for _, suffix := range []string{"-db", "-infra"} {
+		if strings.HasSuffix(lane, suffix) {
+			return fmt.Errorf("lane %q must not end in %s: its application release would be the %s release of the lane without it; use another lane (E2E_LANE)", lane, suffix, strings.TrimPrefix(suffix, "-"))
+		}
+	}
+
+	segments := strings.Split(lane, "-")
+
+	for _, segment := range segments[1:] {
+		if segment == "emp" || segment == "ci" {
+			return fmt.Errorf("lane %q must not contain an %q segment after its prefix: a lane's prefix names its kind; use another lane (E2E_LANE)", lane, segment)
+		}
+	}
+
+	return nil
 }
 
 // Ledger is the gemaal ledger stamp of a lane, as helm --labels pairs: the

@@ -78,7 +78,11 @@ func (b BusyLane) RetryAfter() time.Time { return b.Started.Add(repairAfter) }
 // `just down` that does not. (A rollback is not done here: whether helm
 // accepts one over a pending revision is not something this can try out
 // without a cluster, and a repair that guesses is worse than one that asks.)
-// An `uninstalling` release is a removal somebody started: it is finished.
+// An `uninstalling` application release is a removal somebody started: it is
+// finished. An `uninstalling` database or infrastructure release is not: the
+// removal would drop the database, so it is refused like pending-*, and the
+// person finishes it deliberately with `just down`. (A CI lane's data is
+// disposable, and its whole lane goes.)
 func PlanRepair(listed []Listed, n Names, ci bool, now time.Time) RepairPlan {
 	status := map[string]string{}
 	updated := map[string]time.Time{}
@@ -137,7 +141,7 @@ func PlanRepair(listed []Listed, n Names, ci bool, now time.Time) RepairPlan {
 
 		switch {
 		case !IsStuck(st):
-		case name == n.Release || st == "uninstalling":
+		case name == n.Release:
 			plan.Uninstall = append(plan.Uninstall, name)
 		default:
 			plan.Refuse = append(plan.Refuse, fmt.Sprintf("%s is %s", name, st))

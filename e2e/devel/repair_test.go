@@ -115,10 +115,37 @@ func TestAPersonsDataIsNotDroppedToRepairARelease(t *testing.T) {
 		t.Errorf("the Cluster's release was not refused: %+v", plan)
 	}
 
-	// A removal that somebody started is finished.
-	plan = devel.PlanRepair(rows(n, "deployed", "uninstalling", "deployed"), n, false, repairNow)
-	if fmt.Sprint(plan.Uninstall) != fmt.Sprint([]string{n.DB}) || len(plan.Refuse) != 0 {
+	// An application release's removal that somebody started is finished.
+	plan = devel.PlanRepair(rows(n, "uninstalling", "deployed", "deployed"), n, false, repairNow)
+	if fmt.Sprint(plan.Uninstall) != fmt.Sprint([]string{n.Release}) || len(plan.Refuse) != 0 {
 		t.Errorf("%+v", plan)
+	}
+}
+
+// Finishing a person's database or Cluster removal would drop their data
+// without them asking: it is refused like pending-*, with `just down` the way
+// out. A CI lane keeps going whole.
+func TestAPersonsUninstallingDataReleaseIsNotFinished(t *testing.T) {
+	n := lane(t, "emp-jsmit")
+
+	for _, c := range []struct {
+		db, infra string
+		refused   string
+	}{
+		{"uninstalling", "deployed", n.DB + " is uninstalling"},
+		{"deployed", "uninstalling", n.Infra + " is uninstalling"},
+	} {
+		plan := devel.PlanRepair(rows(n, "deployed", c.db, c.infra), n, false, repairNow)
+		if len(plan.Uninstall) != 0 || len(plan.Refuse) != 1 || !strings.Contains(plan.Refuse[0], c.refused) {
+			t.Errorf("db %s, infra %s: the removal would be finished and the data dropped: %+v", c.db, c.infra, plan)
+		}
+	}
+
+	ci := lane(t, "ci-48048265300")
+
+	plan := devel.PlanRepair(rows(ci, "deployed", "uninstalling", "deployed"), ci, true, repairNow)
+	if len(plan.Refuse) != 0 || len(plan.Uninstall) != 3 {
+		t.Errorf("a CI lane goes whole: %+v", plan)
 	}
 }
 

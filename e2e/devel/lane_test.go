@@ -150,6 +150,37 @@ func TestANameIsRefusedNeverCut(t *testing.T) {
 	}
 }
 
+// A lane ending in -db or -infra has an application release equal to the
+// database or infrastructure release of the lane without the suffix.
+func TestALaneThatCollidesWithACompanionReleaseIsRefused(t *testing.T) {
+	short, err := devel.NewNames(devel.Component, "emp-js")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for lane, companion := range map[string]string{"emp-js-db": short.DB, "emp-js-infra": short.Infra} {
+		if companion != devel.Component+"-"+lane {
+			t.Fatalf("the premise: %q's companion is %q", lane, companion)
+		}
+
+		if _, err := devel.NewNames(devel.Component, lane); err == nil {
+			t.Errorf("lane %q was accepted: its application release is %q, another lane's companion", lane, companion)
+		}
+	}
+
+	for _, lane := range []string{"ci-1-db", "ci-1-infra", "emp-x-emp-y", "emp-x-ci-5", "emp-ci", "ci-1-emp-2"} {
+		if _, err := devel.NewNames(devel.Component, lane); err == nil {
+			t.Errorf("lane %q was accepted", lane)
+		}
+	}
+
+	for _, lane := range []string{"ci-48048265300", "emp-jsmit", "emp-js", "emp-dbx", "emp-infrastructure", "emp-ci2"} {
+		if _, err := devel.NewNames(devel.Component, lane); err != nil {
+			t.Errorf("lane %q was refused: %v", lane, err)
+		}
+	}
+}
+
 func whoami(groups ...string) func(context.Context) ([]byte, error) {
 	quoted := make([]string, len(groups))
 	for i, g := range groups {
