@@ -52,6 +52,13 @@ const (
 	// (A label value takes the layout's letters and digits as they are.)
 	LabelSleepHold = LedgerDomain + "/sleep-hold"
 
+	// LabelSleepHoldPrev saves the keep-until a person (or the engine) had
+	// set when our hold EXTENDED it, as gemaal's own sleep hold does
+	// (pkg/harness/sleep_hold.go, sleep-hold-prev). Releasing our hold puts
+	// it back while it is still in the future; without it the release would
+	// remove the keep-until and with it their hold.
+	LabelSleepHoldPrev = LedgerDomain + "/sleep-hold-prev"
+
 	// KeepUntilLayout is gemaal's label-safe timestamp layout.
 	KeepUntilLayout = "20060102T150405Z"
 
@@ -132,6 +139,9 @@ type ReleaseSecret struct {
 	// SleepHold is the marker's value (the keep-until it was written with),
 	// empty when absent.
 	SleepHold string
+	// SleepHoldPrev is the foreign keep-until our hold extended, empty when
+	// there was none.
+	SleepHoldPrev string
 }
 
 // NewestReleaseSecrets reads `kubectl get secrets --show-labels --no-headers`
@@ -172,7 +182,7 @@ func NewestReleaseSecrets(table []byte, releases []string) ([]ReleaseSecret, err
 		version, _ := strconv.Atoi(labels["version"])
 
 		if cur, seen := newest[release]; !seen || version > cur.Version {
-			newest[release] = ReleaseSecret{Release: release, Name: fields[0], Version: version, KeepUntil: labels[LabelKeepUntil], SleepHold: labels[LabelSleepHold]}
+			newest[release] = ReleaseSecret{Release: release, Name: fields[0], Version: version, KeepUntil: labels[LabelKeepUntil], SleepHold: labels[LabelSleepHold], SleepHoldPrev: labels[LabelSleepHoldPrev]}
 		}
 	}
 
@@ -250,7 +260,9 @@ func Hold(ctx context.Context, c Config, d time.Duration) error {
 	step("holding %s against the TTL sweep until %s", c.Lane, until)
 
 	for _, s := range PlanHold(secrets, at.UTC().Truncate(time.Second)) {
-		if out, err := output(kubectl(ctx, "-n", c.Namespace, "label", "secret", s.Name, "--overwrite", LabelKeepUntil+"="+until, LabelSleepHold+"="+until)); err != nil {
+		args := append([]string{"-n", c.Namespace, "label", "secret", s.Name}, HoldLabels(s, until)...)
+
+		if out, err := output(kubectl(ctx, args...)); err != nil {
 			return fmt.Errorf("hold %s: %w: %s", s.Release, err, out)
 		}
 	}
@@ -258,23 +270,51 @@ func Hold(ctx context.Context, c Config, d time.Duration) error {
 	return nil
 }
 
-// ReleaseLabels are the `kubectl label` removals Release makes on a Secret:
-// keep-until and the marker when the keep-until is still ours, only the marker
-// when it is stale, nothing otherwise.
-func ReleaseLabels(s ReleaseSecret) []string {
+// HoldLabels are the `kubectl label` arguments (after the Secret's name) that
+// write the hold until `until` on one Secret, in ONE invocation: keep-until
+// and the marker, both with that value. A keep-until that is not ours is the
+// one this hold EXTENDS, so its value is saved in the prev label for Release
+// to give back; with none (or with ours renewed, which keeps what it saved)
+// nothing is saved, and a prev left by an earlier hold is dropped.
+func HoldLabels(s ReleaseSecret, until string) []string {
+	args := []string{"--overwrite", LabelKeepUntil + "=" + until, LabelSleepHold + "=" + until}
+
+	switch {
+	case s.KeepUntil != "" && !s.OurHold():
+		args = append(args, LabelSleepHoldPrev+"="+s.KeepUntil)
+	case s.KeepUntil == "" && s.SleepHoldPrev != "":
+		args = append(args, LabelSleepHoldPrev+"-")
+	}
+
+	return args
+}
+
+// ReleaseLabels are the `kubectl label` arguments Release makes on a Secret,
+// as gemaal's own sleep hold ends: where the keep-until is still ours, it goes
+// back to the foreign value the hold extended when that is still in the future
+// at `now`, and is removed otherwise; the marker and the saved value always
+// go. Where the keep-until is not ours (somebody overwrote it) only our two
+// labels go and their keep-until stays. A keep-until with no marker is not
+// touched. nil means nothing to do.
+func ReleaseLabels(s ReleaseSecret, now time.Time) []string {
 	switch {
 	case s.OurHold():
-		return []string{LabelKeepUntil + "-", LabelSleepHold + "-"}
+		if prev, err := time.Parse(KeepUntilLayout, s.SleepHoldPrev); err == nil && prev.After(now) {
+			return []string{"--overwrite", LabelKeepUntil + "=" + KeepUntilValue(prev), LabelSleepHold + "-", LabelSleepHoldPrev + "-"}
+		}
+
+		return []string{LabelKeepUntil + "-", LabelSleepHold + "-", LabelSleepHoldPrev + "-"}
 	case s.StaleMarker():
-		return []string{LabelSleepHold + "-"}
+		return []string{LabelSleepHold + "-", LabelSleepHoldPrev + "-"}
 	default:
 		return nil
 	}
 }
 
-// Release removes the hold this tooling wrote, and its marker, from every
-// release of the lane whose keep-until still equals the marker. Where it does
-// not (somebody overwrote it) only the stale marker goes; the keep-until
+// Release ends the hold this tooling wrote on every release of the lane whose
+// keep-until still equals the marker, giving back the hold of somebody else's
+// it had extended if that is still running (see ReleaseLabels). Where the
+// keep-until does not equal the marker only our labels go; the keep-until
 // stays. A keep-until with no marker is not touched.
 func Release(ctx context.Context, c Config) error {
 	secrets, err := releaseSecrets(ctx, c)
@@ -283,7 +323,7 @@ func Release(ctx context.Context, c Config) error {
 	}
 
 	for _, s := range secrets {
-		labels := ReleaseLabels(s)
+		labels := ReleaseLabels(s, time.Now())
 		if len(labels) == 0 {
 			continue
 		}
@@ -294,4 +334,33 @@ func Release(ctx context.Context, c Config) error {
 	}
 
 	return nil
+}
+
+// NewestHold is the keep-until Status shows for a lane: the latest one on its
+// release Secrets, whoever wrote it, and whether it is ours (marker equal).
+// A value that does not parse is shown only when nothing parses, because
+// gemaal holds on it as it is.
+func NewestHold(secrets []ReleaseSecret) (value string, ours bool) {
+	var best time.Time
+
+	for _, s := range secrets {
+		if s.KeepUntil == "" {
+			continue
+		}
+
+		at, err := time.Parse(KeepUntilLayout, s.KeepUntil)
+		if err != nil {
+			if value == "" {
+				value, ours = s.KeepUntil, false
+			}
+
+			continue
+		}
+
+		if best.IsZero() || at.After(best) {
+			best, value, ours = at, s.KeepUntil, s.OurHold()
+		}
+	}
+
+	return value, ours
 }

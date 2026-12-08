@@ -42,6 +42,26 @@ func output(cmd *exec.Cmd) (string, error) {
 	return strings.TrimSpace(buf.String()), err
 }
 
+// stdout runs the command and returns what it printed on stdout alone, for
+// output a caller parses: a warning on stderr (helm prints deprecations and
+// kubeconfig notices there) is not part of it. A failure carries stderr in its
+// message.
+func stdout(cmd *exec.Cmd) (string, error) {
+	var out, errOut bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errOut
+
+	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(errOut.String()); msg != "" {
+			return "", fmt.Errorf("%w: %s", err, msg)
+		}
+
+		return "", err
+	}
+
+	return strings.TrimSpace(out.String()), nil
+}
+
 func step(format string, args ...any) { fmt.Fprintf(os.Stderr, "==> "+format+"\n", args...) }
 
 // ChartTgzs finds the packaged application and infrastructure charts.

@@ -202,6 +202,12 @@ func WantsForceConflicts(ci bool, major int, probeErr error) bool {
 	return !ci && probeErr == nil && major >= 4
 }
 
+// helmVersion is `helm version`'s version string: stdout only, so a warning
+// helm prints on stderr cannot spoil the parse.
+func helmVersion(ctx context.Context) (string, error) {
+	return stdout(helm(ctx, "version", "--template", "{{.Version}}"))
+}
+
 // WithHelmFlags probes `helm version` once and sets ForceConflicts. A probe
 // that fails is a warning, and the flag stays off.
 func (c Config) WithHelmFlags(ctx context.Context) Config {
@@ -209,7 +215,7 @@ func (c Config) WithHelmFlags(ctx context.Context) Config {
 		return c
 	}
 
-	out, err := output(helm(ctx, "version", "--template", "{{.Version}}"))
+	out, err := helmVersion(ctx)
 
 	major := 0
 	if err == nil {

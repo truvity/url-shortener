@@ -164,8 +164,12 @@ equal. Only then are keep-until and marker cleared. If somebody (a person, or
 the platform's engine) has since overwritten keep-until, only the stale marker
 goes and their keep-until stays; one with no marker is not touched. A hold
 written by `sleep` or by `wake`'s grace never shortens or replaces a longer one
-somebody else put on a release. `just status` shows a
-hold.
+somebody else put on a release. A shorter (or expired) one of a person's it
+does extend, and then saves their value in `gemaal.io/sleep-hold-prev` (as
+gemaal's own sleep hold does); when ours ends, keep-until goes back to that
+value if it is still in the future, and is removed otherwise, and the marker
+and the saved value always go. `just status` shows the newest keep-until on
+the lane, whoever set it, and says whether it is ours.
 
 **Helm 4 and the replica count.** On a person's lane, `just up` passes helm's
 `--server-side=true --force-conflicts` together when `helm version` is 4 or
