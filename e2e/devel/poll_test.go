@@ -161,10 +161,49 @@ func TestRolledOutIsWhatRolloutStatusSaysOfADeployment(t *testing.T) {
 }
 
 func TestRolledOutFailsAtOnceForADeploymentPastItsProgressDeadline(t *testing.T) {
-	w := devel.Workload{Kind: "deployment", Replicas: 2, Updated: 2, Total: 2, Available: 1, DeadlineExceeded: true}
+	w := devel.Workload{Kind: "deployment", Replicas: 2, Updated: 2, Total: 2, Available: 1, Generation: 3, ObservedGeneration: 3, DeadlineExceeded: true}
 
 	if done, _, err := devel.RolledOut(w); done || err == nil || !strings.Contains(err.Error(), "ProgressDeadlineExceeded") {
 		t.Errorf("done=%v err=%v", done, err)
+	}
+}
+
+// A ProgressDeadlineExceeded left by an earlier stalled rollout says nothing
+// about a spec the controller has not yet seen: keep waiting, no error.
+func TestRolledOutIgnoresAStaleDeadlineUntilTheSpecIsObserved(t *testing.T) {
+	for name, tc := range map[string]struct {
+		w    devel.Workload
+		done bool
+		err  bool
+		say  string
+	}{
+		"not observed, stale deadline": {devel.Workload{Kind: "deployment", Replicas: 2, Updated: 2, Total: 2, Available: 2, Generation: 4, ObservedGeneration: 3, DeadlineExceeded: true}, false, false, "not yet seen"},
+		"observed, deadline":           {devel.Workload{Kind: "deployment", Replicas: 2, Updated: 2, Total: 2, Available: 1, Generation: 4, ObservedGeneration: 4, DeadlineExceeded: true}, false, true, ""},
+	} {
+		done, say, err := devel.RolledOut(tc.w)
+		if done != tc.done || (err != nil) != tc.err || !strings.Contains(say, tc.say) {
+			t.Errorf("%s: got %v %q %v", name, done, say, err)
+		}
+	}
+}
+
+// A call cut off by its own deadline does not replace the last status read in
+// the timeout message.
+func TestWaitForKeepsTheLastStatusWhenTheFinalCallIsCutOff(t *testing.T) {
+	var n int
+
+	err := devel.WaitFor(context.Background(), "x", 300*time.Millisecond, tick, func(ctx context.Context) (bool, string, error) {
+		n++
+		if n == 1 {
+			return false, "2 of 3 replicas ready", nil
+		}
+
+		<-ctx.Done()
+
+		return false, "", ctx.Err()
+	})
+	if err == nil || !strings.Contains(err.Error(), "not ready after 300ms") || !strings.Contains(err.Error(), "2 of 3 replicas ready") {
+		t.Errorf("got %v", err)
 	}
 }
 

@@ -136,10 +136,13 @@ func RolledOut(w Workload) (done bool, status string, err error) {
 	}
 
 	switch {
-	case w.DeadlineExceeded:
-		return false, "", errors.New("exceeded its progress deadline (Progressing=False, ProgressDeadlineExceeded)")
+	// Before the deadline: until the controller has seen the latest spec, a
+	// ProgressDeadlineExceeded condition is a stale one of an earlier stalled
+	// rollout, and must not fail a fresh one (a wake right after a scale).
 	case w.ObservedGeneration < w.Generation:
 		return false, "the controller has not yet seen the latest spec", nil
+	case w.DeadlineExceeded:
+		return false, "", errors.New("exceeded its progress deadline (Progressing=False, ProgressDeadlineExceeded)")
 	case w.Updated < w.Replicas:
 		return false, fmt.Sprintf("%d of %d replicas updated", w.Updated, w.Replicas), nil
 	case w.Total > w.Updated:
