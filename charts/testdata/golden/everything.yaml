@@ -1062,6 +1062,8 @@ spec:
               mountPath: /var/run/example-identity
               readOnly: true
             
+            - mountPath: /tmp
+              name: tmp
           resources:
             limits:
               memory: 384Mi
@@ -1078,6 +1080,9 @@ spec:
             driver: example.csi.invalid
             readOnly: true
         
+        - emptyDir:
+            sizeLimit: 64Mi
+          name: tmp
 
 ---
 # Source: url-shortener/templates/components.yaml
