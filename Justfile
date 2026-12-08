@@ -394,7 +394,7 @@ logs *args:
     go run ./e2e/cmd/e2ectl logs {{ args }}
 
 # Put an idle lane to sleep: every workload scaled to zero, the database
-# hibernated, and a keep-until hold (E2E_SLEEP_HOLD, 7d) so the platform's TTL
+# hibernated, and a keep-until hold (E2E_SLEEP_HOLD, at most 7d) so the platform's TTL
 # sweep does not delete it meanwhile. The hold is the only thing that keeps the
 # data, until the platform's engine sleeps idle lanes. `just wake`
 # (or `just up`) restores it.

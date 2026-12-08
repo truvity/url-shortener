@@ -6,7 +6,13 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
+
+// repairAfter is how old a half-finished row of a person's lane must be
+// before it is taken for dead: helm's --timeout (10m, helmTimeout) bounds a
+// live operation, plus two minutes of slack.
+const repairAfter = 12 * time.Minute
 
 // A CANCELLED ATTEMPT leaves its helm releases half-way: pending-install or
 // pending-upgrade (the job was killed during --wait), or uninstalling. Helm
@@ -14,6 +20,16 @@ import (
 // re-run of the same lane, which reuses it, would fail the same way for ever.
 // The sweep cannot help, it never touches the current lane. Install therefore
 // repairs its own lane first.
+//
+// DEAD OR LIVE? A stuck row is also what a LIVE operation looks like while it
+// runs. In CI the lane is ci-<run id> and only that run's attempts touch it,
+// one after the other, and the workflow's concurrency group (`integration`,
+// cancel-in-progress false, integration.yaml) queues runs: nothing else can be
+// running on the lane, so a stuck row there is dead and is repaired at once
+// (a cancelled attempt is re-run within seconds). A person can run `just up`
+// twice in two terminals, so on a person's lane only a row older than
+// repairAfter (the helm timeout, which bounds a live operation, and some
+// slack) is repaired; a younger one is somebody's work in progress.
 
 // IsStuck reports whether a helm release status is a half-finished operation
 // (not deployed, not failed: failed can be upgraded).
@@ -33,7 +49,21 @@ type RepairPlan struct {
 	// Refuse are the releases a person's lane must not lose without being
 	// asked, and why.
 	Refuse []string
+	// Busy is set instead of everything else when a half-finished release
+	// of a person's lane is too young to be dead: another operation is
+	// probably running.
+	Busy *BusyLane
 }
+
+// BusyLane is a live-looking operation: when the newest half-finished row
+// was updated, and which releases.
+type BusyLane struct {
+	Started  time.Time
+	Releases []string
+}
+
+// RetryAfter is when a row that young may be taken for dead.
+func (b BusyLane) RetryAfter() time.Time { return b.Started.Add(repairAfter) }
 
 // PlanRepair decides, from `helm list --all`, what to do for the lane.
 //
@@ -49,10 +79,13 @@ type RepairPlan struct {
 // accepts one over a pending revision is not something this can try out
 // without a cluster, and a repair that guesses is worse than one that asks.)
 // An `uninstalling` release is a removal somebody started: it is finished.
-func PlanRepair(listed []Listed, n Names, ci bool) RepairPlan {
+func PlanRepair(listed []Listed, n Names, ci bool, now time.Time) RepairPlan {
 	status := map[string]string{}
+	updated := map[string]time.Time{}
+
 	for _, r := range listed {
 		status[r.Name] = r.Status
+		updated[r.Name] = r.Updated
 	}
 
 	var plan RepairPlan
@@ -67,6 +100,26 @@ func PlanRepair(listed []Listed, n Names, ci bool) RepairPlan {
 
 	if !stuck {
 		return plan
+	}
+
+	if !ci {
+		var busy BusyLane
+
+		for _, name := range []string{n.Release, n.DB, n.Infra} {
+			if IsStuck(status[name]) && now.Sub(updated[name]) < repairAfter {
+				busy.Releases = append(busy.Releases, name)
+
+				if updated[name].After(busy.Started) {
+					busy.Started = updated[name]
+				}
+			}
+		}
+
+		if len(busy.Releases) > 0 {
+			plan.Busy = &busy
+
+			return plan
+		}
 	}
 
 	if ci {
@@ -102,7 +155,13 @@ func Repair(ctx context.Context, c Config) error {
 		return err
 	}
 
-	plan := PlanRepair(listed, c.Names, c.CI)
+	plan := PlanRepair(listed, c.Names, c.CI, time.Now())
+
+	if b := plan.Busy; b != nil {
+		return fmt.Errorf("another helm operation on this lane looks in progress (%s, started %s): "+
+			"retry after %s, or run `just down`", strings.Join(b.Releases, ", "),
+			b.Started.UTC().Format("15:04:05Z"), b.RetryAfter().UTC().Format("15:04:05Z"))
+	}
 
 	if len(plan.Refuse) > 0 {
 		return fmt.Errorf("lane %s in %s has half-finished releases that hold its data (%s): "+
