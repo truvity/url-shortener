@@ -17,10 +17,7 @@ import (
 
 // Timeouts. helm --wait returns when the pods are ready, which is earlier
 // than the gateway serves the new route; WaitPublic covers that.
-const (
-	helmTimeout    = "10m"
-	clusterTimeout = "10m"
-)
+const helmTimeout = "10m"
 
 // kubectl and helm are the Kubernetes API and nothing else: no port-forward,
 // no exec.
@@ -139,11 +136,10 @@ func Install(ctx context.Context, c Config) error {
 
 	step("waiting for the database %s", c.Cluster())
 
-	if out, err := output(kubectl(ctx, "-n", c.Namespace, "wait", "--for=condition=Ready",
-		"cluster.postgresql.cnpg.io/"+c.Cluster(), "--timeout="+clusterTimeout)); err != nil {
+	if err := waitDatabase(ctx, c, clusterTimeout, pollInterval); err != nil {
 		Diagnose(ctx, c)
 
-		return fmt.Errorf("the database did not become ready: %w: %s", err, out)
+		return fmt.Errorf("the database did not become ready: %w", err)
 	}
 
 	step("database release %s (%s %s)", c.DBRelease(), CNPGDatabaseChart, CNPGDatabaseVersion)

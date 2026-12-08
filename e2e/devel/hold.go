@@ -2,6 +2,7 @@ package devel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -243,7 +244,9 @@ func releaseSecrets(ctx context.Context, c Config) ([]ReleaseSecret, error) {
 // Hold stamps keep-until = now + d, and the marker with the same value, on the
 // newest revision of each of the lane's releases that PlanHold selects, so the
 // platform's TTL sweep spares the lane until then. A longer hold somebody else
-// put on a release stays.
+// put on a release stays. Every selected Secret is tried even when one fails
+// (a release left unheld is a release the sweep may take); the failures come
+// back joined.
 func Hold(ctx context.Context, c Config, d time.Duration) error {
 	secrets, err := releaseSecrets(ctx, c)
 	if err != nil {
@@ -259,15 +262,17 @@ func Hold(ctx context.Context, c Config, d time.Duration) error {
 
 	step("holding %s against the TTL sweep until %s", c.Lane, until)
 
+	var errs []error
+
 	for _, s := range PlanHold(secrets, at.UTC().Truncate(time.Second)) {
 		args := append([]string{"-n", c.Namespace, "label", "secret", s.Name}, HoldLabels(s, until)...)
 
 		if out, err := output(kubectl(ctx, args...)); err != nil {
-			return fmt.Errorf("hold %s: %w: %s", s.Release, err, out)
+			errs = append(errs, fmt.Errorf("hold %s: %w: %s", s.Release, err, out))
 		}
 	}
 
-	return nil
+	return errors.Join(errs...)
 }
 
 // HoldLabels are the `kubectl label` arguments (after the Secret's name) that
@@ -315,12 +320,15 @@ func ReleaseLabels(s ReleaseSecret, now time.Time) []string {
 // keep-until still equals the marker, giving back the hold of somebody else's
 // it had extended if that is still running (see ReleaseLabels). Where the
 // keep-until does not equal the marker only our labels go; the keep-until
-// stays. A keep-until with no marker is not touched.
+// stays. A keep-until with no marker is not touched. Every release is tried
+// even when one fails; the failures come back joined.
 func Release(ctx context.Context, c Config) error {
 	secrets, err := releaseSecrets(ctx, c)
 	if err != nil {
 		return err
 	}
+
+	var errs []error
 
 	for _, s := range secrets {
 		labels := ReleaseLabels(s, time.Now())
@@ -329,11 +337,11 @@ func Release(ctx context.Context, c Config) error {
 		}
 
 		if out, err := output(kubectl(ctx, append([]string{"-n", c.Namespace, "label", "secret", s.Name}, labels...)...)); err != nil {
-			return fmt.Errorf("release the hold of %s: %w: %s", s.Release, err, out)
+			errs = append(errs, fmt.Errorf("release the hold of %s: %w: %s", s.Release, err, out))
 		}
 	}
 
-	return nil
+	return errors.Join(errs...)
 }
 
 // NewestHold is the keep-until Status shows for a lane: the latest one on its
