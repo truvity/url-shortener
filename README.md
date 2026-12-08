@@ -233,12 +233,13 @@ just ts           # the TypeScript loader and the front end (needs a registry)
 just charts       # the committed renders against the Kubernetes schemas (needs the network)
 ```
 
-The integration suite installs the two charts into this repository's CI
-namespace on the devel cluster and calls the release only through its public
-host: see [docs/integration-testing.md](docs/integration-testing.md). It runs
-in `.github/workflows/integration.yaml` on pushes to `master`, on release
+The integration suite installs the two charts as a lane (`ci-<run id>` in CI,
+`emp-<slug>` for a person) on the devel cluster and calls it only through its
+public host: see [docs/integration-testing.md](docs/integration-testing.md). It
+runs in `.github/workflows/integration.yaml` on pushes to `master`, on release
 tags and on manual dispatch, never on a pull request from a fork; a person with
-access runs the same steps with `just e2e`.
+access runs `just up`, `just e2e-test`, `just sleep` and `just down` on their
+own lane.
 
 ## Consumers
 

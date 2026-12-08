@@ -1,6 +1,7 @@
-# The integration suite: the two charts installed into this repository's CI
-# namespace on the devel cluster, and called through their public host. See
-# docs/integration-testing.md for the shape (the two doors).
+# The integration suite: the two charts installed, as the lane ci-<run id>,
+# into this repository's CI namespace on the devel cluster, and called through
+# their public host. See docs/integration-testing.md for the shape (the two
+# doors).
 #
 # WHO CAN START THIS, and why that is not decided in this file:
 #
@@ -61,7 +62,11 @@ jobs:
       # is switched on: the suite then also asserts that an unauthenticated
       # call is refused.
       E2E_EXPECT_GATE: ${{ vars.E2E_EXPECT_GATE }}
-      # The release is unique per run and attempt (e2e/devel).
+      # The lane is ci-<run id>, with no attempt: a re-run reuses its lane
+      # (e2e/devel). The namespace is this repository's CI namespace unless
+      # the variable names another: the per-installation test namespace, when
+      # it exists, is a variable change and nothing else.
+      E2E_NAMESPACE: ${{ vars.E2E_NAMESPACE }}
     steps:
       - uses: truvity/ci-actions/public-runners@3152a8b146886d783af7d999cd1b594c4d89d228 # v3.15.0
         with:
@@ -102,8 +107,9 @@ jobs:
       - name: Build
         run: devbox run -- just snapshot
 
+      # The images were just built: reuse the packaged charts.
       - name: Install
-        run: devbox run -- just e2e-install
+        run: devbox run -- just up reuse
 
       - name: Suite
         run: devbox run -- just e2e-test
@@ -111,4 +117,4 @@ jobs:
       # `always()` holds on cancellation, where a shell trap does not.
       - name: Uninstall
         if: always()
-        run: devbox run -- just e2e-uninstall
+        run: devbox run -- just down

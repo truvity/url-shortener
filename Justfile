@@ -5,7 +5,7 @@
 # the lock files name, which a first build downloads (the Go modules, the
 # `service-lib` chart from ghcr.io, a Python and a Gradle dependency tree).
 # A contributor runs exactly what CI runs on a pull request. The integration
-# suite (`e2e-*`, `snapshot`) is the one thing that reaches a cluster, and it
+# suite (`up`, `test`, `down` and the rest of the lane's recipes, `snapshot`) is the one thing that reaches a cluster, and it
 # runs in .github/workflows/integration.yaml only, never on a pull request
 # from a fork.
 #
@@ -302,11 +302,23 @@ leak-canary:
 
 # ---- The integration suite --------------------------------------------------
 #
-# The two doors (package e2e/devel): the Kubernetes API, and the release's
-# public host. A person runs exactly what the workflow runs, after
-# `sluisctl login`, with the repository variables exported (the same names:
-# DEVEL_API_SERVER, DEVEL_API_CA, SLUIS_ISSUER, E2E_INSTALLS_DOMAIN,
+# One LANE per person or per CI run: `emp-<slug>` (the slug is the `emp:{slug}`
+# group of your cluster token) or `ci-<GITHUB_RUN_ID>`. The lane names the
+# releases (us-<lane>, -infra, -db), the database, the public host and the
+# platform ledger's execution id; E2E_LANE overrides it and E2E_NAMESPACE
+# moves it to another namespace (by default: your own `emp-<slug>`, and this
+# repository's CI namespace in CI). Package e2e/devel says how.
+#
+# The two doors (package e2e/devel): the Kubernetes API, and the lane's public
+# host. A person runs exactly what the workflow runs, after `sluisctl login`
+# and `just kubeconfig`, with the repository variables exported (the same
+# names: DEVEL_API_SERVER, DEVEL_API_CA, SLUIS_ISSUER, E2E_INSTALLS_DOMAIN,
 # E2E_ARCHIVE_BUCKET, E2E_ARCHIVE_REGION).
+#
+# The recipes up, test, reset, down, status, url, logs, sleep, wake are the
+# contract shared with the other products' repositories. Here `test` already
+# means the unit tests (and is the name of a required CI job), so the contract's
+# `test` is `e2e-test`.
 
 # Write the kubeconfig the suite's first door uses
 [doc("Write the kubeconfig for the devel cluster")]
@@ -319,34 +331,97 @@ kubeconfig:
 snapshot:
     hack/snapshot.sh
 
-# Install the release into the CI namespace
-[doc("Install the release into the CI namespace of the devel cluster")]
-e2e-install:
+# Bring the lane up: build (or reuse dist/charts with `just up reuse`), then an
+# idempotent helm upgrade --install of the infrastructure, the database and
+# the application. A sleeping lane is woken first, so a new version also
+# brings its replicas back. Prints the host.
+[doc("Install or upgrade your lane (`just up reuse` skips the build); prints the host")]
+up mode="build":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ mode }}" in
+        build) just snapshot ;;
+        reuse) ls dist/charts/url-shortener-*.tgz >/dev/null ;;
+        *) echo "usage: just up [reuse]" >&2; exit 2 ;;
+    esac
     go run ./e2e/cmd/e2ectl sweep
     go run ./e2e/cmd/e2ectl install
     go run ./e2e/cmd/e2ectl wait
+    go run ./e2e/cmd/e2ectl url
 
-# Run the suite against the release `e2e-install` made
-[doc("Run the end-to-end suite against the installed release")]
+# Run the suite against the live host (the contract's `test`). Fails clearly
+# if the lane has no install, or is asleep.
+[doc("Run the end-to-end suite against your lane")]
 e2e-test:
     #!/usr/bin/env bash
     set -euo pipefail
+    go run ./e2e/cmd/e2ectl check
     set -a
     eval "$(go run ./e2e/cmd/e2ectl env)"
     set +a
     go test ./e2e/suite/... -count=1 -v -timeout 20m
 
-# Remove the release
-[doc("Remove the release from the devel cluster")]
-e2e-uninstall:
+# Clear the lane's data and keep its infrastructure: the application and the
+# database release are recycled (the database is dropped and made again empty,
+# the schema migrated again). Needs dist/charts, as `up reuse` does.
+[doc("Clear your lane's data, keep its releases")]
+reset:
+    go run ./e2e/cmd/e2ectl reset
+    go run ./e2e/cmd/e2ectl wait
+
+# Remove the lane now: the application, the database, the infrastructure.
+[doc("Uninstall your lane")]
+down:
     go run ./e2e/cmd/e2ectl uninstall
 
-# Install, test, and uninstall whatever happens
-[doc("Install, test, uninstall")]
+# Lane, namespace, releases, readiness, age. Read only.
+[doc("Show your lane: namespace, releases, readiness, age (read only)")]
+status:
+    go run ./e2e/cmd/e2ectl status
+
+# The lane's public base URL.
+[doc("Print your lane's URL")]
+url:
+    go run ./e2e/cmd/e2ectl url
+
+# The lane's pod logs: all of them, or one component (redirect, urls, web, stat,
+# log); `just logs -f web` follows.
+[doc("Print your lane's pod logs: `just logs [-f] [component]`")]
+logs *args:
+    go run ./e2e/cmd/e2ectl logs {{ args }}
+
+# Put an idle lane to sleep: every workload scaled to zero, the database
+# hibernated, the data kept. `just wake` (or `just up`) restores it.
+# TODO: `gemaalctl sleep` does this for the platform; switch when it is released.
+[doc("Sleep your lane: scale to zero, hibernate the database, keep the data")]
+sleep:
+    go run ./e2e/cmd/e2ectl sleep
+
+# Wake a sleeping lane.
+# TODO: `gemaalctl wake`, when it is released.
+[doc("Wake your lane")]
+wake:
+    go run ./e2e/cmd/e2ectl wake
+
+# ---- The old names, kept for one release ------------------------------------
+
+# Install the lane (the old name of `up reuse`, which does not build)
+[doc("Deprecated: use `just up reuse`")]
+e2e-install:
+    go run ./e2e/cmd/e2ectl sweep
+    go run ./e2e/cmd/e2ectl install
+    go run ./e2e/cmd/e2ectl wait
+
+# Deprecated: use `just down`
+[doc("Deprecated: use `just down`")]
+e2e-uninstall: down
+
+# Build, install, test, and uninstall whatever happens
+[doc("Build, install, test, uninstall")]
 e2e: snapshot
     #!/usr/bin/env bash
     set -uo pipefail
-    just e2e-install && just e2e-test
+    just up reuse && just e2e-test
     status=$?
-    just e2e-uninstall
+    just down
     exit $status
