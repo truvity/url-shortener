@@ -94,6 +94,17 @@ appear in nothing that is rendered, printed or committed. */ -}}
 {{- $_ := set $p "secretFiles" (dict "s3/accessKeyID" (dict "secretName" . "key" $bucket.accessKeyIDKey) "s3/secretAccessKey" (dict "secretName" . "key" $bucket.secretAccessKeyKey)) -}}
 {{- end -}}
 {{- end -}}
+{{- if eq $name "stat" -}}
+{{- /* The one JVM component. Its embedded web server creates a temporary
+directory under java.io.tmpdir (/tmp) at start-up, and service-lib's root file
+system is read-only, so without a volume there the process cannot start
+("Unable to create tempDir"). The root stays read-only; /tmp is a small
+emptyDir, as service-lib's guide says: a process writes to a volume, not
+beside itself. The Go and Python components write nothing outside their own
+volumes. */ -}}
+{{- $volumes = append $volumes (dict "name" "tmp" "emptyDir" (dict "sizeLimit" "64Mi")) -}}
+{{- $mounts = append $mounts (dict "name" "tmp" "mountPath" "/tmp") -}}
+{{- end -}}
 {{- with (get ($v.jvmOptions | default dict) $name) -}}
 {{- $env = append $env (dict "name" "JAVA_TOOL_OPTIONS" "value" .) -}}
 {{- end -}}

@@ -910,6 +910,8 @@ spec:
               mountPath: /var/run/identity
               readOnly: true
             
+            - mountPath: /tmp
+              name: tmp
           resources:
             limits:
               memory: 384Mi
@@ -926,6 +928,9 @@ spec:
             driver: spiffe.csi.cert-manager.io
             readOnly: true
         
+        - emptyDir:
+            sizeLimit: 64Mi
+          name: tmp
 
 ---
 # Source: url-shortener/templates/components.yaml

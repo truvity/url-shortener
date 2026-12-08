@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	yaml "go.yaml.in/yaml/v3"
@@ -98,4 +99,68 @@ func TestEveryWorkloadMeetsPodSecurityRestricted(t *testing.T) {
 		}
 		assertRestricted(t, out)
 	})
+}
+
+// The counter is the one JVM component, and its web server makes a temporary
+// directory under /tmp at start-up. The root file system is read-only (the
+// library's default), so a pod without a volume there fails at start with
+// "Unable to create tempDir": it must stay read-only and carry a bounded
+// emptyDir at /tmp.
+func TestTheCounterHasAWritableTmpAndAReadOnlyRoot(t *testing.T) {
+	out, err := render(t, "-f", filepath.Join("testdata", "everything.yaml"))
+	if err != nil {
+		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+
+	dec := yaml.NewDecoder(bytes.NewReader([]byte(out)))
+	var seen bool
+
+	for {
+		var doc map[string]any
+		if err := dec.Decode(&doc); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			t.Fatalf("decode: %v", err)
+		}
+
+		if doc["kind"] != "Deployment" {
+			continue
+		}
+		if name, _ := dig(doc, "metadata", "name").(string); !strings.HasSuffix(name, "-stat") {
+			continue
+		}
+		seen = true
+
+		containers, _ := podOf(doc)["containers"].([]any)
+		for _, c := range containers {
+			c, _ := c.(map[string]any)
+			if dig(c, "securityContext", "readOnlyRootFilesystem") != true {
+				t.Errorf("container %v: readOnlyRootFilesystem is not true; the fix is a volume at /tmp, not a writable root", c["name"])
+			}
+		}
+
+		var mounted string
+		for _, c := range containers {
+			mounts, _ := c.(map[string]any)["volumeMounts"].([]any)
+			for _, m := range mounts {
+				m, _ := m.(map[string]any)
+				if m["mountPath"] == "/tmp" {
+					mounted, _ = m["name"].(string)
+				}
+			}
+		}
+		if mounted == "" {
+			t.Fatal("stat mounts nothing at /tmp, so its web server cannot create its temporary directory")
+		}
+
+		volume := volumeNamed(podOf(doc), mounted)
+		if dig(volume, "emptyDir", "sizeLimit") == nil {
+			t.Errorf("the /tmp volume %q is not an emptyDir with a sizeLimit: %v", mounted, volume)
+		}
+	}
+
+	if !seen {
+		t.Fatal("the render holds no stat Deployment")
+	}
 }
