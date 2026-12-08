@@ -396,7 +396,7 @@ logs *args:
 # Put an idle lane to sleep: every workload scaled to zero, the database
 # hibernated, and a keep-until hold (E2E_SLEEP_HOLD, 7d) so the platform's TTL
 # sweep does not delete it meanwhile. The hold is the only thing that keeps the
-# data, until the platform's engine sleeps idle lanes (INF-2365). `just wake`
+# data, until the platform's engine sleeps idle lanes. `just wake`
 # (or `just up`) restores it.
 # TODO: `gemaalctl sleep` does this for the platform; switch when it is released.
 [doc("Sleep your lane: scale to zero, hibernate the database, keep the data")]

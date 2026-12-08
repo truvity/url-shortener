@@ -28,7 +28,7 @@ import (
 //
 // `sleep` stamps it on all three releases at now + SleepHold, before it
 // scales anything. Until gemaal's engine sleeps idle employee lanes instead
-// of deleting them (the platform's INF-2365), that hold is the only reason a
+// of deleting them (the platform owns that), that hold is the only reason a
 // sleeping lane keeps its data, and only for as long as it lasts.
 //
 // A helm upgrade writes a new revision Secret from the release's own labels,
