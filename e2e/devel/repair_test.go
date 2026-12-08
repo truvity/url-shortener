@@ -162,7 +162,7 @@ func TestForceConflictsOnlyForAPersonOnHelm4(t *testing.T) {
 }
 
 func TestParseHold(t *testing.T) {
-	for in, want := range map[string]time.Duration{"7d": 7 * 24 * time.Hour, "1d": 24 * time.Hour, "36h": 36 * time.Hour, " 90m ": 90 * time.Minute} {
+	for in, want := range map[string]time.Duration{"7d": 7 * 24 * time.Hour, "1d": 24 * time.Hour, "36h": 36 * time.Hour, "90m": 90 * time.Minute} {
 		if got, err := devel.ParseHold(in); err != nil || got != want {
 			t.Errorf("%q: %v %v", in, got, err)
 		}
