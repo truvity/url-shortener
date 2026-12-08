@@ -246,7 +246,7 @@ func Sleep(ctx context.Context, c Config) error {
 		hold = DefaultSleepHold
 	}
 
-	if err := Hold(ctx, c, hold, MarkerSleep); err != nil {
+	if err := Hold(ctx, c, hold); err != nil {
 		return err
 	}
 
@@ -332,7 +332,7 @@ func Wake(ctx context.Context, c Config) error {
 
 	// A grace that could not be written must not fail a wake, or an `up`
 	// that begins with one: the lane is awake, which is what was asked.
-	if err := Hold(ctx, c, grace, MarkerWake); err != nil {
+	if err := Hold(ctx, c, grace); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: could not leave the lane a grace against the TTL sweep: %v\n", err)
 	}
 

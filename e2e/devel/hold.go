@@ -44,15 +44,13 @@ const (
 	// LabelKeepUntil holds a tenant against the TTL sweep.
 	LabelKeepUntil = LedgerDomain + "/keep-until"
 
-	// LabelSleepHold marks a keep-until that THIS tooling wrote, next to it, as
-	// gemaal's own does: "true" for a sleep's hold, "wake" for the grace a
-	// wake leaves. Clearing only ever removes a hold that carries it, so a
-	// person's own checkout hold (no marker) is left alone.
+	// LabelSleepHold marks a keep-until that THIS tooling wrote, and carries
+	// the exact keep-until value it wrote. A bare marker would outlive a later
+	// overwrite of keep-until by a person or by the engine, and clearing would
+	// then remove THEIR hold; so a keep-until is ours only while it still
+	// equals the marker. A mismatch is a stale marker: only the marker goes.
+	// (A label value takes the layout's letters and digits as they are.)
 	LabelSleepHold = LedgerDomain + "/sleep-hold"
-
-	// Marker values.
-	MarkerSleep = "true"
-	MarkerWake  = "wake"
 
 	// KeepUntilLayout is gemaal's label-safe timestamp layout.
 	KeepUntilLayout = "20060102T150405Z"
@@ -131,7 +129,8 @@ type ReleaseSecret struct {
 	Version int
 	// KeepUntil is the label's current value, empty when absent.
 	KeepUntil string
-	// SleepHold is the marker's value, empty when absent.
+	// SleepHold is the marker's value (the keep-until it was written with),
+	// empty when absent.
 	SleepHold string
 }
 
@@ -187,9 +186,36 @@ func NewestReleaseSecrets(table []byte, releases []string) ([]ReleaseSecret, err
 	return out, nil
 }
 
-// OurHold reports whether the Secret carries a hold this tooling wrote: its
-// marker is present. A keep-until without it is a person's own.
-func (s ReleaseSecret) OurHold() bool { return s.SleepHold != "" }
+// OurHold reports whether the Secret's keep-until is the one this tooling
+// wrote: the marker is present and still equals it. A keep-until without the
+// marker, or that differs from it, is somebody's (a person's, or the engine's)
+// and is left alone.
+func (s ReleaseSecret) OurHold() bool { return s.SleepHold != "" && s.SleepHold == s.KeepUntil }
+
+// StaleMarker reports a marker whose keep-until was overwritten or removed.
+func (s ReleaseSecret) StaleMarker() bool { return s.SleepHold != "" && s.SleepHold != s.KeepUntil }
+
+// PlanHold decides which Secrets get the hold until `until`: a Secret with no
+// keep-until, or with our own, is written; somebody else's is never shortened
+// (one at or after `until` is left), and one that does not parse is left,
+// because gemaal holds on it as it is. A foreign hold that ends earlier is
+// extended, and becomes ours.
+func PlanHold(secrets []ReleaseSecret, until time.Time) []ReleaseSecret {
+	var out []ReleaseSecret
+
+	for _, s := range secrets {
+		if s.KeepUntil != "" && !s.OurHold() {
+			theirs, err := time.Parse(KeepUntilLayout, s.KeepUntil)
+			if err != nil || !theirs.Before(until) {
+				continue
+			}
+		}
+
+		out = append(out, s)
+	}
+
+	return out
+}
 
 func releaseSecrets(ctx context.Context, c Config) ([]ReleaseSecret, error) {
 	// Only this lane's three releases, and only the table: `-o json` would
@@ -204,10 +230,11 @@ func releaseSecrets(ctx context.Context, c Config) ([]ReleaseSecret, error) {
 	return NewestReleaseSecrets(out, []string{c.Release, c.InfraRelease(), c.DBRelease()})
 }
 
-// Hold stamps keep-until = now + d, and the marker (MarkerSleep or
-// MarkerWake), on the newest revision of each of the lane's releases, so the
-// platform's TTL sweep spares the lane until then.
-func Hold(ctx context.Context, c Config, d time.Duration, marker string) error {
+// Hold stamps keep-until = now + d, and the marker with the same value, on the
+// newest revision of each of the lane's releases that PlanHold selects, so the
+// platform's TTL sweep spares the lane until then. A longer hold somebody else
+// put on a release stays.
+func Hold(ctx context.Context, c Config, d time.Duration) error {
 	secrets, err := releaseSecrets(ctx, c)
 	if err != nil {
 		return err
@@ -217,12 +244,13 @@ func Hold(ctx context.Context, c Config, d time.Duration, marker string) error {
 		return fmt.Errorf("lane %s has no release Secrets in %s to hold", c.Lane, c.Namespace)
 	}
 
-	until := KeepUntilValue(time.Now().Add(d))
+	at := time.Now().Add(d)
+	until := KeepUntilValue(at)
 
 	step("holding %s against the TTL sweep until %s", c.Lane, until)
 
-	for _, s := range secrets {
-		if out, err := output(kubectl(ctx, "-n", c.Namespace, "label", "secret", s.Name, "--overwrite", LabelKeepUntil+"="+until, LabelSleepHold+"="+marker)); err != nil {
+	for _, s := range PlanHold(secrets, at.UTC().Truncate(time.Second)) {
+		if out, err := output(kubectl(ctx, "-n", c.Namespace, "label", "secret", s.Name, "--overwrite", LabelKeepUntil+"="+until, LabelSleepHold+"="+until)); err != nil {
 			return fmt.Errorf("hold %s: %w: %s", s.Release, err, out)
 		}
 	}
@@ -230,9 +258,24 @@ func Hold(ctx context.Context, c Config, d time.Duration, marker string) error {
 	return nil
 }
 
-// Release removes the hold this tooling wrote (and its marker) from every
-// release of the lane that carries the marker. A keep-until without the
-// marker is somebody's own and stays.
+// ReleaseLabels are the `kubectl label` removals Release makes on a Secret:
+// keep-until and the marker when the keep-until is still ours, only the marker
+// when it is stale, nothing otherwise.
+func ReleaseLabels(s ReleaseSecret) []string {
+	switch {
+	case s.OurHold():
+		return []string{LabelKeepUntil + "-", LabelSleepHold + "-"}
+	case s.StaleMarker():
+		return []string{LabelSleepHold + "-"}
+	default:
+		return nil
+	}
+}
+
+// Release removes the hold this tooling wrote, and its marker, from every
+// release of the lane whose keep-until still equals the marker. Where it does
+// not (somebody overwrote it) only the stale marker goes; the keep-until
+// stays. A keep-until with no marker is not touched.
 func Release(ctx context.Context, c Config) error {
 	secrets, err := releaseSecrets(ctx, c)
 	if err != nil {
@@ -240,11 +283,12 @@ func Release(ctx context.Context, c Config) error {
 	}
 
 	for _, s := range secrets {
-		if !s.OurHold() {
+		labels := ReleaseLabels(s)
+		if len(labels) == 0 {
 			continue
 		}
 
-		if out, err := output(kubectl(ctx, "-n", c.Namespace, "label", "secret", s.Name, LabelKeepUntil+"-", LabelSleepHold+"-")); err != nil {
+		if out, err := output(kubectl(ctx, append([]string{"-n", c.Namespace, "label", "secret", s.Name}, labels...)...)); err != nil {
 			return fmt.Errorf("release the hold of %s: %w: %s", s.Release, err, out)
 		}
 	}

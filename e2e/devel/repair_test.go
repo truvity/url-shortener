@@ -242,9 +242,78 @@ func TestParseHold(t *testing.T) {
 }
 
 // The value gemaal reads: its own layout, UTC, no colon (a label cannot hold one).
-func TestTheMarkerIsGemaalsAndHasTwoValues(t *testing.T) {
-	if devel.LabelSleepHold != "gemaal.io/sleep-hold" || devel.MarkerSleep != "true" || devel.MarkerWake != "wake" {
-		t.Errorf("%q %q %q", devel.LabelSleepHold, devel.MarkerSleep, devel.MarkerWake)
+func TestTheMarkerLabel(t *testing.T) {
+	if devel.LabelSleepHold != "gemaal.io/sleep-hold" {
+		t.Errorf("%q", devel.LabelSleepHold)
+	}
+}
+
+func secret(keep, marker string) devel.ReleaseSecret {
+	return devel.ReleaseSecret{Release: "r", Name: "sh.helm.release.v1.r.v1", KeepUntil: keep, SleepHold: marker}
+}
+
+// The marker carries the keep-until it was written with: the hold is ours only
+// while the two are equal.
+func TestAHoldIsOursOnlyWhileTheMarkerEqualsIt(t *testing.T) {
+	const ours, theirs = "20261215T123005Z", "20270101T000000Z"
+
+	for name, tc := range map[string]struct {
+		s      devel.ReleaseSecret
+		ours   bool
+		stale  bool
+		remove string
+	}{
+		"match":              {secret(ours, ours), true, false, "gemaal.io/keep-until- gemaal.io/sleep-hold-"},
+		"mismatch":           {secret(theirs, ours), false, true, "gemaal.io/sleep-hold-"},
+		"keep-until removed": {secret("", ours), false, true, "gemaal.io/sleep-hold-"},
+		"absent":             {secret("", ""), false, false, ""},
+		"theirs, no marker":  {secret(theirs, ""), false, false, ""},
+	} {
+		if tc.s.OurHold() != tc.ours || tc.s.StaleMarker() != tc.stale {
+			t.Errorf("%s: ours %v stale %v", name, tc.s.OurHold(), tc.s.StaleMarker())
+		}
+
+		if got := strings.Join(devel.ReleaseLabels(tc.s), " "); got != tc.remove {
+			t.Errorf("%s: removes %q, want %q", name, got, tc.remove)
+		}
+	}
+}
+
+// Writing a hold never shortens or replaces somebody else's: wake's 14h grace
+// must not replace a person's longer hold, and a hold that does not parse is
+// left as it is, because gemaal holds on it.
+func TestAHoldDoesNotReplaceALongerOne(t *testing.T) {
+	until := time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)
+
+	names := func(in []devel.ReleaseSecret) string {
+		var out []string
+		for _, s := range in {
+			out = append(out, s.Release)
+		}
+
+		return strings.Join(out, ",")
+	}
+
+	mk := func(release, keep, marker string) devel.ReleaseSecret {
+		s := secret(keep, marker)
+		s.Release = release
+
+		return s
+	}
+
+	got := devel.PlanHold([]devel.ReleaseSecret{
+		mk("absent", "", ""),
+		mk("ours", "20261208T120000Z", "20261208T120000Z"),         // renewed, shorter or not
+		mk("longer", "20261215T000000Z", ""),                       // a person's checkout: stays
+		mk("longer-stale", "20261215T000000Z", "20261208T120000Z"), // overwritten after us: stays
+		mk("equal", "20261209T020000Z", ""),                        // stays
+		mk("shorter", "20261208T130000Z", ""),                      // extended, becomes ours
+		mk("expired", "20250101T000000Z", ""),                      // protects nothing: replaced
+		mk("garbage", "soon", ""),                                  // gemaal holds on it: untouched
+	}, until)
+
+	if want := "absent,ours,shorter,expired"; names(got) != want {
+		t.Errorf("writes %s, want %s", names(got), want)
 	}
 }
 
@@ -266,8 +335,8 @@ func TestTheHoldGoesOnTheNewestRevisionOfEachRelease(t *testing.T) {
 	table := `sh.helm.release.v1.us-emp-j.v1      helm.sh/release.v1   1   3d   modifiedAt=1,name=us-emp-j,owner=helm,status=superseded,version=1
 sh.helm.release.v1.us-emp-j.v2      helm.sh/release.v1   1   2d   gemaal.io/keep-until=20261215T123005Z,modifiedAt=2,name=us-emp-j,owner=helm,status=superseded,version=2
 sh.helm.release.v1.us-emp-j.v10     helm.sh/release.v1   1   1d   gemaal.io/execution-id=emp-j,name=us-emp-j,owner=helm,status=deployed,version=10
-sh.helm.release.v1.us-emp-j-db.v1   helm.sh/release.v1   1   3d   gemaal.io/keep-until=20261215T123005Z,gemaal.io/sleep-hold=true,name=us-emp-j-db,owner=helm,status=deployed,version=1
-sh.helm.release.v1.us-emp-j-infra.v4   helm.sh/release.v1   1   3d   gemaal.io/keep-until=20261215T123005Z,name=us-emp-j-infra,owner=helm,status=deployed,version=4
+sh.helm.release.v1.us-emp-j-db.v1   helm.sh/release.v1   1   3d   gemaal.io/keep-until=20261215T123005Z,gemaal.io/sleep-hold=20261215T123005Z,name=us-emp-j-db,owner=helm,status=deployed,version=1
+sh.helm.release.v1.us-emp-j-infra.v4   helm.sh/release.v1   1   3d   gemaal.io/keep-until=20270101T000000Z,gemaal.io/sleep-hold=20261215T123005Z,name=us-emp-j-infra,owner=helm,status=deployed,version=4
 sh.helm.release.v1.other.v3         helm.sh/release.v1   1   3d   name=other,owner=helm,version=3
 `
 
@@ -281,9 +350,10 @@ sh.helm.release.v1.other.v3         helm.sh/release.v1   1   3d   name=other,own
 		names = append(names, fmt.Sprintf("%s/%s/%s/%v", s.Name, s.KeepUntil, s.SleepHold, s.OurHold()))
 	}
 
-	// The db release's hold is ours (marked); the infra release's keep-until has
-	// no marker, a person's own checkout hold, which a clearing must leave.
-	if want := "sh.helm.release.v1.us-emp-j.v10///false sh.helm.release.v1.us-emp-j-db.v1/20261215T123005Z/true/true sh.helm.release.v1.us-emp-j-infra.v4/20261215T123005Z//false"; strings.Join(names, " ") != want {
+	// The db release's hold is ours (marker equals keep-until); the infra
+	// release's keep-until was overwritten after our marker (a person's, or the
+	// engine's): not ours, with a stale marker.
+	if want := "sh.helm.release.v1.us-emp-j.v10///false sh.helm.release.v1.us-emp-j-db.v1/20261215T123005Z/20261215T123005Z/true sh.helm.release.v1.us-emp-j-infra.v4/20270101T000000Z/20261215T123005Z/false"; strings.Join(names, " ") != want {
 		t.Errorf("got %q, want %q", strings.Join(names, " "), want)
 	}
 
