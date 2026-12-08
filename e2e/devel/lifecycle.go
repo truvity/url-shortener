@@ -40,6 +40,13 @@ type Workload struct {
 	Ready    int
 	// Saved is the replicas-before-sleep annotation, empty when absent.
 	Saved string
+	// Generation, ObservedGeneration, Updated and Total are what a rollout
+	// is judged by (see RolledOut): metadata.generation, status
+	// .observedGeneration, .updatedReplicas and .replicas.
+	Generation         int
+	ObservedGeneration int
+	Updated            int
+	Total              int
 }
 
 // Ref is the kubectl reference of the workload.
@@ -52,13 +59,17 @@ func ParseWorkloads(data []byte) ([]Workload, error) {
 			Kind     string `json:"kind"`
 			Metadata struct {
 				Name        string            `json:"name"`
+				Generation  int               `json:"generation"`
 				Annotations map[string]string `json:"annotations"`
 			} `json:"metadata"`
 			Spec struct {
 				Replicas *int `json:"replicas"`
 			} `json:"spec"`
 			Status struct {
-				ReadyReplicas int `json:"readyReplicas"`
+				ObservedGeneration int `json:"observedGeneration"`
+				Replicas           int `json:"replicas"`
+				UpdatedReplicas    int `json:"updatedReplicas"`
+				ReadyReplicas      int `json:"readyReplicas"`
 			} `json:"status"`
 		} `json:"items"`
 	}
@@ -82,6 +93,11 @@ func ParseWorkloads(data []byte) ([]Workload, error) {
 			Replicas: replicas,
 			Ready:    it.Status.ReadyReplicas,
 			Saved:    it.Metadata.Annotations[AnnotationReplicasBeforeSleep],
+
+			Generation:         it.Metadata.Generation,
+			ObservedGeneration: it.Status.ObservedGeneration,
+			Updated:            it.Status.UpdatedReplicas,
+			Total:              it.Status.Replicas,
 		})
 	}
 
@@ -143,8 +159,10 @@ func WakeActions(ws []Workload) ([]Action, error) {
 type DatabaseState struct {
 	Exists     bool
 	Hibernated bool
-	Phase      string
-	Created    time.Time
+	// Ready is the Cluster's Ready condition being True.
+	Ready   bool
+	Phase   string
+	Created time.Time
 }
 
 // ParseDatabase reads a Cluster as JSON; an empty document is "not there".
@@ -159,7 +177,11 @@ func ParseDatabase(data []byte) (DatabaseState, error) {
 			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
 		Status struct {
-			Phase string `json:"phase"`
+			Phase      string `json:"phase"`
+			Conditions []struct {
+				Type   string `json:"type"`
+				Status string `json:"status"`
+			} `json:"conditions"`
 		} `json:"status"`
 	}
 
@@ -167,9 +189,18 @@ func ParseDatabase(data []byte) (DatabaseState, error) {
 		return DatabaseState{}, fmt.Errorf("parse the Cluster: %w", err)
 	}
 
+	var ready bool
+
+	for _, cond := range cl.Status.Conditions {
+		if cond.Type == "Ready" {
+			ready = cond.Status == "True"
+		}
+	}
+
 	return DatabaseState{
 		Exists:     true,
 		Hibernated: cl.Metadata.Annotations[AnnotationHibernation] == "on",
+		Ready:      ready,
 		Phase:      cl.Status.Phase,
 		Created:    cl.Metadata.CreationTimestamp,
 	}, nil
@@ -293,8 +324,8 @@ func Wake(ctx context.Context, c Config) error {
 			return fmt.Errorf("wake %s: %w: %s", c.Cluster(), err, out)
 		}
 
-		if out, err := output(kubectl(ctx, "-n", c.Namespace, "wait", "--for=condition=Ready", "cluster.postgresql.cnpg.io/"+c.Cluster(), "--timeout="+clusterTimeout)); err != nil {
-			return fmt.Errorf("the database did not become ready: %w: %s", err, out)
+		if err := waitDatabase(ctx, c, clusterTimeout, pollInterval); err != nil {
+			return fmt.Errorf("the database did not become ready: %w", err)
 		}
 	}
 
@@ -316,8 +347,8 @@ func Wake(ctx context.Context, c Config) error {
 			continue
 		}
 
-		if out, err := output(kubectl(ctx, "-n", c.Namespace, "rollout", "status", a.Workload.Ref(), "--timeout="+clusterTimeout)); err != nil {
-			return fmt.Errorf("%s did not come back: %w: %s", a.Workload.Ref(), err, out)
+		if err := waitRollout(ctx, c, a.Workload.Ref(), clusterTimeout, pollInterval); err != nil {
+			return fmt.Errorf("%s did not come back: %w", a.Workload.Ref(), err)
 		}
 	}
 
