@@ -6,7 +6,7 @@
 // It is inert unless E2E_URL is set, so `go test ./...` -- and therefore
 // `just test` -- never touches a network or a cluster. `e2ectl env` prints
 // the variables for the release it installed; the integration workflow and
-// `just e2e-test` set them.
+// `just test` set them.
 //
 // What it does not do, on purpose: reach the database, the broker or the
 // bucket. A suite that can only do what a customer can do cannot pass
@@ -31,9 +31,7 @@ import (
 )
 
 const (
-	envURL       = "E2E_URL"
-	envNamespace = "E2E_NAMESPACE"
-	envRelease   = "E2E_RELEASE"
+	envURL = "E2E_URL"
 )
 
 // shared is resolved once in TestMain and read by every test; never mutated
@@ -52,7 +50,7 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 
-	cfg, err := devel.FromEnv()
+	cfg, err := devel.FromEnv(context.Background())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "suite: %v\n", err)
 		os.Exit(1)

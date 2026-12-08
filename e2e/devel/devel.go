@@ -1,6 +1,7 @@
 // Package devel is the integration suite's deploy half: it installs a
-// release of the two charts into this repository's CI namespace on the devel
-// cluster, and says where the release answers.
+// lane's release of the two charts into a namespace of the devel cluster (the
+// repository's CI namespace for CI, the person's own for a person; see
+// ResolveLane), and says where the lane answers.
 //
 // THE TWO DOORS. The test process touches a release through exactly two
 // doors and nothing else:
@@ -8,7 +9,7 @@
 //  1. the Kubernetes API, with `sluisctl kube-token --audience k8s:devel`
 //     (kubeconfig written by hack/kubeconfig.sh): helm install and
 //     uninstall, rollout status, pod logs;
-//  2. the release's PUBLIC host, https://<release>.<installs domain>, with
+//  2. the lane's PUBLIC host, https://<host label>.<installs domain>, with
 //     `sluisctl token --audience devel:url-shortener` (a second exchange).
 //
 // No ClusterIP, no database DSN, no bucket and no in-cluster DNS name in the
@@ -23,10 +24,12 @@
 package devel
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
@@ -63,16 +66,22 @@ const (
 	// NATSAudience is the audience of the ServiceAccount token the
 	// consumers present to the broker.
 	NATSAudience = "nats"
-
-	releasePrefix = "us-r"
 )
 
 // Config is everything an install needs from outside the repository.
 type Config struct {
-	// Namespace is the CI namespace (E2E_NAMESPACE).
+	// Namespace is the namespace the lane lives in (E2E_NAMESPACE; else the
+	// lane's own default, see ResolveLane).
 	Namespace string
-	// InstallsDomain is the wildcard's base: a release answers at
-	// <release>.<InstallsDomain> (E2E_INSTALLS_DOMAIN).
+	// Lane is the install's lane: ci-<run id> in CI, emp-<slug> for a person
+	// (E2E_LANE overrides).
+	Lane string
+	// Names is everything derived from the component and the lane.
+	Names Names
+	// Release is the application release, Names.Release.
+	Release string
+	// InstallsDomain is the wildcard's base: a lane answers at
+	// <host label>.<InstallsDomain> (E2E_INSTALLS_DOMAIN).
 	InstallsDomain string
 	// Issuer is the access issuer's URL for `sluisctl token` (SLUIS_ISSUER).
 	Issuer string
@@ -83,94 +92,84 @@ type Config struct {
 	ArchiveRegion string
 	// ChartsDir holds the packaged charts (E2E_CHARTS_DIR, default dist/charts).
 	ChartsDir string
-	// Release names this install (E2E_RELEASE); CI derives it from the run.
-	Release string
+	// TTL is the optional gemaal ledger time-to-live stamped on the three
+	// releases, a Go duration (E2E_TTL); absent, the tier default applies.
+	TTL string
 }
 
+// requiredVariables are the estate's particulars an install, a test and a
+// URL need. The read-only and removal verbs (status, logs, sleep, wake, down)
+// need only the lane, so they use FromEnvLane.
+var requiredVariables = []string{"E2E_INSTALLS_DOMAIN", "SLUIS_ISSUER", "E2E_ARCHIVE_BUCKET", "E2E_ARCHIVE_REGION"}
+
 // FromEnv reads the configuration, naming every missing variable at once.
-func FromEnv() (Config, error) {
+func FromEnv(ctx context.Context) (Config, error) {
+	return fromEnv(ctx, os.Getenv, kubectlWhoami, true)
+}
+
+// FromEnvLane is FromEnv for the verbs that touch only the lane's own
+// objects: the estate's particulars are read when set and not required.
+func FromEnvLane(ctx context.Context) (Config, error) {
+	return fromEnv(ctx, os.Getenv, kubectlWhoami, false)
+}
+
+func fromEnv(ctx context.Context, env func(string) string, whoami func(context.Context) ([]byte, error), strict bool) (Config, error) {
 	c := Config{
-		Namespace:      getenv("E2E_NAMESPACE", DefaultNamespace),
-		InstallsDomain: strings.TrimSpace(os.Getenv("E2E_INSTALLS_DOMAIN")),
-		Issuer:         strings.TrimSpace(os.Getenv("SLUIS_ISSUER")),
-		ArchiveBucket:  strings.TrimSpace(os.Getenv("E2E_ARCHIVE_BUCKET")),
-		ArchiveRegion:  strings.TrimSpace(os.Getenv("E2E_ARCHIVE_REGION")),
-		ChartsDir:      getenv("E2E_CHARTS_DIR", filepath.Join("dist", "charts")),
-		Release:        strings.TrimSpace(os.Getenv("E2E_RELEASE")),
+		InstallsDomain: strings.TrimSpace(env("E2E_INSTALLS_DOMAIN")),
+		Issuer:         strings.TrimSpace(env("SLUIS_ISSUER")),
+		ArchiveBucket:  strings.TrimSpace(env("E2E_ARCHIVE_BUCKET")),
+		ArchiveRegion:  strings.TrimSpace(env("E2E_ARCHIVE_REGION")),
+		ChartsDir:      envOr(env, "E2E_CHARTS_DIR", filepath.Join("dist", "charts")),
+		TTL:            strings.TrimSpace(env("E2E_TTL")),
 	}
 
-	if c.Release == "" {
-		c.Release = DefaultRelease(os.Getenv)
-	}
+	if strict {
+		var missing []string
 
-	var missing []string
+		for _, name := range requiredVariables {
+			if strings.TrimSpace(env(name)) == "" {
+				missing = append(missing, name)
+			}
+		}
 
-	for name, value := range map[string]string{
-		"E2E_INSTALLS_DOMAIN": c.InstallsDomain,
-		"SLUIS_ISSUER":        c.Issuer,
-		"E2E_ARCHIVE_BUCKET":  c.ArchiveBucket,
-		"E2E_ARCHIVE_REGION":  c.ArchiveRegion,
-	} {
-		if value == "" {
-			missing = append(missing, name)
+		if len(missing) > 0 {
+			return Config{}, fmt.Errorf("not set: %s (repository variables in the workflow; see .github/workflows/integration.yaml)", strings.Join(missing, ", "))
 		}
 	}
 
-	if len(missing) > 0 {
-		return Config{}, fmt.Errorf("not set: %s (repository variables in the workflow; see .github/workflows/integration.yaml)", strings.Join(missing, ", "))
+	if c.TTL != "" {
+		if _, err := time.ParseDuration(c.TTL); err != nil {
+			return Config{}, fmt.Errorf("E2E_TTL %q: %w", c.TTL, err)
+		}
 	}
+
+	lane, err := ResolveLane(ctx, env, whoami)
+	if err != nil {
+		return Config{}, err
+	}
+
+	names, err := NewNames(Component, lane.Name)
+	if err != nil {
+		return Config{}, err
+	}
+
+	c.Namespace, c.Lane, c.Names, c.Release = lane.Namespace, lane.Name, names, names.Release
 
 	return c, nil
 }
 
-// DefaultRelease is unique per run and attempt in CI, and per person
-// elsewhere.
-func DefaultRelease(env func(string) string) string {
-	if run := strings.TrimSpace(env("GITHUB_RUN_ID")); run != "" {
-		attempt := strings.TrimSpace(env("GITHUB_RUN_ATTEMPT"))
-		if attempt == "" {
-			attempt = "1"
-		}
-
-		return fmt.Sprintf("%s%s-a%s", releasePrefix, run, attempt)
-	}
-
-	user := strings.ToLower(strings.TrimSpace(env("USER")))
-	user = strings.Map(func(r rune) rune {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			return r
-		}
-
-		return -1
-	}, user)
-
-	if user == "" {
-		user = "local"
-	}
-
-	if len(user) > 12 {
-		user = user[:12]
-	}
-
-	return "us-l-" + user
-}
-
-// IsRunRelease reports whether a release name is one DefaultRelease makes
-// in CI: only those are ever swept.
-func IsRunRelease(name string) bool { return strings.HasPrefix(name, releasePrefix) }
-
 // InfraRelease is the infrastructure release of the pair.
-func (c Config) InfraRelease() string { return c.Release + "-infra" }
+func (c Config) InfraRelease() string { return c.Names.Infra }
 
 // Cluster is the database Cluster the infra chart renders: <infra release>-pg.
-func (c Config) Cluster() string { return c.InfraRelease() + "-pg" }
+func (c Config) Cluster() string { return c.Names.Cluster }
 
 // The database of a test install, in the platform's shape (truvity/arch
 // SEC-67, D-1793): the infra release's own one-instance Cluster
 // (postgres.clientCA, exception ci-own-cnpg-cluster until test-pg is live),
 // filled by the platform's database release, cnpg-database of
 // truvity/cnpg in slot mode. That release makes the database
-// url_shortener_<lane>, its roles _owner and _app, their client certificates
+// <component>_<lane> (us_<lane>), its roles _owner and _app, their client certificates
 // and the database-level grants; the charts hold no database and no role. The
 // services sign in as _app and the migration Job as _owner, by certificate,
 // with no password.
@@ -181,14 +180,13 @@ const (
 	// CNPGDatabaseVersion pins it.
 	CNPGDatabaseVersion = "2.43.0"
 
-	// dbComponent is the slot's component: one database for the product.
-	dbComponent = App
-
-	// dbLane is the slot's lane. Each install has its own Cluster, named after
-	// the release, so the lane needs no run id; with one, the grants Job
-	// (<cluster>-<component>-<lane>-grants) ran past Kubernetes' 63-byte label
-	// limit on master (us-r<run>-a<n> twice).
-	dbLane = "ci"
+	// The slot's component and lane are the install's own (Names.Component
+	// and Names.Lane): the database is per lane. The grants Job is named
+	// <cluster>-<component>-<lane>-grants and its pods carry that name as a
+	// label, so it must stay under Kubernetes' 63-byte label limit. It ran
+	// past it when the slot's lane was a constant only because the release
+	// name carried the run and the attempt; NewNames now refuses any pair
+	// that would, and the component is the short token Component.
 
 	// clusterDomain is the Kubernetes cluster domain, the chart's default
 	// (database.clusterDomain).
@@ -196,7 +194,7 @@ const (
 )
 
 // DBRelease is the install's database release.
-func (c Config) DBRelease() string { return c.Release + "-db" }
+func (c Config) DBRelease() string { return c.Names.DB }
 
 // DatabaseHost is the read-write Service of the Cluster, fully qualified, the
 // name the server certificate CNPG issues for it carries.
@@ -205,13 +203,11 @@ func (c Config) DatabaseHost() string {
 }
 
 // DatabaseName is the slot's database, <component>_<lane> with "-" as "_".
-func (c Config) DatabaseName() string {
-	return strings.ReplaceAll(dbComponent+"_"+dbLane, "-", "_")
-}
+func (c Config) DatabaseName() string { return c.Names.Database }
 
 // RoleSecret is a role's (owner or app) client certificate Secret of the slot.
 func (c Config) RoleSecret(role string) string {
-	return c.Cluster() + "-role-" + dbComponent + "-" + dbLane + "-" + role
+	return c.Cluster() + "-role-" + c.Names.Component + "-" + c.Names.Lane + "-" + role
 }
 
 // ServerCASecret is the Cluster's own server authority (CNPG's, key ca.crt).
@@ -227,8 +223,8 @@ func (c Config) ClientIssuer() string { return c.Cluster() + "-client" }
 func (c Config) DBSet() []string {
 	return []string{
 		"clusterName=" + c.Cluster(),
-		"slot.component=" + dbComponent,
-		"slot.lane=" + dbLane,
+		"slot.component=" + c.Names.Component,
+		"slot.lane=" + c.Names.Lane,
 		"slot.appConnectionLimit=30",
 		"reclaimPolicy=delete",
 		"clientCertificateIssuerRef.name=" + c.ClientIssuer(),
@@ -240,7 +236,7 @@ func (c Config) DBSet() []string {
 }
 
 // Host is the release's public host: one label under the installs domain.
-func (c Config) Host() string { return c.Release + "." + c.InstallsDomain }
+func (c Config) Host() string { return c.Names.HostLabel + "." + c.InstallsDomain }
 
 // BaseURL is the release's public base URL.
 func (c Config) BaseURL() string { return "https://" + c.Host() }
@@ -255,8 +251,10 @@ func (c Config) ArchivePrefix() string {
 // Accounts are the ServiceAccounts the install creates itself (the charts'
 // own would collide with the standing account the archiver must use):
 // one per component but `log`, and the migration's.
-func (c Config) Accounts() []string {
-	return []string{c.Release + "-redirect", c.Release + "-urls", c.Release + "-web", c.Release + "-stat", c.Release + "-migrate"}
+func (c Config) Accounts() []string { return accountsOf(c.Release) }
+
+func accountsOf(release string) []string {
+	return []string{release + "-redirect", release + "-urls", release + "-web", release + "-stat", release + "-migrate"}
 }
 
 // InfraSet is the infrastructure release's values.
@@ -325,8 +323,8 @@ func (c Config) AppSet() []string {
 	return set
 }
 
-func getenv(name, def string) string {
-	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+func envOr(env func(string) string, name, def string) string {
+	if v := strings.TrimSpace(env(name)); v != "" {
 		return v
 	}
 

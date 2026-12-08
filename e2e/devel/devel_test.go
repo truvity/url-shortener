@@ -13,9 +13,15 @@ import (
 )
 
 func config() devel.Config {
+	names, err := devel.NewNames(devel.Component, "ci-42")
+	if err != nil {
+		panic(err)
+	}
+
 	return devel.Config{
-		Namespace: "ci-example", InstallsDomain: "installs.example.test", Issuer: "https://issuer.example.test",
-		ArchiveBucket: "test-bucket", ArchiveRegion: "eu-central-1", Release: "us-r42-a1",
+		Namespace: "ci-example", Lane: "ci-42", Names: names, Release: names.Release,
+		InstallsDomain: "installs.example.test", Issuer: "https://issuer.example.test",
+		ArchiveBucket: "test-bucket", ArchiveRegion: "eu-central-1",
 	}
 }
 
@@ -23,18 +29,18 @@ func TestTheNamesDeriveFromTheRelease(t *testing.T) {
 	c := config()
 
 	for got, want := range map[string]string{
-		c.InfraRelease():      "us-r42-a1-infra",
-		c.Cluster():           "us-r42-a1-infra-pg",
-		c.DBRelease():         "us-r42-a1-db",
-		c.DatabaseHost():      "us-r42-a1-infra-pg-rw.ci-example.svc." + "cluster.local",
-		c.DatabaseName():      "url_shortener_ci",
-		c.RoleSecret("owner"): "us-r42-a1-infra-pg-role-url-shortener-ci-owner",
-		c.RoleSecret("app"):   "us-r42-a1-infra-pg-role-url-shortener-ci-app",
-		c.ServerCASecret():    "us-r42-a1-infra-pg-ca",
-		c.ClientIssuer():      "us-r42-a1-infra-pg-client",
-		c.Host():              "us-r42-a1.installs.example.test",
-		c.BaseURL():           "https://us-r42-a1.installs.example.test",
-		c.ArchivePrefix():     "ci-example/us-r42-a1/url-shortener/requests",
+		c.InfraRelease():      "us-ci-42-infra",
+		c.Cluster():           "us-ci-42-infra-pg",
+		c.DBRelease():         "us-ci-42-db",
+		c.DatabaseHost():      "us-ci-42-infra-pg-rw.ci-example.svc." + "cluster.local",
+		c.DatabaseName():      "us_ci_42",
+		c.RoleSecret("owner"): "us-ci-42-infra-pg-role-us-ci-42-owner",
+		c.RoleSecret("app"):   "us-ci-42-infra-pg-role-us-ci-42-app",
+		c.ServerCASecret():    "us-ci-42-infra-pg-ca",
+		c.ClientIssuer():      "us-ci-42-infra-pg-client",
+		c.Host():              "us-ci-42.installs.example.test",
+		c.BaseURL():           "https://us-ci-42.installs.example.test",
+		c.ArchivePrefix():     "ci-example/us-ci-42/url-shortener/requests",
 	} {
 		if got != want {
 			t.Errorf("got %q, want %q", got, want)
@@ -100,29 +106,12 @@ func TestBothReleasesAreToldTheSameInstallName(t *testing.T) {
 	}
 }
 
-func TestDefaultRelease(t *testing.T) {
-	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
-
-	if got := devel.DefaultRelease(env(map[string]string{"GITHUB_RUN_ID": "39663134924", "GITHUB_RUN_ATTEMPT": "2"})); got != "us-r39663134924-a2" {
-		t.Errorf("CI release %q", got)
-	}
-
-	if got := devel.DefaultRelease(env(map[string]string{"GITHUB_RUN_ID": "7"})); got != "us-r7-a1" {
-		t.Errorf("CI release without an attempt %q", got)
-	}
-
-	got := devel.DefaultRelease(env(map[string]string{"USER": "Jane.Doe-Long-Name"}))
-	if got != "us-l-janedoelongn" || devel.IsRunRelease(got) {
-		t.Errorf("a person's release %q must be valid and never swept", got)
-	}
-}
-
 func TestFromEnvNamesEveryMissingVariable(t *testing.T) {
 	for _, k := range []string{"E2E_INSTALLS_DOMAIN", "SLUIS_ISSUER", "E2E_ARCHIVE_BUCKET", "E2E_ARCHIVE_REGION"} {
 		t.Setenv(k, "")
 	}
 
-	_, err := devel.FromEnv()
+	_, err := devel.FromEnv(t.Context())
 	if err == nil {
 		t.Fatal("an empty environment was accepted")
 	}
@@ -139,16 +128,20 @@ func TestStaleReleases(t *testing.T) {
 	old, fresh := now.Add(-5*time.Hour), now.Add(-10*time.Minute)
 
 	got := devel.StaleReleases([]devel.Listed{
-		{Name: "us-r1-a1", Updated: old},
-		{Name: "us-r1-a1-infra", Updated: old},
-		{Name: "us-r2-a1-infra", Updated: old}, // its application release is already gone
-		{Name: "us-r3-a1", Updated: fresh},     // a run in progress
-		{Name: "us-r4-a1", Updated: old},       // this install
-		{Name: "us-l-jane", Updated: old},      // a person's, never swept
+		{Name: "us-ci-1", Updated: old},
+		{Name: "us-ci-1-infra", Updated: old},
+		{Name: "us-ci-1-db", Updated: old},
+		{Name: "us-ci-2-infra", Updated: old}, // its application release is already gone
+		{Name: "us-ci-3", Updated: fresh},     // a run in progress
+		{Name: "us-ci-4", Updated: old},       // this lane
+		{Name: "us-r5-a1", Updated: old},      // the scheme before lanes
+		{Name: "us-registry", Updated: old},   // not that scheme's shape
+		{Name: "us-emp-jane", Updated: old},   // a person's, never swept
+		{Name: "us-emp-jane-db", Updated: old},
 		{Name: "something-else", Updated: old}, // not ours
-	}, "us-r4-a1", 3*time.Hour, now)
+	}, "us-ci-4", 3*time.Hour, now)
 
-	want := []string{"us-r1-a1", "us-r2-a1"}
+	want := []string{"us-ci-1", "us-ci-2", "us-r5-a1"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("swept %v, want %v", got, want)
 	}
@@ -215,7 +208,7 @@ func TestATokenSourceMintsAgainBeforeTheTokenExpires(t *testing.T) {
 }
 
 func TestArchivedLine(t *testing.T) {
-	prefix := "ci-example/us-r42-a1/"
+	prefix := "ci-example/us-ci-42/"
 	logs := strings.Join([]string{
 		`{"event":"starting","component":"log"}`,
 		`not json at all`,
@@ -234,7 +227,7 @@ func TestArchivedLine(t *testing.T) {
 }
 
 func TestCountArchived(t *testing.T) {
-	prefix := "ci-example/us-r42-a1/"
+	prefix := "ci-example/us-ci-42/"
 	logs := strings.Join([]string{
 		`{"event":"archived","key":"` + prefix + `a","records":1}`,
 		`{"event":"archived","key":"` + prefix + `b","records":0}`,
@@ -258,7 +251,8 @@ func TestTheDatabaseReleaseAndTheApplicationNameTheSameSlot(t *testing.T) {
 
 	for _, want := range []string{
 		"clusterName=" + c.Cluster(),
-		"slot.lane=ci",
+		"slot.component=us",
+		"slot.lane=ci-42",
 		"reclaimPolicy=delete",
 		"clientCertificateIssuerRef.name=" + c.ClientIssuer(),
 		"clientCertificateIssuerRef.kind=Issuer",
