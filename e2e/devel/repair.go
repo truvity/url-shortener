@@ -208,13 +208,18 @@ func helmVersion(ctx context.Context) (string, error) {
 	return stdout(helm(ctx, "version", "--template", "{{.Version}}"))
 }
 
-// WithHelmFlags probes `helm version` once and sets ForceConflicts. A probe
-// that fails is a warning, and the flag stays off.
-func (c Config) WithHelmFlags(ctx context.Context) Config {
-	if c.CI {
-		return c
-	}
+// WantsLegacyWait is the rule for helm's --wait strategy: on helm 4 or newer
+// `--wait=legacy`, on helm 3 (where the value does not parse), and wherever
+// the probe failed, plain `--wait`. Unlike --force-conflicts it holds for CI
+// lanes as well.
+func WantsLegacyWait(major int, probeErr error) bool {
+	return probeErr == nil && major >= 4
+}
 
+// WithHelmFlags probes `helm version` once and sets what depends on it:
+// ForceConflicts and LegacyWait. A probe that fails is a warning, and both
+// stay off.
+func (c Config) WithHelmFlags(ctx context.Context) Config {
 	out, err := helmVersion(ctx)
 
 	major := 0
@@ -223,11 +228,13 @@ func (c Config) WithHelmFlags(ctx context.Context) Config {
 	}
 
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: could not read helm's version (%v): not passing --force-conflicts; "+
-			"an upgrade whose replica count differs from the live one may fail on a field-manager conflict\n", err)
+		fmt.Fprintf(os.Stderr, "warning: could not read helm's version (%v): not passing --force-conflicts or --wait=legacy; "+
+			"an upgrade whose replica count differs from the live one may fail on a field-manager conflict, "+
+			"and on helm 4 the wait may need watch permission\n", err)
 	}
 
 	c.ForceConflicts = WantsForceConflicts(c.CI, major, err)
+	c.LegacyWait = WantsLegacyWait(major, err)
 
 	return c
 }

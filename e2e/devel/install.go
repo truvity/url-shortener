@@ -177,8 +177,22 @@ func releaseHold(ctx context.Context, c Config) {
 // platform's sweeper can attribute the release to its lane. The label is
 // gemaal.io/execution-id=<lane>, exactly: the platform's CNPG-stall
 // workaround finds the lane's releases by it.
+//
+// The wait is `--wait=legacy` on helm 4 or newer (c.LegacyWait, from the same
+// version probe as --force-conflicts) and plain `--wait` on helm 3, where the
+// value does not parse. Helm 4's default wait is the kstatus watcher, which
+// needs list and watch on every kind in the release, the CNPG Cluster
+// included; the role the suite runs as has no watch (see poll.go). The legacy
+// wait polls get and list on the standard kinds and skips custom resources,
+// and the poll of the Cluster after the infrastructure release (waitDatabase)
+// covers the one that matters.
 func helmArgs(c Config, release, chart, version string, set []string) []string {
-	args := []string{"upgrade", "--install", release, chart, "--namespace", c.Namespace, "--wait", "--timeout", helmTimeout}
+	wait := "--wait"
+	if c.LegacyWait {
+		wait = "--wait=legacy"
+	}
+
+	args := []string{"upgrade", "--install", release, chart, "--namespace", c.Namespace, wait, "--timeout", helmTimeout}
 	if c.ForceConflicts {
 		// Together: helm 4 refuses --force-conflicts alone on a release helm 3
 		// installed ("forceConflicts enabled when serverSideApply disabled"),

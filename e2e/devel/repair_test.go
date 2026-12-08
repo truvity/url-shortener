@@ -3,6 +3,7 @@ package devel_test
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -224,6 +225,47 @@ func TestForceConflictsOnlyForAPersonOnHelm4(t *testing.T) {
 	c.ForceConflicts = false
 	if args := strings.Join(devel.HelmArgs(c, c.Release, "app.tgz", "", nil), " "); strings.Contains(args, "--server-side") {
 		t.Errorf("--server-side without --force-conflicts: %s", args)
+	}
+}
+
+// --wait=legacy: helm 4 or newer, where the default wait watches; helm 3 and
+// an unreadable version keep plain --wait, which is all helm 3 parses.
+func TestLegacyWaitOnlyOnHelm4(t *testing.T) {
+	boom := errors.New("no helm")
+
+	for _, tc := range []struct {
+		major int
+		err   error
+		want  bool
+	}{
+		{4, nil, true},
+		{5, nil, true},
+		{3, nil, false},
+		{0, boom, false},
+	} {
+		if got := devel.WantsLegacyWait(tc.major, tc.err); got != tc.want {
+			t.Errorf("%+v: %v", tc, got)
+		}
+	}
+
+	c := config()
+
+	for _, ci := range []bool{false, true} {
+		c.CI = ci
+
+		c.LegacyWait = true
+
+		args := devel.HelmArgs(c, c.Release, "app.tgz", "", nil)
+		if !slices.Contains(args, "--wait=legacy") || slices.Contains(args, "--wait") {
+			t.Errorf("helm 4 (ci=%v): %v", ci, args)
+		}
+
+		c.LegacyWait = false
+
+		args = devel.HelmArgs(c, c.Release, "app.tgz", "", nil)
+		if !slices.Contains(args, "--wait") || slices.Contains(args, "--wait=legacy") {
+			t.Errorf("helm 3 (ci=%v): %v", ci, args)
+		}
 	}
 }
 

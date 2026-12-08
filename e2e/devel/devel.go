@@ -101,6 +101,9 @@ type Config struct {
 	// Install and Reset for a person's lane on helm 4 or newer (see
 	// WithHelmFlags).
 	ForceConflicts bool
+	// LegacyWait makes the upgrades wait with `--wait=legacy`; set by Install
+	// and Reset on helm 4 or newer, CI included (see WantsLegacyWait).
+	LegacyWait bool
 	// SleepHold is how long `sleep` holds the lane against the platform's
 	// TTL sweep (E2E_SLEEP_HOLD, default 7d); WakeHold is the grace `wake`
 	// leaves a woken lane (E2E_WAKE_HOLD, default 14h). See Sleep.
