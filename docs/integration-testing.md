@@ -147,9 +147,8 @@ employee on devel), and it does not read either marker. Until the platform's
 engine sleeps idle employee lanes instead of deleting them, the
 only reason a sleeping lane keeps its data is a **keep-until hold**, which
 `sleep` stamps first: the label `gemaal.io/keep-until` (UTC, layout
-`20060102T150405Z`), with the marker `gemaal.io/sleep-hold=true` next to it (the
-wake's grace carries `gemaal.io/sleep-hold=wake`), on the newest revision Secret
-of each of the lane's three releases, for `E2E_SLEEP_HOLD` from now (default `7d`, an interim value until it
+`20060102T150405Z`), with the marker `gemaal.io/sleep-hold=<the same value>` next to it,
+on the newest revision Secret of each of the lane's three releases, for `E2E_SLEEP_HOLD` from now (default `7d`, an interim value until it
 is decided what cleans up a lane that has been asleep for long; at most `7d`,
 which is as long as gemaal grants, and a larger value is refused). Running
 `just sleep` again renews the hold from then. A lane asleep longer than the
@@ -159,9 +158,13 @@ updated before the sleep and would otherwise be expired at once. A helm
 upgrade carries the Secret's labels into the next revision, so the label
 survives upgrades by itself: `just up` clears the hold explicitly once the
 application release is upgraded (the upgrades have refreshed the clock by then),
-which also clears one a `sleep` that died half way left. Only a hold with the
-marker is cleared, and the marker goes with it: a keep-until a person set
-themselves (no marker) is left alone. `just status` shows a
+which also clears one a `sleep` that died half way left. The marker holds the exact
+keep-until that was written, so a hold is the tooling's only while the two are
+equal. Only then are keep-until and marker cleared. If somebody (a person, or
+the platform's engine) has since overwritten keep-until, only the stale marker
+goes and their keep-until stays; one with no marker is not touched. A hold
+written by `sleep` or by `wake`'s grace never shortens or replaces a longer one
+somebody else put on a release. `just status` shows a
 hold.
 
 **Helm 4 and the replica count.** On a person's lane, `just up` passes helm's
