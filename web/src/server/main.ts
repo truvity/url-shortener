@@ -29,6 +29,7 @@ import { pathToFileURL } from "node:url";
 import { read, type Web } from "./config.ts";
 import { header as cspHeader } from "./csp.ts";
 import { collectorOrigin, withTelemetryConfig } from "./page.ts";
+import { quotaFailure } from "./quota.ts";
 import { urlsClient } from "./urls.ts";
 
 const LIVE = "/health/live";
@@ -328,7 +329,7 @@ function routeOf(req: IncomingMessage): string {
   return path === "/" ? "/" : "/*";
 }
 
-async function serve(
+export async function serve(
   req: IncomingMessage,
   res: ServerResponse,
   assets: string,
@@ -392,8 +393,11 @@ async function serve(
       // taken, a URL that is not one — so the message goes back rather
       // than being flattened into "could not answer".
       logLine("warn", "the URL service refused a create", refusal(error));
-      res.writeHead(400, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: (error as Error).message }));
+      // A quota refusal (a customer at its ceiling, or the counters out of
+      // reach) is not a bad request: 402 with the reset time, or 503.
+      const quota = quotaFailure(error);
+      res.writeHead(quota?.status ?? 400, { "content-type": "application/json", ...quota?.headers });
+      res.end(JSON.stringify(quota?.body ?? { error: (error as Error).message }));
     }
     return;
   }
