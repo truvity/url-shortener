@@ -12,7 +12,7 @@
 //   - one product, `url-shortener`, and one meter, `url-shortener.links.created`
 //     (plan.json, embedded so that the binary answers with the Plan it shipped
 //     with, and a deployment cannot mount another);
-//   - one customer, the installation's own (metering MTR-4: customer `internal`),
+//   - one customer, the installation's single customer (`internal` by default),
 //     whose id is configuration, not something a caller of the RPC may choose;
 //   - Admit only. Setting a customer's limit and reading usage are the admin
 //     path, which this service does not have yet, so the rules refuse them.
@@ -42,7 +42,7 @@ const (
 	Product = "url-shortener"
 	// MeterLinksCreated counts the links this service creates.
 	MeterLinksCreated = "url-shortener.links.created"
-	// DefaultCustomer is the installation's own customer (metering MTR-4).
+	// DefaultCustomer is the installation's single customer.
 	DefaultCustomer = "internal"
 )
 

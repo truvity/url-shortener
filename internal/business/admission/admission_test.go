@@ -32,7 +32,7 @@ func operationID(t *testing.T) string {
 	return id
 }
 
-// The Plan the binary ships is the one the owner decided: one meter, a month,
+// The Plan the binary ships is the one decided: one meter, a month,
 // per customer, 100, and the store being away refuses.
 func TestTheEmbeddedPlanIsTheDecidedOne(t *testing.T) {
 	plan, err := admission.Plan()
@@ -183,7 +183,7 @@ func TestTheRulesAllowOnlyThisProductsAdmit(t *testing.T) {
 		"delete limit":       func(r *quotablock.Request) { r.Op = quotablock.OpDeleteLimit },
 		"get limit":          func(r *quotablock.Request) { r.Op = quotablock.OpGetLimit },
 		"usage":              func(r *quotablock.Request) { r.Op = quotablock.OpUsage },
-		"another product":    func(r *quotablock.Request) { r.Product = "wallet" },
+		"another product":    func(r *quotablock.Request) { r.Product = "another-product" },
 		"another meter":      func(r *quotablock.Request) { r.Meter = "url-shortener.redirects.served" },
 		"organization scope": func(r *quotablock.Request) { r.Scope = quota.ScopeOrganization },
 	} {
