@@ -48,9 +48,9 @@ const (
 
 // planJSON is the Plan of this product, as the binary ships it.
 //
-// It is not a signed document yet: quota.ParsePlan has its TODO for the
-// signature, and until that is wired the payload is the binary's own embedded
-// file, which is as trusted as the binary.
+// The Plan is embedded in the binary and trusted by its delivery path: it is
+// reviewed and released with the code (owner decision, 2026-12-10), so it is
+// as trusted as the binary.
 //
 //go:embed plan.json
 var planJSON []byte
