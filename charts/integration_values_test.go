@@ -80,6 +80,15 @@ func TestTheIntegrationSuitesValuesRenderTheApplicationChart(t *testing.T) {
 		}
 	}
 
+	// The route names the installs ListenerSet on every Gateway the suite
+	// lists (both while devel's installs move to the per-company Gateway).
+	for _, ns := range devel.ParentNamespaces() {
+		want := "name: " + devel.ParentName + "\n      namespace: " + ns + "\n"
+		if !strings.Contains(out, want) {
+			t.Errorf("the application render does not attach to %s in %s", devel.ParentName, ns)
+		}
+	}
+
 	// The accounts are the install's, not the chart's: none is rendered, so
 	// none can collide with an account the install already made.
 	if strings.Contains(out, "kind: ServiceAccount") {
