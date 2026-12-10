@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"gorm.io/gorm"
 
+	"github.com/truvity/url-shortener/internal/business/admission"
 	"github.com/truvity/url-shortener/internal/business/store"
 	v1 "github.com/truvity/url-shortener/internal/gen/urlshortener/v1"
 )
@@ -35,11 +36,27 @@ type Handler struct {
 	store   *store.Client
 	version func() (string, string)
 	name    string
+	// admit is nil when admission is off, which is every release that does
+	// not turn it on: Create then runs exactly as it did before.
+	admit admission.Admitter
+}
+
+// Option changes a Handler at New.
+type Option func(*Handler)
+
+// WithAdmission makes Create ask for admission before it writes a new link
+// (truvity/quota, through package admission). nil leaves admission off.
+func WithAdmission(a admission.Admitter) Option {
+	return func(h *Handler) { h.admit = a }
 }
 
 // New returns a handler over an established store client.
-func New(log *slog.Logger, client *store.Client, name string, version func() (string, string)) *Handler {
-	return &Handler{log: log, store: client, name: name, version: version}
+func New(log *slog.Logger, client *store.Client, name string, version func() (string, string), opts ...Option) *Handler {
+	h := &Handler{log: log, store: client, name: name, version: version}
+	for _, opt := range opts {
+		opt(h)
+	}
+	return h
 }
 
 // GetVersion answers what this process is.
@@ -62,6 +79,17 @@ func (h *Handler) Create(
 ) (*connect.Response[v1.CreateResponse], error) {
 	if req.Msg.GetLongUrl() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("long_url is required"))
+	}
+
+	// The operation's id, made ONCE, at the start: it is what admission counts
+	// this attempt under, and it picks the period.
+	var operationID string
+	if h.admit != nil {
+		id, err := admission.NewOperationID()
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		operationID = id
 	}
 
 	key := req.Msg.GetKey()
@@ -101,6 +129,14 @@ func (h *Handler) Create(
 		})
 	}
 
+	// Admission, when it is on: AFTER everything that answers without writing
+	// (a malformed request, a URL that is already shortened, a key that is
+	// taken), because none of those creates a link, and BEFORE the first write.
+	// A refusal counts nothing and writes nothing.
+	if err := h.admitCreate(ctx, operationID); err != nil {
+		return nil, err
+	}
+
 	if key == "" {
 		// Optional means the CALLER may omit it, not that the column
 		// accepts nothing -- something still has to choose one.
@@ -118,6 +154,54 @@ func (h *Handler) Create(
 	return h.getResponse(ctx, key, func(url *v1.Url) *connect.Response[v1.CreateResponse] {
 		return connect.NewResponse(&v1.CreateResponse{Url: url})
 	})
+}
+
+// admitCreate asks for admission to create one link and says what a refusal
+// is to the caller.
+//
+// Connect has no 402: the code for a ceiling that is reached is
+// resource_exhausted (a gRPC caller sees that code; Connect over HTTP says 429),
+// and the headers of the error carry what quota decided, so that an edge in
+// front of this service can answer 402 as the quota block's decision says. The
+// store being away is unavailable (503), never exhausted: a customer under its
+// ceiling is not told it is over it because a table did not answer.
+func (h *Handler) admitCreate(ctx context.Context, operationID string) error {
+	if h.admit == nil {
+		return nil
+	}
+	d, err := h.admit.Admit(ctx, operationID)
+	if err != nil {
+		// Not a decision: a fault of the block or of its rules. This service's
+		// own problem, and said as one, with no detail for the caller.
+		h.log.ErrorContext(ctx, "admission failed", slog.String("error", err.Error()))
+		return connect.NewError(connect.CodeInternal, errors.New("admission failed"))
+	}
+	switch d.Outcome {
+	case admission.Admitted:
+		if d.Flagged {
+			// The meter fails open and the store did not answer: the link is
+			// created and was not counted. Loud, so that the gap is seen.
+			h.log.WarnContext(ctx, "link admitted without the counter",
+				slog.String("meter", admission.MeterLinksCreated), slog.Bool("flagged", true))
+		}
+		return nil
+	case admission.Exhausted:
+		h.log.InfoContext(ctx, "link refused: ceiling reached",
+			slog.String("meter", admission.MeterLinksCreated), slog.String("period", d.Period),
+			slog.Int64("ceiling", d.Ceiling))
+		e := connect.NewError(connect.CodeResourceExhausted,
+			errors.New("the link quota for this period is used up"))
+		e.Meta().Set("Quota-Http-Status", "402")
+		e.Meta().Set("Quota-Resets-At", d.ResetsAt)
+		return e
+	default:
+		h.log.ErrorContext(ctx, "link refused: counter unavailable",
+			slog.String("meter", admission.MeterLinksCreated))
+		e := connect.NewError(connect.CodeUnavailable,
+			errors.New("the link quota could not be checked; try again"))
+		e.Meta().Set("Quota-Http-Status", "503")
+		return e
+	}
 }
 
 // decideCreate applies the rules for a Create request to what already exists.

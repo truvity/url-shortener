@@ -115,6 +115,21 @@ type (
 		AppRole   string `json:"appRole"`
 	}
 
+	// Quota is whether link creation asks truvity/quota for admission, and
+	// where the counters are. Absent, or `enabled: false`, means no admission:
+	// Create runs as it always did, and nothing here is read.
+	Quota struct {
+		Enabled bool `json:"enabled"`
+		// Table is the project's counter table in DynamoDB. The deployment
+		// makes it and names it; the pod's role holds item actions on it alone.
+		Table string `json:"table"`
+		// Region is the table's region.
+		Region string `json:"region"`
+		// Customer is the scope id of the counter: the installation's own
+		// customer. Empty means `internal`.
+		Customer string `json:"customer"`
+	}
+
 	// Urls owns the URL tables and serves the RPC boundary over them.
 	//
 	// It carries no `events` block, which is the shape of the rule rather
@@ -131,6 +146,7 @@ type (
 		Log        Log    `json:"log"`
 		Drain      Drain  `json:"drain"`
 		TLS        TLS    `json:"tls"`
+		Quota      Quota  `json:"quota"`
 	}
 
 	// Redirect resolves short keys and says what happened.

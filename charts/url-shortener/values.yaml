@@ -278,6 +278,32 @@ otel:
 log:
   level: info
 
+# Admission of link creation by truvity/quota, in the `urls` component.
+#
+# OFF by default, and off means exactly what it did before: `urls` builds no
+# AWS client and asks nothing, so a release that does not set this changes
+# nothing. On, `urls` asks the quota block, linked into its own process, for one
+# unit of `url-shortener.links.created` before it writes a NEW link (a URL that
+# is already shortened costs nothing), and refuses with resource_exhausted at the
+# ceiling and unavailable when the counters cannot be reached.
+#
+# The counters are the items of ONE DynamoDB table, which the deployment makes
+# (the project's, by the platform) and NAMES here: the platform does not hand
+# the table's name to the pod. Credentials are not set here either. They are
+# the SDK's ambient ones, and in a pod that is the Pod Identity role bound to
+# the `urls` ServiceAccount, which holds item actions on that table alone, so
+# there is nothing to put in a Secret. The AWS API must be reachable from the
+# pod.
+quota:
+  enabled: false
+  # The counter table's name. Required when enabled.
+  table: ""
+  # The table's AWS region. Required when enabled (Pod Identity does not set one).
+  region: ""
+  # The scope id of the counter: the installation's own customer. Empty means
+  # `internal`.
+  customer: ""
+
 # The accounts these workloads run as.
 #
 # The chart grants nothing. It names accounts and puts annotations on them;

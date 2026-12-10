@@ -33,6 +33,7 @@ import (
 	policytelemetry "github.com/truvity/policy/telemetry"
 	"github.com/truvity/policy/transport"
 
+	"github.com/truvity/url-shortener/internal/business/admission"
 	"github.com/truvity/url-shortener/internal/business/store"
 	"github.com/truvity/url-shortener/internal/business/urls"
 	"github.com/truvity/url-shortener/internal/config"
@@ -137,7 +138,24 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("build the store client: %w", err)
 	}
-	handler := urls.New(log, storeClient, component, runtime.Version)
+
+	// Admission is OFF unless the configuration turns it on. Off, no AWS
+	// client is built and nothing here reaches AWS: the handler has no
+	// admitter and Create runs as it always did.
+	var handlerOptions []urls.Option
+	if cfg.Quota.Enabled {
+		admitter, err := admission.OpenDynamoDB(ctx, log,
+			admission.DynamoDB{Table: cfg.Quota.Table, Region: cfg.Quota.Region},
+			admission.Options{Customer: cfg.Quota.Customer})
+		if err != nil {
+			return fmt.Errorf("open admission: %w", err)
+		}
+		defer admitter.Close()
+		handlerOptions = append(handlerOptions, urls.WithAdmission(admitter))
+		log.InfoContext(ctx, "admission is on",
+			slog.String("meter", admission.MeterLinksCreated), slog.String("table", cfg.Quota.Table))
+	}
+	handler := urls.New(log, storeClient, component, runtime.Version, handlerOptions...)
 
 	identity, err := transport.Load(cfg.TLS, log)
 	if err != nil {

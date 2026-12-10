@@ -176,6 +176,11 @@ data:
       level: debug
     probes:
       address: :7070
+    quota:
+      customer: internal
+      enabled: true
+      region: eu-west-1
+      table: example-quota
     tls:
       caFile: /var/run/example-identity/ca.crt
       certFile: /var/run/example-identity/tls.crt
@@ -684,7 +689,7 @@ spec:
         # Restart on a configuration change. Without this a `helm upgrade`
         # that only edits the ConfigMap changes nothing at all: the pods keep
         # the file they started with, and the deploy reads as successful.
-        checksum/config: 58c33285b7a22dcb6201e7002e30e492e2d5a7c79f79287e89b1c3651b940c65
+        checksum/config: 9361096910b8be0d7923a97b3ed4f61b1479e1a6a38cd0bc9beed72f75da7f38
     spec:
       serviceAccountName: example-urls
       automountServiceAccountToken: false

@@ -19,6 +19,52 @@
     },
     "tls": {
       "$ref": "https://github.com/truvity/policy/schemas/fragments/tls.json"
+    },
+    "quota": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Whether link creation asks truvity/quota for admission before it writes a new link. Absent, or `enabled: false`, means no admission and nothing else here is read.",
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "table": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{3,255}$",
+          "description": "The project's counter table in DynamoDB, made by the deployment. Required when enabled."
+        },
+        "region": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The table's AWS region. Required when enabled."
+        },
+        "customer": {
+          "type": "string",
+          "pattern": "^[!-.0-~]{1,128}$",
+          "default": "internal",
+          "description": "The scope id of the counter: the installation's own customer. 1 to 128 printable ASCII characters, no space, no slash."
+        }
+      },
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
+      "then": {
+        "required": [
+          "table",
+          "region"
+        ]
+      }
     }
   }
 }
