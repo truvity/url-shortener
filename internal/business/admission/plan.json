@@ -1,0 +1,13 @@
+{
+  "kind": "QuotaPlan",
+  "product": "url-shortener",
+  "lines": [
+    {
+      "meter": "url-shortener.links.created",
+      "period": "month",
+      "ceiling": 100,
+      "scope": "customer",
+      "fail": "closed"
+    }
+  ]
+}

@@ -1,0 +1,208 @@
+// Package admission asks truvity/quota whether a link may be created, before
+// it is.
+//
+// quota is a block in atoom's sense: this binary links it and calls it through
+// the in-process client (quotablock.Block.InProcess), so moving it behind a
+// socket later is a change of one line here and nothing in the handler. Its
+// counters are the items of one DynamoDB table that is this project's, reached
+// through atoom's DynamoDB driver, also in process (see OpenDynamoDB).
+//
+// What the service asks, and no more:
+//
+//   - one product, `url-shortener`, and one meter, `url-shortener.links.created`
+//     (plan.json, embedded so that the binary answers with the Plan it shipped
+//     with, and a deployment cannot mount another);
+//   - one customer, the installation's own (metering MTR-4: customer `internal`),
+//     whose id is configuration, not something a caller of the RPC may choose;
+//   - Admit only. Setting a customer's limit and reading usage are the admin
+//     path, which this service does not have yet, so the rules refuse them.
+//
+// Admission consumes on attempt: a refusal counts nothing, and a link that
+// fails after it was admitted still counts. The operation id is made once for
+// each Create and is what makes a replay of that one attempt count once.
+package admission
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"fmt"
+
+	"connectrpc.com/connect"
+	"github.com/google/uuid"
+
+	"github.com/truvity/quota"
+	quotav1alpha1 "github.com/truvity/quota/gen/quota/v1alpha1"
+	"github.com/truvity/quota/gen/quota/v1alpha1/quotav1alpha1connect"
+	"github.com/truvity/quota/quotablock"
+)
+
+const (
+	// Product is the one product this service names.
+	Product = "url-shortener"
+	// MeterLinksCreated counts the links this service creates.
+	MeterLinksCreated = "url-shortener.links.created"
+	// DefaultCustomer is the installation's own customer (metering MTR-4).
+	DefaultCustomer = "internal"
+)
+
+// planJSON is the Plan of this product, as the binary ships it.
+//
+// It is not a signed document yet: quota.ParsePlan has its TODO for the
+// signature, and until that is wired the payload is the binary's own embedded
+// file, which is as trusted as the binary.
+//
+//go:embed plan.json
+var planJSON []byte
+
+// Plan returns the embedded Plan, parsed and validated.
+func Plan() (*quota.Plan, error) { return quota.ParsePlan(planJSON) }
+
+// Outcome is what the handler needs of a decision.
+type Outcome int
+
+// The outcomes of Admit.
+const (
+	// Admitted: create the link.
+	Admitted Outcome = iota
+	// Exhausted: the customer's ceiling is reached. Nothing was counted.
+	Exhausted
+	// Unavailable: the counter did not answer and the meter fails closed.
+	Unavailable
+)
+
+// Decision is the answer of one Admit, as the handler uses it.
+type Decision struct {
+	Outcome Outcome
+	// Flagged is true when the meter failed open and the store did not answer:
+	// the link may be created, and it was not counted.
+	Flagged bool
+	// Replayed is true when an earlier attempt of the same operation was counted.
+	Replayed bool
+	// Period and Ceiling say which counter it was and its ceiling, when known.
+	Period  string
+	Ceiling int64
+	Total   int64
+	// ResetsAt is the instant the counter starts again, RFC 3339 in UTC.
+	ResetsAt string
+	// HTTPStatus is what the block says a product answers: 200, 402 or 503.
+	HTTPStatus int
+}
+
+// Admitter is what the URL handler asks. nil in the handler means admission
+// is off, which is how a release that does not turn it on behaves exactly as
+// before.
+type Admitter interface {
+	Admit(ctx context.Context, operationID string) (Decision, error)
+}
+
+// NewOperationID makes the id of one operation: a canonical lower-case UUIDv7,
+// made once and kept for every retry of that operation. Its time picks the
+// period, so a retry just after midnight UTC at a month's end counts once, in
+// the month of the first attempt.
+func NewOperationID() (string, error) {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return "", fmt.Errorf("make an operation id: %w", err)
+	}
+	return id.String(), nil
+}
+
+// Rules are the host's rules for the block (deny by default): the only caller
+// is this binary, and the only thing it may do is Admit one unit of its own
+// meter for a customer scope. Everything else, including every call of the
+// admin path, is refused until the service has an admin path.
+func Rules() quotablock.Rules {
+	return quotablock.RulesFunc(func(_ context.Context, r quotablock.Request) error {
+		switch {
+		case r.Op != quotablock.OpAdmit,
+			r.Product != Product,
+			r.Meter != MeterLinksCreated,
+			r.Scope != quota.ScopeCustomer:
+			return errors.New("admission: refused by the host's rules")
+		}
+		return nil
+	})
+}
+
+// Options are what New takes besides the counter.
+type Options struct {
+	// Customer is the scope id of the counter. Empty is DefaultCustomer.
+	Customer string
+	// QuotaOptions are the options of quota.New (clock, id bounds, limit cache).
+	QuotaOptions []quota.Option
+}
+
+// Admission asks the in-process quota block.
+type Admission struct {
+	client   quotav1alpha1connect.QuotaServiceClient
+	stop     func()
+	customer string
+}
+
+// New builds the block over counter and the embedded Plan, with the host's
+// rules. Call Close when the process ends.
+func New(counter quota.Counter, opts Options) (*Admission, error) {
+	plan, err := Plan()
+	if err != nil {
+		return nil, fmt.Errorf("the embedded plan: %w", err)
+	}
+	block, err := quotablock.New(quotablock.Options{
+		Counter:      counter,
+		Plans:        []*quota.Plan{plan},
+		Rules:        Rules(),
+		QuotaOptions: opts.QuotaOptions,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the quota block: %w", err)
+	}
+	client, stop := block.InProcess()
+	customer := opts.Customer
+	if customer == "" {
+		customer = DefaultCustomer
+	}
+	return &Admission{client: client, stop: stop, customer: customer}, nil
+}
+
+// Close stops the in-process transport.
+func (a *Admission) Close() { a.stop() }
+
+// Admit asks for one unit of the meter. A decision that cannot be taken
+// (a malformed id, a refusal by the rules, a fault of the block) is an error,
+// never a Decision: only the block's own answers are one.
+func (a *Admission) Admit(ctx context.Context, operationID string) (Decision, error) {
+	res, err := a.client.Admit(ctx, connect.NewRequest(&quotav1alpha1.AdmitRequest{
+		Product: Product,
+		Scope:   quotav1alpha1.Scope_SCOPE_CUSTOMER,
+		ScopeId: a.customer,
+		Meter:   MeterLinksCreated,
+		Amount:  1,
+		Id:      operationID,
+	}))
+	if err != nil {
+		return Decision{}, fmt.Errorf("admit: %w", err)
+	}
+	m := res.Msg
+	d := Decision{
+		Flagged:    m.GetFlagged(),
+		Replayed:   m.GetReplayed(),
+		Period:     m.GetPeriod(),
+		Ceiling:    m.GetCeiling(),
+		Total:      m.GetTotal(),
+		HTTPStatus: int(m.GetHttpStatus()),
+	}
+	if t := m.GetResetsAt(); t != nil {
+		d.ResetsAt = t.AsTime().UTC().Format("2006-01-02T15:04:05Z")
+	}
+	switch m.GetOutcome() {
+	case quotav1alpha1.Outcome_OUTCOME_ADMITTED:
+		d.Outcome = Admitted
+	case quotav1alpha1.Outcome_OUTCOME_EXHAUSTED:
+		d.Outcome = Exhausted
+	case quotav1alpha1.Outcome_OUTCOME_UNAVAILABLE:
+		d.Outcome = Unavailable
+	default:
+		return Decision{}, fmt.Errorf("admit: the block answered with outcome %v", m.GetOutcome())
+	}
+	return d, nil
+}

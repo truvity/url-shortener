@@ -1,0 +1,21 @@
+# Admission turned on with no region. Pod Identity sets no region, so a release that turns admission on without naming one
+# is refused here rather than starting a service whose first link fails.
+# Everything else is the minimal install, so this is the only reason to refuse.
+quota:
+  enabled: true
+  table: example-quota
+database:
+  host: pg
+  clusterDomain: cluster.example
+  tls:
+    rootCA:
+      configMapName: pg-ca
+  migration:
+    passwordSecret: owner
+  app:
+    passwordSecret: app
+events:
+  url: nats://nats:4222
+archive:
+  bucket:
+    name: archive

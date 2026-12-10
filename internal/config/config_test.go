@@ -208,3 +208,63 @@ database:
 		t.Errorf("the refusal does not name the database block: %v", err)
 	}
 }
+
+const urlsBase = `listen:
+  address: ":8080"
+probes:
+  address: ":7070"
+log:
+  level: info
+drain:
+  seconds: 20
+`
+
+// Admission is off unless the file turns it on: no `quota` block, and a block
+// with `enabled: false`, are the same, and neither needs a table.
+func TestAdmissionIsOffByDefault(t *testing.T) {
+	const path = "testdata/urls-quota-off.yaml"
+	for name, body := range map[string]string{
+		"absent":   urlsBase,
+		"disabled": urlsBase + "quota:\n  enabled: false\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeFixture(t, path, body)
+			cfg, err := config.LoadUrls(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Quota.Enabled {
+				t.Error("admission is on")
+			}
+		})
+	}
+}
+
+// Turned on, admission needs the table and its region, and a file that turns
+// it on without them is refused by name rather than failing at the first link.
+func TestAdmissionOnNeedsATableAndARegion(t *testing.T) {
+	const path = "testdata/urls-quota-on.yaml"
+
+	writeFixture(t, path, urlsBase+"quota:\n  enabled: true\n  table: example-quota\n  region: eu-west-1\n  customer: internal\n")
+	cfg, err := config.LoadUrls(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Quota.Enabled || cfg.Quota.Table != "example-quota" || cfg.Quota.Region != "eu-west-1" || cfg.Quota.Customer != "internal" {
+		t.Errorf("the quota block did not decode: %+v", cfg.Quota)
+	}
+
+	for name, body := range map[string]string{
+		"no table":                "quota:\n  enabled: true\n  region: eu-west-1\n",
+		"no region":               "quota:\n  enabled: true\n  table: example-quota\n",
+		"a customer with a slash": "quota:\n  enabled: true\n  table: example-quota\n  region: eu-west-1\n  customer: a/b\n",
+		"a key nothing reads":     "quota:\n  enabled: false\n  ceiling: 5\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeFixture(t, path, urlsBase+body)
+			if _, err := config.LoadUrls(path); err == nil {
+				t.Fatal("the file was accepted")
+			}
+		})
+	}
+}

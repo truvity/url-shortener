@@ -58,6 +58,12 @@ pullPolicy: Always
 log:
   level: debug
 
+quota:
+  enabled: true
+  table: example-quota
+  region: eu-west-1
+  customer: internal
+
 serviceAccount:
   create: true
   app:

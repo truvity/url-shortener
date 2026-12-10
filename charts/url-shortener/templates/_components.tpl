@@ -263,6 +263,16 @@ its own account; `redirect` and `log` never call it, so they are not admitted.
 {{- $peers = concat $peers ($v.tls.peers.urls | default list) -}}
 {{- $tls := include "url-shortener.servingTLS" (dict "root" $root "component" "urls" "peers" $peers) | fromJson -}}
 {{- if $tls -}}{{- $_ := set $cfg "tls" $tls -}}{{- end -}}
+{{- /* Admission of link creation (truvity/quota). Rendered ONLY when it is on: an off release has no `quota` key at all, which is what the binary reads as off. */ -}}
+{{- with $v.quota -}}
+{{- if .enabled -}}
+{{- $q := dict "enabled" true
+  "table" (required "quota.table is required when quota.enabled: the platform does not hand the counter table's name to the pod" .table)
+  "region" (required "quota.region is required when quota.enabled: Pod Identity sets no region" .region) -}}
+{{- with .customer -}}{{- $_ := set $q "customer" . -}}{{- end -}}
+{{- $_ := set $cfg "quota" $q -}}
+{{- end -}}
+{{- end -}}
 {{- else if eq $name "stat" -}}
 {{- $tls := include "url-shortener.clientTLS" $root | fromJson -}}
 {{- if $tls -}}{{- $_ := set $cfg "tls" $tls -}}{{- end -}}

@@ -482,6 +482,46 @@
         }
       }
     },
+    "quota": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Admission of link creation by truvity/quota, in the `urls` component. Off by default; on, it needs the counter table's name and region (the pod's credentials are its Pod Identity role).",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "table": {
+          "type": "string",
+          "pattern": "^([A-Za-z0-9_.-]{3,255})?$"
+        },
+        "region": {
+          "type": "string"
+        },
+        "customer": {
+          "type": "string",
+          "pattern": "^([!-.0-~]{1,128})?$"
+        }
+      },
+      "if": {
+        "required": ["enabled"],
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": ["table", "region"],
+        "properties": {
+          "table": {
+            "minLength": 3
+          },
+          "region": {
+            "minLength": 1
+          }
+        }
+      }
+    },
     "replicas": {
       "type": "object",
       "additionalProperties": false,
