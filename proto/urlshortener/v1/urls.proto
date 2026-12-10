@@ -37,6 +37,19 @@ message CreateRequest {
   string key = 1;
   string long_url = 2;
   google.protobuf.Timestamp expires_at = 3;
+  // OPTIONAL. Names this attempt for the link quota, so that a retry of the
+  // SAME operation (a timeout, a dropped connection) is counted once. A client
+  // makes one id per operation and sends the same id on every retry of it.
+  // Empty means the service makes one, and then a retry is a new attempt and
+  // counts again.
+  //
+  // A canonical lower-case UUIDv7 (for example
+  // 0190a0a0-0000-7000-8000-00000000000a). Anything else is refused with
+  // invalid_argument. The time inside the id picks the quota period, and an id
+  // more than 2 minutes ahead of the service's clock or more than 1 hour behind
+  // it is refused with invalid_argument too, so a retry replays for an hour at
+  // most. When link quota is off the id is checked and otherwise unused.
+  string operation_id = 4;
 }
 message CreateResponse {
   Url url = 1;

@@ -133,10 +133,23 @@ func (x *Url) GetClickCount() int64 {
 }
 
 type CreateRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	LongUrl       string                 `protobuf:"bytes,2,opt,name=long_url,json=longUrl,proto3" json:"long_url,omitempty"`
-	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Key       string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	LongUrl   string                 `protobuf:"bytes,2,opt,name=long_url,json=longUrl,proto3" json:"long_url,omitempty"`
+	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// OPTIONAL. Names this attempt for the link quota, so that a retry of the
+	// SAME operation (a timeout, a dropped connection) is counted once. A client
+	// makes one id per operation and sends the same id on every retry of it.
+	// Empty means the service makes one, and then a retry is a new attempt and
+	// counts again.
+	//
+	// A canonical lower-case UUIDv7 (for example
+	// 0190a0a0-0000-7000-8000-00000000000a). Anything else is refused with
+	// invalid_argument. The time inside the id picks the quota period, and an id
+	// more than 2 minutes ahead of the service's clock or more than 1 hour behind
+	// it is refused with invalid_argument too, so a retry replays for an hour at
+	// most. When link quota is off the id is checked and otherwise unused.
+	OperationId   string `protobuf:"bytes,4,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -190,6 +203,13 @@ func (x *CreateRequest) GetExpiresAt() *timestamppb.Timestamp {
 		return x.ExpiresAt
 	}
 	return nil
+}
+
+func (x *CreateRequest) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
 }
 
 type CreateResponse struct {
@@ -921,12 +941,13 @@ const file_urlshortener_v1_urls_proto_rawDesc = "" +
 	"\n" +
 	"expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x1f\n" +
 	"\vclick_count\x18\a \x01(\x03R\n" +
-	"clickCount\"w\n" +
+	"clickCount\"\x9a\x01\n" +
 	"\rCreateRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x19\n" +
 	"\blong_url\x18\x02 \x01(\tR\alongUrl\x129\n" +
 	"\n" +
-	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"8\n" +
+	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12!\n" +
+	"\foperation_id\x18\x04 \x01(\tR\voperationId\"8\n" +
 	"\x0eCreateResponse\x12&\n" +
 	"\x03url\x18\x01 \x01(\v2\x14.urlshortener.v1.UrlR\x03url\"\x1e\n" +
 	"\n" +

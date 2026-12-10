@@ -194,3 +194,24 @@ func TestTheRulesAllowOnlyThisProductsAdmit(t *testing.T) {
 		}
 	}
 }
+
+// ValidOperationID is exactly what the block accepts as a form: a canonical
+// lower-case UUIDv7.
+func TestValidOperationID(t *testing.T) {
+	made := operationID(t)
+	for id, want := range map[string]bool{
+		made:                                            true,
+		"0190a0a0-0000-7000-8000-00000000000a":          true,
+		"0190A0A0-0000-7000-8000-00000000000A":          false, // upper case
+		"0190a0a0-0000-4000-8000-00000000000a":          false, // version 4
+		"0190a0a0-0000-7000-c000-00000000000a":          false, // variant 110
+		"{0190a0a0-0000-7000-8000-00000000000a}":        false,
+		"urn:uuid:0190a0a0-0000-7000-8000-00000000000a": false,
+		"0190a0a000007000800000000000000a":              false,
+		"":                                              false,
+	} {
+		if got := admission.ValidOperationID(id); got != want {
+			t.Errorf("ValidOperationID(%q) = %v, want %v", id, got, want)
+		}
+	}
+}

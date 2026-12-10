@@ -81,15 +81,13 @@ func (h *Handler) Create(
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("long_url is required"))
 	}
 
-	// The operation's id, made ONCE, at the start: it is what admission counts
-	// this attempt under, and it picks the period.
-	var operationID string
-	if h.admit != nil {
-		id, err := admission.NewOperationID()
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, err)
-		}
-		operationID = id
+	// The operation's id: the client's, when it sent one and it is well formed,
+	// otherwise made here, ONCE, at the start. It is what admission counts this
+	// attempt under, and it picks the period. A client that sends the same id
+	// on a retry is counted once; one that sends none is counted again.
+	operationID, fromClient, err := h.operationID(req.Msg)
+	if err != nil {
+		return nil, err
 	}
 
 	key := req.Msg.GetKey()
@@ -133,7 +131,7 @@ func (h *Handler) Create(
 	// (a malformed request, a URL that is already shortened, a key that is
 	// taken), because none of those creates a link, and BEFORE the first write.
 	// A refusal counts nothing and writes nothing.
-	if err := h.admitCreate(ctx, operationID); err != nil {
+	if err := h.admitCreate(ctx, operationID, fromClient); err != nil {
 		return nil, err
 	}
 
@@ -156,6 +154,30 @@ func (h *Handler) Create(
 	})
 }
 
+// operationID is the id this Create is counted under. A client's own, when the
+// request carries one, must be a canonical lower-case UUIDv7: anything else is
+// the caller's fault and is refused before anything is read or written, whether
+// or not admission is on, so that a client can start sending ids before the
+// switch is turned on. With none, and admission on, one is made here. With none
+// and admission off, there is nothing to make.
+func (h *Handler) operationID(msg *v1.CreateRequest) (id string, fromClient bool, err error) {
+	if given := msg.GetOperationId(); given != "" {
+		if !admission.ValidOperationID(given) {
+			return "", false, connect.NewError(connect.CodeInvalidArgument,
+				errors.New("operation_id must be a lower-case UUIDv7"))
+		}
+		return given, true, nil
+	}
+	if h.admit == nil {
+		return "", false, nil
+	}
+	id, err = admission.NewOperationID()
+	if err != nil {
+		return "", false, connect.NewError(connect.CodeInternal, err)
+	}
+	return id, false, nil
+}
+
 // admitCreate asks for admission to create one link and says what a refusal
 // is to the caller.
 //
@@ -165,12 +187,20 @@ func (h *Handler) Create(
 // front of this service can answer 402 as the quota block's decision says. The
 // store being away is unavailable (503), never exhausted: a customer under its
 // ceiling is not told it is over it because a table did not answer.
-func (h *Handler) admitCreate(ctx context.Context, operationID string) error {
+func (h *Handler) admitCreate(ctx context.Context, operationID string, fromClient bool) error {
 	if h.admit == nil {
 		return nil
 	}
 	d, err := h.admit.Admit(ctx, operationID)
 	if err != nil {
+		// A client's own id whose time is outside what the counter accepts (more
+		// than 2 minutes ahead of the clock, or more than an hour behind it) is
+		// the caller's fault, and is told so. An id made here never is.
+		var ce *connect.Error
+		if fromClient && errors.As(err, &ce) && ce.Code() == connect.CodeInvalidArgument {
+			return connect.NewError(connect.CodeInvalidArgument,
+				errors.New("operation_id is refused: its time must be at most 2 minutes ahead of the service's clock and at most 1 hour behind it"))
+		}
 		// Not a decision: a fault of the block or of its rules. This service's
 		// own problem, and said as one, with no detail for the caller.
 		h.log.ErrorContext(ctx, "admission failed", slog.String("error", err.Error()))
