@@ -108,6 +108,16 @@ func NewOperationID() (string, error) {
 	return id.String(), nil
 }
 
+// ValidOperationID reports whether id is what Admit takes: a canonical
+// lower-case UUIDv7. It is the check the quota block makes of the id's form,
+// made earlier so that a caller's malformed id is refused as the caller's
+// fault, before anything is read or written. (The id's time is checked by the
+// block, against its clock.)
+func ValidOperationID(id string) bool {
+	u, err := uuid.Parse(id)
+	return err == nil && u.Version() == 7 && u.Variant() == uuid.RFC4122 && u.String() == id
+}
+
 // Rules are the host's rules for the block (deny by default): the only caller
 // is this binary, and the only thing it may do is Admit one unit of its own
 // meter for a customer scope. Everything else, including every call of the

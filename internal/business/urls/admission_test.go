@@ -32,7 +32,7 @@ func TestWithAdmissionOffNothingIsAsked(t *testing.T) {
 	if h.admit != nil {
 		t.Fatal("a handler built without WithAdmission has an admitter")
 	}
-	if err := h.admitCreate(context.Background(), ""); err != nil {
+	if err := h.admitCreate(context.Background(), "", false); err != nil {
 		t.Fatalf("admission off refused: %v", err)
 	}
 	if h := New(quiet(), nil, "urls", nil, WithAdmission(nil)); h.admit != nil {
@@ -59,7 +59,7 @@ func TestWhatACreateIsToldForEachAdmissionDecision(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fakeAdmitter{decision: c.decision, err: c.err}
 			h := New(quiet(), nil, "urls", nil, WithAdmission(f))
-			err := h.admitCreate(context.Background(), "0190a0a0-0000-7000-8000-00000000000a")
+			err := h.admitCreate(context.Background(), "0190a0a0-0000-7000-8000-00000000000a", false)
 			if len(f.asked) != 1 || f.asked[0] != "0190a0a0-0000-7000-8000-00000000000a" {
 				t.Fatalf("asked %v, want the operation id once", f.asked)
 			}
