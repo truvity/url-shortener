@@ -481,3 +481,19 @@ func TestTheHoldsComeFromTheEnvironment(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// helm 4 has no --all on `list` (it exits 1 with "unknown flag") and lists
+// every release state without it; helm 3's flag must not come back.
+func TestListArgsHaveNoAllFlag(t *testing.T) {
+	args := devel.ListArgs("lane-ns")
+
+	for _, a := range args {
+		if a == "--all" || a == "-a" || strings.HasPrefix(a, "--all=") {
+			t.Fatalf("helm list argv %q has %q, a flag helm 4 does not have", args, a)
+		}
+	}
+
+	if want := []string{"list", "--namespace", "lane-ns", "--output", "json"}; !slices.Equal(args, want) {
+		t.Errorf("helm list argv = %q, want %q", args, want)
+	}
+}

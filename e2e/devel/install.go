@@ -323,15 +323,24 @@ type Listed struct {
 	Updated  time.Time
 }
 
+// listArgs is the argv of the release listing, after the kube context.
+//
+// No status filter and no --all: helm 4 lists every state by default
+// (pending-* and uninstalling included, which the repair needs). helm 3 needed
+// --all for that, and helm 4 has no such flag: it exits 1 with "unknown flag".
+func listArgs(namespace string) []string {
+	return []string{"list", "--namespace", namespace, "--output", "json"}
+}
+
 func listReleases(ctx context.Context, namespace string) ([]Listed, error) {
-	// --all: by default helm lists only deployed and failed releases, which
-	// hides exactly the half-finished ones (pending-*, uninstalling).
-	out, err := helm(ctx, "list", "--all", "--namespace", namespace, "--output", "json").Output()
+	// stdout() carries helm's stderr into the error, so a failing helm call
+	// says why instead of "exit status 1".
+	out, err := stdout(helm(ctx, listArgs(namespace)...))
 	if err != nil {
 		return nil, fmt.Errorf("list releases: %w", err)
 	}
 
-	return ParseReleases(out)
+	return ParseReleases([]byte(out))
 }
 
 // ParseReleases reads `helm list --output json`; a row whose timestamp does

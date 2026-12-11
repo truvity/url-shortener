@@ -65,7 +65,7 @@ type BusyLane struct {
 // RetryAfter is when a row that young may be taken for dead.
 func (b BusyLane) RetryAfter() time.Time { return b.Started.Add(repairAfter) }
 
-// PlanRepair decides, from `helm list --all`, what to do for the lane.
+// PlanRepair decides, from `helm list`, what to do for the lane.
 //
 // A CI lane is disposable: if any of its releases is stuck, the whole lane
 // goes (application, database, infrastructure) and is installed afresh.
