@@ -4,8 +4,8 @@
 // quota is a block in atoom's sense: this binary links it and calls it through
 // the in-process client (quotablock.Block.InProcess), so moving it behind a
 // socket later is a change of one line here and nothing in the handler. Its
-// counters are the items of one DynamoDB table that is this project's, reached
-// through atoom's DynamoDB driver, also in process (see OpenDynamoDB).
+// counters are the items of the schema `quota` in the service's own PostgreSQL,
+// reached through atoom's PostgreSQL driver, also in process (see OpenPostgres).
 //
 // What the service asks, and no more:
 //
@@ -16,6 +16,9 @@
 //     whose id is configuration, not something a caller of the RPC may choose;
 //   - Admit only. Setting a customer's limit and reading usage are the admin
 //     path, which this service does not have yet, so the rules refuse them.
+//
+// How much of this runs is the mode (see Mode): off opens nothing, admin opens
+// the store and the block and counts nothing, on counts and refuses.
 //
 // Admission consumes on attempt: a refusal counts nothing, and a link that
 // fails after it was admitted still counts. The operation id is made once for
@@ -58,6 +61,34 @@ var planJSON []byte
 // Plan returns the embedded Plan, parsed and validated.
 func Plan() (*quota.Plan, error) { return quota.ParsePlan(planJSON) }
 
+// Mode says how far admission goes.
+type Mode string
+
+const (
+	// ModeOff is no admission at all: nothing is opened and Create runs as it
+	// always did. It is the default.
+	ModeOff Mode = "off"
+	// ModeAdmin opens the counter store and the quota block, so that a limit
+	// can be set (the admin path, which comes later) before counting starts,
+	// and counts nothing: every Admit is admitted without touching a counter.
+	ModeAdmin Mode = "admin"
+	// ModeOn counts creates and refuses at the ceiling.
+	ModeOn Mode = "on"
+)
+
+// ParseMode reads the `quota.mode` setting. Empty is ModeOff; anything but the
+// three names is an error, so that a typo cannot turn admission off, or on,
+// by accident.
+func ParseMode(s string) (Mode, error) {
+	switch m := Mode(s); m {
+	case "":
+		return ModeOff, nil
+	case ModeOff, ModeAdmin, ModeOn:
+		return m, nil
+	}
+	return "", fmt.Errorf("quota.mode %q is not one of off, admin, on", s)
+}
+
 // Outcome is what the handler needs of a decision.
 type Outcome int
 
@@ -91,7 +122,7 @@ type Decision struct {
 
 // Admitter is what the URL handler asks. nil in the handler means admission
 // is off, which is how a release that does not turn it on behaves exactly as
-// before.
+// before. (In ModeAdmin the handler has an Admitter that admits everything.)
 type Admitter interface {
 	Admit(ctx context.Context, operationID string) (Decision, error)
 }
@@ -137,6 +168,9 @@ func Rules() quotablock.Rules {
 
 // Options are what New takes besides the counter.
 type Options struct {
+	// Mode is ModeOn (or empty, which is the same) to count, or ModeAdmin to
+	// open the block and count nothing. New refuses ModeOff: off opens nothing.
+	Mode Mode
 	// Customer is the scope id of the counter. Empty is DefaultCustomer.
 	Customer string
 	// QuotaOptions are the options of quota.New (clock, id bounds, limit cache).
@@ -148,11 +182,19 @@ type Admission struct {
 	client   quotav1alpha1connect.QuotaServiceClient
 	stop     func()
 	customer string
+	counting bool
 }
 
 // New builds the block over counter and the embedded Plan, with the host's
 // rules. Call Close when the process ends.
 func New(counter quota.Counter, opts Options) (*Admission, error) {
+	switch opts.Mode {
+	case "", ModeOn, ModeAdmin:
+	case ModeOff:
+		return nil, errors.New("admission: mode off opens nothing, so there is nothing to build")
+	default:
+		return nil, fmt.Errorf("admission: unknown mode %q", opts.Mode)
+	}
 	plan, err := Plan()
 	if err != nil {
 		return nil, fmt.Errorf("the embedded plan: %w", err)
@@ -171,16 +213,21 @@ func New(counter quota.Counter, opts Options) (*Admission, error) {
 	if customer == "" {
 		customer = DefaultCustomer
 	}
-	return &Admission{client: client, stop: stop, customer: customer}, nil
+	return &Admission{client: client, stop: stop, customer: customer, counting: opts.Mode != ModeAdmin}, nil
 }
 
 // Close stops the in-process transport.
 func (a *Admission) Close() { a.stop() }
 
-// Admit asks for one unit of the meter. A decision that cannot be taken
+// Admit asks for one unit of the meter. In ModeAdmin it asks nothing: the
+// answer is "admitted", no counter is read or written, and the decision names
+// no period, ceiling or total. A decision that cannot be taken
 // (a malformed id, a refusal by the rules, a fault of the block) is an error,
 // never a Decision: only the block's own answers are one.
 func (a *Admission) Admit(ctx context.Context, operationID string) (Decision, error) {
+	if !a.counting {
+		return Decision{Outcome: Admitted, HTTPStatus: 200}, nil
+	}
 	res, err := a.client.Admit(ctx, connect.NewRequest(&quotav1alpha1.AdmitRequest{
 		Product: Product,
 		Scope:   quotav1alpha1.Scope_SCOPE_CUSTOMER,

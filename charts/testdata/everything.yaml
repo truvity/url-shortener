@@ -59,9 +59,7 @@ log:
   level: debug
 
 quota:
-  enabled: true
-  table: example-quota
-  region: eu-west-1
+  mode: "on"
   customer: internal
 
 serviceAccount:

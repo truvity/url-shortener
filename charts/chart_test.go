@@ -2797,9 +2797,10 @@ func TestTheDeprecatedOwnerKeysStillReachTheMigration(t *testing.T) {
 }
 
 // Admission of link creation is OFF in a release that does not say otherwise:
-// the `urls` configuration has no `quota` key at all, so the binary builds no
-// AWS client and asks nothing, and the chart's own default render (the
-// minimal golden) is unchanged by the feature.
+// the `urls` configuration has no `quota` key at all, so the binary opens
+// nothing and asks nothing, and the chart's own default render (the minimal
+// golden) is unchanged by the feature. Saying `off` is the same as saying
+// nothing.
 func TestAdmissionIsOffByDefaultInTheUrlsConfiguration(t *testing.T) {
 	out, err := render(t, defaults("--set", "images.web.tag=dev")...)
 	if err != nil {
@@ -2808,25 +2809,38 @@ func TestAdmissionIsOffByDefaultInTheUrlsConfiguration(t *testing.T) {
 	if strings.Contains(out, "quota:") {
 		t.Error("a release that never set quota.* renders a quota block")
 	}
+	out, err = render(t, defaults("--set", "images.web.tag=dev", "--set", "quota.mode=off")...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "quota:") {
+		t.Error("quota.mode=off renders a quota block")
+	}
 }
 
-// Turned on with its table and region, admission reaches the `urls`
-// configuration, and what is rendered is what the binary's schema accepts. The
-// two refusal fixtures (quota-on-without-table, quota-on-without-region) are
-// the minimal install plus exactly this block with one key missing, so this
-// is also what proves they refuse for that key and no other reason.
-func TestAdmissionOnIsRenderedIntoTheUrlsConfiguration(t *testing.T) {
-	out, err := render(t, "-f", filepath.Join("testdata", "minimal.yaml"),
-		"--set", "quota.enabled=true", "--set", "quota.table=example-quota", "--set", "quota.region=eu-west-1")
+// `admin` and `on` reach the `urls` configuration with nothing else named (the
+// counters are in the service's own database), and what is rendered is what
+// the binary's schema accepts. The refusal fixtures (quota-mode-unknown,
+// quota-enabled-key) are the minimal install plus exactly one quota key, so
+// this is also what proves they refuse for that key and no other reason.
+func TestAdmissionModesAreRenderedIntoTheUrlsConfiguration(t *testing.T) {
+	for _, mode := range []string{"admin", "on"} {
+		t.Run(mode, func(t *testing.T) {
+			testAdmissionMode(t, mode)
+		})
+	}
+}
+
+func testAdmissionMode(t *testing.T, mode string) {
+	t.Helper()
+	out, err := render(t, "-f", filepath.Join("testdata", "minimal.yaml"), "--set", "quota.mode="+mode)
 	if err != nil {
 		t.Fatalf("the chart does not render: %v\n%s", err, out)
 	}
 	doc := conformance.ConfigMapData(t, []byte(out), "urls.yaml")
 	conformance.ValidDocument(t, doc, config.Read("urls.json"))
-	for _, want := range []string{"enabled: true", "table: example-quota", "region: eu-west-1"} {
-		if !strings.Contains(string(doc), want) {
-			t.Errorf("the urls configuration lacks %q:\n%s", want, doc)
-		}
+	if want := "mode: " + mode; !strings.Contains(string(doc), want) && !strings.Contains(string(doc), `mode: "`+mode+`"`) {
+		t.Errorf("the urls configuration lacks %q:\n%s", want, doc)
 	}
 	// Only `urls` asks for admission.
 	for _, other := range []string{"redirect.yaml", "web.yaml", "stat.yaml"} {

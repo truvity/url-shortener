@@ -128,6 +128,90 @@ func TestMigratingTwiceChangesNothing(t *testing.T) {
 	}
 }
 
+// TestTheQuotaTablesBelongToTheOwnerAndTheRuntimeRoleOnlyUsesThem: the
+// migration makes the schema `quota` and atoom's store tables in it, as the
+// owner, and the runtime role gets row rights on them and nothing else: it
+// cannot make, change or drop a table, which is why the service checks the
+// tables at start and never makes them.
+func TestTheQuotaTablesBelongToTheOwnerAndTheRuntimeRoleOnlyUsesThem(t *testing.T) {
+	db := migrated(t)
+	ctx := context.Background()
+	app := db.Open(t, appRole)
+
+	var owners int
+	if err := app.QueryRowContext(ctx,
+		`SELECT count(*) FROM pg_tables WHERE schemaname = 'quota' AND tableowner = $1`, ownerRole).Scan(&owners); err != nil {
+		t.Fatalf("read the owners: %v", err)
+	}
+
+	if owners == 0 {
+		t.Fatal("the migration made no table in the schema quota, or none belongs to the owner role")
+	}
+
+	var others int
+	if err := app.QueryRowContext(ctx,
+		`SELECT count(*) FROM pg_tables WHERE schemaname = 'quota' AND tableowner <> $1`, ownerRole).Scan(&others); err != nil {
+		t.Fatal(err)
+	}
+
+	if others != 0 {
+		t.Fatalf("%d tables of the schema quota do not belong to the owner role", others)
+	}
+
+	for _, stmt := range []string{
+		`SELECT count(*) FROM quota.items`,
+		`SELECT count(*) FROM quota.meta`,
+		`DELETE FROM quota.items`,
+	} {
+		if _, err := app.ExecContext(ctx, stmt); err != nil {
+			t.Errorf("the runtime role cannot %q: %v", stmt, err)
+		}
+	}
+
+	for name, stmt := range map[string]string{
+		"create a table in the schema quota": `CREATE TABLE quota.should_be_refused (id int)`,
+		"drop a table of the schema quota":   `DROP TABLE quota.items`,
+		"truncate a table of the schema":     `TRUNCATE quota.items`,
+		"create a schema":                    `CREATE SCHEMA should_be_refused`,
+	} {
+		if _, err := app.ExecContext(ctx, stmt); !pgtest.IsPermissionDenied(err) {
+			t.Errorf("the runtime role tried to %s: got %v, want a permission-denied error", name, err)
+		}
+	}
+}
+
+// TestMigratingTwiceKeepsTheQuotaLogEpoch: the driver's change log has an
+// epoch that a watcher holds on to, and the migration runs on every release.
+// A second run must find the tables and leave the epoch alone.
+func TestMigratingTwiceKeepsTheQuotaLogEpoch(t *testing.T) {
+	db := migrated(t)
+	admin := db.Open(t, "")
+	ctx := context.Background()
+
+	var before int64
+	if err := admin.QueryRowContext(ctx, `SELECT log_epoch FROM quota.meta`).Scan(&before); err != nil {
+		t.Fatalf("read the epoch: %v", err)
+	}
+
+	gdb, err := gorm.Open(postgres.New(postgres.Config{Conn: admin}), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open gorm: %v", err)
+	}
+
+	if err := migration.Run(ctx, slog.Default(), gdb, ownerRole, appRole); err != nil {
+		t.Fatalf("the second run failed: %v", err)
+	}
+
+	var after int64
+	if err := admin.QueryRowContext(ctx, `SELECT log_epoch FROM quota.meta`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+
+	if before != after {
+		t.Fatalf("the log epoch moved from %d to %d on a second run", before, after)
+	}
+}
+
 // TestAMissingRuntimeRoleIsRefused: granting rights to a role that does not
 // exist would leave the services with no rights on what was just created.
 func TestAMissingRuntimeRoleIsRefused(t *testing.T) {

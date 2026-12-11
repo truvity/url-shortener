@@ -1,9 +1,11 @@
-# Admission turned on with no region. Pod Identity sets no region, so a release that turns admission on without naming one
-# is refused here rather than starting a service whose first link fails.
+# The old `quota.enabled` switch (and the table and region that came with it).
+# It is replaced by `quota.mode: off | admin | on`, so a release that still
+# sets it is refused rather than silently running with admission off.
 # Everything else is the minimal install, so this is the only reason to refuse.
 quota:
   enabled: true
   table: example-quota
+  region: eu-west-1
 database:
   host: pg
   clusterDomain: cluster.example

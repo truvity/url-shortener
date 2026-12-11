@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/truvity/cnpg/v2/clients/go/pgclient"
 	"gorm.io/driver/postgres"
@@ -72,6 +73,11 @@ type Database struct {
 	pool    *pgclient.Pool
 	request pgclient.RetryPolicy
 }
+
+// Pool is the client's own pgx pool, the one gorm runs over. It is for what
+// speaks pgx rather than gorm (atoom's store driver, which holds the quota
+// counters), so that it shares the connection rules and the ceiling.
+func (d *Database) Pool() *pgxpool.Pool { return d.pool.Pool }
 
 // Health is the readiness check: SELECT 1 on a pooled connection, bounded to
 // two seconds by the client, through the real path (Service, TLS, password).

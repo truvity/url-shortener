@@ -226,9 +226,7 @@ data:
       address: :7070
     quota:
       customer: internal
-      enabled: true
-      region: eu-west-1
-      table: example-quota
+      mode: "on"
     tls:
       caFile: /var/run/example-identity/ca.crt
       certFile: /var/run/example-identity/tls.crt

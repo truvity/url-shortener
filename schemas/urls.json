@@ -23,24 +23,16 @@
     "quota": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Whether link creation asks truvity/quota for admission before it writes a new link. Absent, or `enabled: false`, means no admission and nothing else here is read.",
-      "required": [
-        "enabled"
-      ],
+      "description": "How far link creation goes with truvity/quota. Absent means mode `off`: no admission, and nothing else here is read. The counters are in the service's own PostgreSQL.",
       "properties": {
-        "enabled": {
-          "type": "boolean",
-          "default": false
-        },
-        "table": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9_.-]{3,255}$",
-          "description": "The project's counter table in DynamoDB, made by the deployment. Required when enabled."
-        },
-        "region": {
-          "type": "string",
-          "minLength": 1,
-          "description": "The table's AWS region. Required when enabled."
+        "mode": {
+          "enum": [
+            "off",
+            "admin",
+            "on"
+          ],
+          "default": "off",
+          "description": "`off`: nothing is opened. `admin`: the counter store and the quota block are opened and nothing is counted, so that a limit can be set before counting starts. `on`: creates are counted and refused at the ceiling."
         },
         "customer": {
           "type": "string",
@@ -48,22 +40,6 @@
           "default": "internal",
           "description": "The scope id of the counter: the installation's own customer. 1 to 128 printable ASCII characters, no space, no slash."
         }
-      },
-      "if": {
-        "properties": {
-          "enabled": {
-            "const": true
-          }
-        },
-        "required": [
-          "enabled"
-        ]
-      },
-      "then": {
-        "required": [
-          "table",
-          "region"
-        ]
       }
     }
   }

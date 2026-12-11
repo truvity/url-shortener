@@ -280,26 +280,27 @@ log:
 
 # Admission of link creation by truvity/quota, in the `urls` component.
 #
-# OFF by default, and off means exactly what it did before: `urls` builds no
-# AWS client and asks nothing, so a release that does not set this changes
-# nothing. On, `urls` asks the quota block, linked into its own process, for one
-# unit of `url-shortener.links.created` before it writes a NEW link (a URL that
-# is already shortened costs nothing), and refuses with resource_exhausted at the
-# ceiling and unavailable when the counters cannot be reached.
+# `mode` is how far it goes. Quote it: YAML 1.1 reads a bare off or on as a
+# boolean, which the schema refuses.
 #
-# The counters are the items of ONE DynamoDB table, which the deployment makes
-# (the project's, by the platform) and NAMES here: the platform does not hand
-# the table's name to the pod. Credentials are not set here either. They are
-# the SDK's ambient ones, and in a pod that is the Pod Identity role bound to
-# the `urls` ServiceAccount, which holds item actions on that table alone, so
-# there is nothing to put in a Secret. The AWS API must be reachable from the
-# pod.
+#   off    (the default) nothing is opened and nothing is asked: a release that
+#          does not set this changes nothing.
+#   admin  `urls` opens the counters and the quota block and counts nothing:
+#          every create is admitted. It exists so that a customer's limit can
+#          be set before counting starts.
+#   on     `urls` asks the quota block, linked into its own process, for one
+#          unit of `url-shortener.links.created` before it writes a NEW link (a
+#          URL that is already shortened costs nothing), and refuses with
+#          resource_exhausted at the ceiling and unavailable when the counters
+#          cannot be reached.
+#
+# The counters are rows in the schema `quota` of the service's own PostgreSQL
+# database. The migration Job makes the schema and its tables and grants the
+# runtime role rights on them, so there is nothing to name, create or put in a
+# Secret here, and no cloud API is called. `urls` refuses to start in `admin`
+# or `on` when the tables are not there (the migration has not run).
 quota:
-  enabled: false
-  # The counter table's name. Required when enabled.
-  table: ""
-  # The table's AWS region. Required when enabled (Pod Identity does not set one).
-  region: ""
+  mode: "off"
   # The scope id of the counter: the installation's own customer. Empty means
   # `internal`.
   customer: ""
