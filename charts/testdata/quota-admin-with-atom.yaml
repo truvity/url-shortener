@@ -1,0 +1,23 @@
+# Quota admin, with the additional database: `urls` alone gets the second
+# connection block and the app role's certificate; the migration Job gets the
+# owner's.
+postgres:
+  host: primary-pg-rw.example
+  database: url_shortener_primary
+  ownerSecret: primary-pg-role-url-shortener-primary-owner
+  appSecret: primary-pg-role-url-shortener-primary-app
+  serverCASecret: primary-pg-server-ca
+  extraDatabases:
+    atoom:
+      host: primary-pg-rw.example
+      database: atoom_primary
+      ownerSecret: primary-pg-role-atoom-primary-owner
+      appSecret: primary-pg-role-atoom-primary-app
+events:
+  url: nats://nats:4222
+archive:
+  bucket:
+    name: archive
+quota:
+  mode: admin
+  customer: lane-example

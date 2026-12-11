@@ -72,6 +72,14 @@ client's environment: this component's share of the server's limit. */ -}}
 {{- $volumes = concat $volumes (include "url-shortener.dbCAVolume" $root | fromYamlArray) (include "url-shortener.dbCredVolume" (dict "root" $root "owner" false "role" $v.database.app) | fromYamlArray) -}}
 {{- $mounts = concat $mounts (include "url-shortener.dbCAMount" $root | fromYamlArray) (include "url-shortener.dbCredMount" $root | fromYamlArray) -}}
 {{- end -}}
+{{- if eq $name "urls" -}}
+{{- /* The counters' database: `urls` alone, and only while quota.mode is admin or on. With the mode off (or no `postgres.extraDatabases.atoom`) nothing of the second database is rendered into any pod: no variable, no volume, no mount. A Secret that does not exist yet would block the pod. */ -}}
+{{- if include "url-shortener.atoomCounters" $root -}}
+{{- $env = concat $env (include "url-shortener.atoomDBEnv" (dict "root" $root "component" $name "owner" false) | fromYamlArray) -}}
+{{- $volumes = concat $volumes (include "url-shortener.atoomDBVolumes" (dict "root" $root "owner" false) | fromYamlArray) -}}
+{{- $mounts = concat $mounts (include "url-shortener.atoomDBMounts" $root | fromYamlArray) -}}
+{{- end -}}
+{{- end -}}
 {{- if eq $name "redirect" -}}
 {{- if include "url-shortener.eventsIdentityOn" $root -}}
 {{- $volumes = concat $volumes (include "url-shortener.eventsCAVolume" $root | fromYamlArray) -}}

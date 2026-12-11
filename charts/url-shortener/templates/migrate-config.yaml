@@ -22,6 +22,12 @@ its rights on the schema. */}}
 {{- else }}
 {{- with .Values.database.app.role }}{{- $_ := set $config "appRole" . }}{{- end }}
 {{- end }}
+{{- /* The counters' database, when the release has one: its owner and runtime role. Without `postgres.extraDatabases.atoom` there is no `counters` key, and the job does not connect to a second database. */}}
+{{- with include "url-shortener.atoomDatabase" . }}
+{{- $a := fromJson . }}
+{{- $db := required "postgres.extraDatabases.atoom.database is the additional database" $a.database }}
+{{- $_ := set $config "counters" (dict "ownerRole" (printf "%s_owner" $db) "appRole" (printf "%s_app" $db)) }}
+{{- end }}
 {{- $platform := dict "configMap" (dict "annotations" (dict
   "helm.sh/hook" "pre-install,pre-upgrade"
   "helm.sh/hook-weight" "-5"

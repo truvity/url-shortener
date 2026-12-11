@@ -194,7 +194,8 @@ func TestADigestPinnedRenderAlsoProducesWhatTheBinariesAccept(t *testing.T) {
 //
 // Regenerate with `just golden` after reading the diff, never before.
 func TestWhatTheChartRenders(t *testing.T) {
-	for _, name := range []string{"minimal", "everything", "per-component", "primary", "parents-two"} {
+	for _, name := range []string{"minimal", "everything", "per-component", "primary", "parents-two",
+		"quota-off-no-atoom", "quota-off-with-atom", "quota-admin-with-atom"} {
 		t.Run(name, func(t *testing.T) {
 			out, err := render(t, "-f", filepath.Join("testdata", name+".yaml"))
 			if err != nil {
@@ -2846,6 +2847,162 @@ func testAdmissionMode(t *testing.T, mode string) {
 	for _, other := range []string{"redirect.yaml", "web.yaml", "stat.yaml"} {
 		if strings.Contains(string(conformance.ConfigMapData(t, []byte(out), other)), "quota:") {
 			t.Errorf("%s carries a quota block", other)
+		}
+	}
+}
+
+// renderFixture renders the chart with one of the fixtures of testdata.
+func renderFixture(t *testing.T, name string) string {
+	t.Helper()
+	out, err := render(t, "-f", filepath.Join("testdata", name+".yaml"))
+	if err != nil {
+		t.Fatalf("the chart does not render %s: %v\n%s", name, err, out)
+	}
+	return out
+}
+
+// workloadsWithAtoom lists the workloads (by name, with the facts that make it
+// so) that carry anything of the additional database: a variable with its
+// prefix, a volume or a mount named for it, or a Secret of the platform's
+// naming for it.
+func workloadsWithAtoom(t *testing.T, out string) map[string]bool {
+	t.Helper()
+	got := map[string]bool{}
+	for name, doc := range workloadsOf(t, out) {
+		for env := range telemetryEnvOf(t, doc) {
+			if strings.HasPrefix(env, "ATOOM_") {
+				got[name] = true
+			}
+		}
+		for _, secret := range secretNamesOf(doc) {
+			if strings.Contains(secret, "atoom") {
+				got[name] = true
+			}
+		}
+		for _, path := range mountPathsOf(doc) {
+			if strings.Contains(path, "atoom") {
+				got[name] = true
+			}
+		}
+	}
+	return got
+}
+
+// THE devel shape: quota mode off and no additional database. Nothing of the
+// second database may be in the render, beyond what the golden says: a Secret
+// that does not exist yet would block a pod, and a connection block would have
+// a pod dialling a database that is not there.
+func TestModeOffWithoutTheAdditionalDatabaseRendersNothingOfIt(t *testing.T) {
+	out := renderFixture(t, "quota-off-no-atoom")
+
+	for _, unwanted := range []string{"atoom", "ATOOM", "extraDatabases", "counters", "customer_limits"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("%q is in a render with quota off and no postgres.extraDatabases.atoom", unwanted)
+		}
+	}
+	if got := workloadsWithAtoom(t, out); len(got) != 0 {
+		t.Errorf("workloads carry the second database: %v", got)
+	}
+	// The main database is untouched: the services and the migration still sign in
+	// with their own roles' certificates.
+	workloads := workloadsOf(t, out)
+	for name, secret := range map[string]string{
+		"example-urls":    "primary-pg-role-url-shortener-primary-app",
+		"example-migrate": "primary-pg-role-url-shortener-primary-owner",
+	} {
+		if !slices.Contains(secretNamesOf(workloads[name]), secret) {
+			t.Errorf("%s no longer mounts %s", name, secret)
+		}
+	}
+	for _, other := range rendered() {
+		if strings.Contains(string(conformance.ConfigMapData(t, []byte(out), other.file)), "counters") {
+			t.Errorf("%s names the counters' database", other.file)
+		}
+	}
+}
+
+// With the additional database present and the mode off the migration Job makes
+// the schema in it, as its owner; the service still opens nothing.
+func TestTheMigrationNeedsTheKeyAndTheServiceNeedsTheMode(t *testing.T) {
+	for _, tc := range []struct {
+		fixture string
+		// migrate and urls say whether each carries the second database.
+		migrate, urls bool
+	}{
+		{"quota-off-no-atoom", false, false},
+		{"quota-off-with-atom", true, false},
+		{"quota-admin-with-atom", true, true},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			out := renderFixture(t, tc.fixture)
+			got := workloadsWithAtoom(t, out)
+			if got["example-migrate"] != tc.migrate || got["example-urls"] != tc.urls {
+				t.Errorf("the second database is in migrate=%v, urls=%v; want %v and %v", got["example-migrate"], got["example-urls"], tc.migrate, tc.urls)
+			}
+			// Nothing else ever carries it.
+			for name := range got {
+				if name != "example-migrate" && name != "example-urls" {
+					t.Errorf("%s carries the second database", name)
+				}
+			}
+			cfg := string(conformance.ConfigMapData(t, []byte(out), "migrate.yaml"))
+			conformance.ValidDocument(t, []byte(cfg), config.Read("migrate.json"))
+			if has := strings.Contains(cfg, "counters:"); has != tc.migrate {
+				t.Errorf("the migration configuration names the counters' database: %v, want %v", has, tc.migrate)
+			}
+		})
+	}
+}
+
+// What each workload gets of the additional database: the migration Job as the
+// database's owner, with the owner's certificate; `urls` as the app role, with
+// the app's certificate and not the owner's; both through the same names, as
+// parts, verify-full, no password.
+func TestTheAdditionalDatabaseIsReachedAsTheRightRole(t *testing.T) {
+	out := renderFixture(t, "quota-admin-with-atom")
+	workloads := workloadsOf(t, out)
+	for _, tc := range []struct {
+		workload, user, secret, other string
+	}{
+		{"example-migrate", "atoom_primary_owner", "primary-pg-role-atoom-primary-owner", "primary-pg-role-atoom-primary-app"},
+		{"example-urls", "atoom_primary_app", "primary-pg-role-atoom-primary-app", "primary-pg-role-atoom-primary-owner"},
+	} {
+		doc := workloads[tc.workload]
+		env := telemetryEnvOf(t, doc)
+		for key, want := range map[string]string{
+			"ATOOM_PGHOST":        "primary-pg-rw.example",
+			"ATOOM_PGDATABASE":    "atoom_primary",
+			"ATOOM_PGUSER":        tc.user,
+			"ATOOM_PGSSLMODE":     "verify-full",
+			"ATOOM_PGSSLROOTCERT": "/etc/url-shortener-atoom-pg-ca/ca.crt",
+			"ATOOM_PGSSLCERT":     "/etc/url-shortener-atoom-pg-client/tls.crt",
+			"ATOOM_PGSSLKEY":      "/etc/url-shortener-atoom-pg-client/tls.key",
+		} {
+			if env[key] != want {
+				t.Errorf("%s: %s is %q, want %q", tc.workload, key, env[key], want)
+			}
+		}
+		if _, ok := env["ATOOM_CNPG_CLIENT_PASSWORD_FILE"]; ok {
+			t.Errorf("%s: the additional database has a password", tc.workload)
+		}
+		secrets := secretNamesOf(doc)
+		if !slices.Contains(secrets, tc.secret) {
+			t.Errorf("%s does not mount %s: %v", tc.workload, tc.secret, secrets)
+		}
+		if slices.Contains(secrets, tc.other) {
+			t.Errorf("%s mounts %s: each role's certificate goes to its own workload", tc.workload, tc.other)
+		}
+		// The second connection is beside the first and never over it.
+		paths := mountPathsOf(doc)
+		if !slices.Contains(paths, "/etc/url-shortener-atoom-pg-client") || !slices.Contains(paths, "/etc/url-shortener-pg-client") {
+			t.Errorf("%s: both databases' certificates are mounted at their own paths, got %v", tc.workload, paths)
+		}
+	}
+	// The migration's configuration names the owner and the runtime role.
+	cfg := string(conformance.ConfigMapData(t, []byte(out), "migrate.yaml"))
+	for _, want := range []string{"ownerRole: atoom_primary_owner", "appRole: atoom_primary_app"} {
+		if !strings.Contains(cfg, want) {
+			t.Errorf("the migration configuration lacks %q:\n%s", want, cfg)
 		}
 	}
 }

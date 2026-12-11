@@ -735,7 +735,7 @@ spec:
         # Restart on a configuration change. Without this a `helm upgrade`
         # that only edits the ConfigMap changes nothing at all: the pods keep
         # the file they started with, and the deploy reads as successful.
-        checksum/config: 9361096910b8be0d7923a97b3ed4f61b1479e1a6a38cd0bc9beed72f75da7f38
+        checksum/config: 80dce0f15b50712b6683652c3a7329c1d9396f8099f00b55275a03ef9e9b7f32
     spec:
       serviceAccountName: example-urls
       automountServiceAccountToken: false
@@ -804,6 +804,24 @@ spec:
               value: example-urls
             - name: CNPG_CLIENT_POOL_MAX
               value: "20"
+            - name: ATOOM_PGHOST
+              value: pg-atoom-rw
+            - name: ATOOM_PGPORT
+              value: "5432"
+            - name: ATOOM_PGDATABASE
+              value: atoom_primary
+            - name: ATOOM_PGUSER
+              value: atoom_primary_app
+            - name: ATOOM_PGSSLMODE
+              value: verify-full
+            - name: ATOOM_PGSSLROOTCERT
+              value: /etc/url-shortener-atoom-pg-ca/ca.crt
+            - name: ATOOM_PGSSLCERT
+              value: /etc/url-shortener-atoom-pg-client/tls.crt
+            - name: ATOOM_PGSSLKEY
+              value: /etc/url-shortener-atoom-pg-client/tls.key
+            - name: ATOOM_PGAPPNAME
+              value: example-urls-atoom
           ports:
             
             - name: http
@@ -839,6 +857,12 @@ spec:
             - mountPath: /etc/url-shortener-pg-password
               name: database-password
               readOnly: true
+            - mountPath: /etc/url-shortener-atoom-pg-ca
+              name: atoom-database-ca
+              readOnly: true
+            - mountPath: /etc/url-shortener-atoom-pg-client
+              name: atoom-database-client
+              readOnly: true
           resources:
             limits:
               memory: 128Mi
@@ -865,6 +889,21 @@ spec:
             - key: app-key
               path: password
             secretName: app-secret
+        - name: atoom-database-ca
+          secret:
+            items:
+            - key: ca.crt
+              path: ca.crt
+            secretName: atoom-server-ca
+        - name: atoom-database-client
+          secret:
+            defaultMode: 288
+            items:
+            - key: tls.crt
+              path: tls.crt
+            - key: tls.key
+              path: tls.key
+            secretName: atoom-app-cert
 
 ---
 # Source: url-shortener/templates/components.yaml
@@ -1621,6 +1660,9 @@ metadata:
 data:
   migrate.yaml: |
     appRole: app_role
+    counters:
+      appRole: atoom_primary_app
+      ownerRole: atoom_primary_owner
     log:
       level: debug
     ownerRole: owner_role
@@ -1705,6 +1747,24 @@ spec:
               value: /etc/url-shortener-pg-password/password
             - name: PGAPPNAME
               value: "example-migrate"
+            - name: ATOOM_PGHOST
+              value: "pg-atoom-rw"
+            - name: ATOOM_PGPORT
+              value: "5432"
+            - name: ATOOM_PGDATABASE
+              value: "atoom_primary"
+            - name: ATOOM_PGUSER
+              value: "atoom_primary_owner"
+            - name: ATOOM_PGSSLMODE
+              value: verify-full
+            - name: ATOOM_PGSSLROOTCERT
+              value: /etc/url-shortener-atoom-pg-ca/ca.crt
+            - name: ATOOM_PGSSLCERT
+              value: /etc/url-shortener-atoom-pg-client/tls.crt
+            - name: ATOOM_PGSSLKEY
+              value: /etc/url-shortener-atoom-pg-client/tls.key
+            - name: ATOOM_PGAPPNAME
+              value: "example-migrate-atoom"
             - name: CNPG_CLIENT_STATEMENT_TIMEOUT
               value: "10m"
           volumeMounts:
@@ -1713,6 +1773,12 @@ spec:
               readOnly: true
             - name: database-password
               mountPath: /etc/url-shortener-pg-password
+              readOnly: true
+            - name: atoom-database-ca
+              mountPath: /etc/url-shortener-atoom-pg-ca
+              readOnly: true
+            - name: atoom-database-client
+              mountPath: /etc/url-shortener-atoom-pg-client
               readOnly: true
             - name: config
               mountPath: /etc/url-shortener
@@ -1734,6 +1800,22 @@ spec:
             items:
               - key: owner-key
                 path: password
+        
+        - name: atoom-database-ca
+          secret:
+            secretName: atoom-server-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: atoom-database-client
+          secret:
+            secretName: atoom-owner-cert
+            defaultMode: 0440
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
         - name: config
           configMap:
             name: example-migrate-config

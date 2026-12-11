@@ -52,6 +52,20 @@ postgres:
   ownerSecret: ""
   appSecret: ""
   serverCASecret: ""
+  # The product's further databases on that cluster, by name, as the platform
+  # hands them. Only `atoom` is read: the database of the quota counters (see
+  # `quota` below). Each entry has the same keys as the interface above:
+  #
+  #   extraDatabases:
+  #     atoom:
+  #       host: primary-pg-rw.<namespace>
+  #       database: atoom_primary
+  #       ownerSecret: primary-pg-role-atoom-primary-owner
+  #       appSecret: primary-pg-role-atoom-primary-app
+  #       serverCASecret: primary-pg-server-ca   # optional
+  #
+  # Empty means no second database: nothing of one is rendered.
+  extraDatabases: {}
 
 database:
   # The read-write service of the cluster url-shortener-infra created, for
@@ -294,11 +308,30 @@ log:
 #          resource_exhausted at the ceiling and unavailable when the counters
 #          cannot be reached.
 #
-# The counters are rows in the schema `quota` of the service's own PostgreSQL
-# database. The migration Job makes the schema and its tables and grants the
-# runtime role rights on them, so there is nothing to name, create or put in a
-# Secret here, and no cloud API is called. `urls` refuses to start in `admin`
-# or `on` when the tables are not there (the migration has not run).
+# The counters are rows in the schema `quota` of an ADDITIONAL database of the
+# release's own cluster (database `atoom_primary`, roles `atoom_primary_owner`
+# and `atoom_primary_app`), which the platform provides and hands under
+# `postgres.extraDatabases.atoom` (host, database, ownerSecret, appSecret and
+# an optional serverCASecret: the same keys as the release's own interface),
+# with client-certificate login like the main database. The customers' LIMITS
+# are product data and stay in the MAIN database (table
+# `urls.customer_limits`), which the migration Job makes.
+#
+# What is rendered follows from two facts, and a release that has neither gets
+# nothing of the second database:
+#
+#   - the key `postgres.extraDatabases.atoom` is present: the migration Job
+#     mounts the owner's certificate, connects to it and makes the schema and
+#     grants the app role on it (this happens whatever the mode is);
+#   - quota.mode is admin or on: `urls` mounts the app role's certificate and
+#     opens a small pool to it. The render is refused when the mode asks for it
+#     and the key is absent.
+#
+# With the mode off and no key (a release deployed before the platform has made
+# the database) no Secret of the second database is mounted, no connection
+# block is in any pod, and the migration Job never connects to it. `urls`
+# refuses to start in `admin` or `on` when the tables are not there (the
+# migration has not run).
 quota:
   mode: "off"
   # The scope id of the counter: the installation's own customer. Empty means

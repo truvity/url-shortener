@@ -1,0 +1,16 @@
+# quota.mode on needs the counters' database. Without
+# postgres.extraDatabases.atoom `urls` could not start, so the render is refused
+# with the reason. Everything else is the shared-cluster install.
+postgres:
+  host: primary-pg-rw.example
+  database: url_shortener_primary
+  ownerSecret: primary-pg-role-url-shortener-primary-owner
+  appSecret: primary-pg-role-url-shortener-primary-app
+  serverCASecret: primary-pg-server-ca
+events:
+  url: nats://nats:4222
+archive:
+  bucket:
+    name: archive
+quota:
+  mode: "on"

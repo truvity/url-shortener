@@ -43,6 +43,10 @@ spec:
           env:
             {{- include "service-lib.telemetryEnv" $spec | nindent 12 }}
             {{- include "url-shortener.dbEnv" (dict "root" $ "role" $migration "component" "migrate") | nindent 12 }}
+            {{- if include "url-shortener.atoomDatabase" . }}
+            {{- /* The counters' database exists in this release: the migration makes its schema, as that database's owner. Without the key the Job names no second database at all. */}}
+            {{- include "url-shortener.atoomDBEnv" (dict "root" $ "component" "migrate" "owner" true) | nindent 12 }}
+            {{- end }}
             {{- /* DDL can outlast the services' 30 s default, and a
             migration that is cut off half way is worse than one that is
             slow. */}}
@@ -51,6 +55,9 @@ spec:
           volumeMounts:
             {{- include "url-shortener.dbCAMount" . | nindent 12 }}
             {{- include "url-shortener.dbCredMount" . | nindent 12 }}
+            {{- if include "url-shortener.atoomDatabase" . }}
+            {{- include "url-shortener.atoomDBMounts" . | nindent 12 }}
+            {{- end }}
             - name: config
               mountPath: /etc/url-shortener
               readOnly: true
@@ -58,6 +65,9 @@ spec:
       volumes:
         {{- include "url-shortener.dbCAVolume" . | nindent 8 }}
         {{- include "url-shortener.dbCredVolume" (dict "root" $ "owner" true "role" $migration) | nindent 8 }}
+        {{- if include "url-shortener.atoomDatabase" . }}
+        {{- include "url-shortener.atoomDBVolumes" (dict "root" $ "owner" true) | nindent 8 }}
+        {{- end }}
         - name: config
           configMap:
             name: {{ include "url-shortener.name" . }}-migrate-config
