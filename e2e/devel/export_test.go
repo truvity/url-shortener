@@ -21,6 +21,7 @@ func WaitFor(ctx context.Context, what string, timeout, interval time.Duration, 
 
 var (
 	HelmArgs     = helmArgs
+	ListArgs     = listArgs
 	FromEnvIn    = fromEnv
 	HelmVersion  = helmVersion
 	WaitDatabase = waitDatabase

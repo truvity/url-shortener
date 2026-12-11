@@ -77,6 +77,9 @@ subjects under them are the GitHub Release's own list.
 
 ### Fixed
 
+- **The integration suite runs again on Helm 4.** `helm list` is called without
+  the `--all` flag Helm 4 removed (Helm 4 lists every release state by
+  default), and a failing helm call now reports helm's own error.
 - **`golang.org/x/net` v0.64.0 for GO-2026-7051.** The vulnerable version is
   gone from the build.
 - **`stat` starts on a read-only root file system.** Its embedded web server
