@@ -4,6 +4,86 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## v1.59.0
+
+### Added
+
+- **`urls` asks truvity/quota for admission before it creates a link.** With
+  `quota.enabled: true`, `Create` asks the quota block, linked into the `urls`
+  process, for one unit of `url-shortener.links.created` before it writes a NEW
+  link; a URL that is already shortened, a malformed request or a taken key
+  costs nothing. The plan embedded in the binary allows 100 links per customer
+  per month and fails closed. At the ceiling `Create` answers
+  `resource_exhausted`; when the counters cannot be reached it answers
+  `unavailable` and writes nothing. The counters are the items of one DynamoDB
+  table that the deployment makes and names: `quota.table` and `quota.region`
+  are required when enabled (the chart refuses to render without them), and
+  `quota.customer` is the counter's scope id (empty means `internal`). The pod
+  uses the SDK's ambient credentials, which in a cluster are the Pod Identity
+  role of the `urls` ServiceAccount; there is no Secret to set. It is OFF by
+  default (`quota.enabled: false`): a release that does not set it renders no
+  `quota` key, builds no AWS client and behaves as v1.58.0 did.
+- **A client's retry of a create counts once.** `CreateRequest` takes an
+  optional `operation_id`, a canonical lower-case UUIDv7 that a client makes
+  once per operation and repeats on every retry of it, so a timeout or a
+  dropped connection is not counted twice. Without one the service makes its
+  own and a retry counts again. An id that is not a lower-case UUIDv7, or whose
+  time is more than 2 minutes ahead of the service's clock or more than 1 hour
+  behind it, is refused with `invalid_argument`, so a retry replays for an hour
+  at most. The id is checked whether or not quota is on, so a client can start
+  sending it before the switch is turned on.
+- **The front end answers a quota refusal with 402 and a retry time.** `POST
+  /api/urls` no longer turns every refusal into a 400. A customer at its
+  ceiling gets 402 with `Retry-After` set to the time the counter starts again
+  (an HTTP date) and the same time in the JSON body as `resetsAt`; counters that
+  cannot be reached get 503; a `resource_exhausted` that did not come from the
+  quota block gets 429. Every other refusal stays 400 with the service's
+  message.
+- **A NetworkPolicy so only the release's own callers reach `urls`.** With
+  `networkPolicy.urls.enabled: true` the chart renders a NetworkPolicy that
+  admits ingress to `urls` on its two serving ports (8080 and `tls.port`) from
+  this release's own `web` and `stat`, from the prober when `prober.enabled`,
+  and from the peers listed in `networkPolicy.urls.extraFrom` (the network
+  counterpart of `tls.peers.urls`; name an outside caller such as the
+  integration suite there). Egress and the probes port are untouched. It is
+  OFF by default, and a NetworkPolicy adds to the policies already selecting
+  the pod rather than removing what they admit.
+- **Lane recipes for the integration suite.** `just up`, `down`, `status`,
+  `url`, `logs`, `sleep`, `wake` and `reset` bring up and run a lane, one per
+  person or CI run (`emp-<slug>` or `ci-<run id>`), with its own releases,
+  database and host; the suite itself is `just e2e-test`. The old
+  `e2e-install`, `e2e-uninstall` and `e2e` recipes stay for one release.
+  `docs/integration-testing.md` describes the lanes.
+
+### Changed
+
+- **The chart renders a read-only root file system and no API token for every
+  component.** The `service-lib` dependency moves to 1.59.0 (and
+  `truvity/policy` to v1.59.0), whose rendering sets `readOnlyRootFilesystem`
+  on every container and `automountServiceAccountToken: false` on every pod.
+  No component writes outside its own volumes. The loaders' schemas
+  (`schemas/`, `python/`, `ts/`) are regenerated at the same release.
+- **The integration suite's holds and waits are more robust.** A sleeping
+  lane is held against the platform's TTL sweep, a foreign hold is given back
+  after ours extended it, half-finished releases of an interrupted run are
+  repaired before the next `up`, uninstalls and rollouts use `helm` 4's legacy
+  wait and plain `get` polling so the suite's role needs no watch permission,
+  and a stale `ProgressDeadlineExceeded` no longer fails a rollout.
+- **Dependencies.** `golang.org/x/net` is v0.64.0, `truvity/cnpg/v2` is
+  v2.44.0, the non-major Go, Python and web updates, the lock
+  file maintenance and the devbox packages are current, and the devbox
+  `sluisctl` is 1.89.0. This also releases the dependency updates the pending
+  v1.58.1 heading would have carried.
+
+### Fixed
+
+- **`golang.org/x/net` v0.64.0 for GO-2026-7051.** The vulnerable version is
+  gone from the build.
+- **`stat` starts on a read-only root file system.** Its embedded web server
+  creates a temporary directory under `/tmp` at start-up, so the chart gives
+  `stat` a small writable `/tmp` (an `emptyDir` of 64Mi) while the root stays
+  read-only.
+
 ## v1.58.0
 
 ### Fixed
