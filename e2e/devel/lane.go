@@ -23,7 +23,10 @@ import (
 // <cluster>-<component>-<lane>-grants and must fit a 63-byte label. With c
 // the component's length and l the lane's, that name is 2c+2l+19 bytes, so
 // c+l <= 22: the product's full name (c=13) leaves 9 bytes for the lane,
-// less than a CI lane (14); `us` (c=2) leaves 20. It is a documented
+// less than a CI lane (14); `us` (c=2) leaves 20. The lane has a second
+// database release, for the quota counters, whose component is `atoom` (c=5):
+// its grants Job is 3 bytes longer, which is the bound that decides (a lane of
+// 18 bytes at most). It is a documented
 // exception to the platform's database naming (url_shortener_<lane>), see
 // docs/integration-testing.md. When the lanes move to the shared test
 // cluster, whose name is not per lane, the budget is no longer this one and
@@ -32,6 +35,10 @@ import (
 const (
 	// Component is the product's short token in every name of a lane.
 	Component = "us"
+
+	// AtoomComponent is the slot component of the second database release: the
+	// database of the quota counters, atoom_<lane>, with its own roles.
+	AtoomComponent = "atoom"
 
 	// LedgerDomain prefixes gemaal's ledger labels (gemaal pkg/harness).
 	LedgerDomain = "gemaal.io"
@@ -75,17 +82,24 @@ type Names struct {
 	Component string
 	Lane      string
 
-	// Release is the application release, <component>-<lane>; Infra and DB
-	// are its companions <release>-infra and <release>-db.
+	// Release is the application release, <component>-<lane>; Infra, DB and
+	// AtoomDB are its companions <release>-infra, <release>-db and
+	// <release>-atoom-db (the database release of the quota counters).
 	Release string
 	Infra   string
 	DB      string
+	AtoomDB string
 
 	// Cluster is the database Cluster the infra chart renders, <infra>-pg.
 	Cluster string
 
 	// Database is the slot's database, <component>_<lane> with "-" as "_".
 	Database string
+
+	// AtoomDatabase is the second slot's database, the one that holds the
+	// quota counters: atoom_<lane> with "-" as "_". Its roles are
+	// <AtoomDatabase>_owner and <AtoomDatabase>_app.
+	AtoomDatabase string
 
 	// HostLabel is the one label under the installs wildcard.
 	HostLabel string
@@ -96,6 +110,10 @@ type Names struct {
 	// GrantsJob is the name of the database release's grants Job, the longest
 	// name derived from the lane and the one that bounds it.
 	GrantsJob string
+
+	// AtoomGrantsJob is the same for the second database release; with the
+	// component `atoom` it is the longer of the two, so it bounds the lane.
+	AtoomGrantsJob string
 }
 
 // NewNames derives the names of a lane and refuses a pair whose derived
@@ -116,11 +134,14 @@ func NewNames(component, lane string) (Names, error) {
 	n.Release = component + "-" + lane
 	n.Infra = n.Release + "-infra"
 	n.DB = n.Release + "-db"
+	n.AtoomDB = n.Release + "-" + AtoomComponent + "-db"
 	n.Cluster = n.Infra + "-pg"
 	n.Database = strings.ReplaceAll(component+"_"+lane, "-", "_")
 	n.HostLabel = n.Release
 	n.ExecutionID = lane
+	n.AtoomDatabase = strings.ReplaceAll(AtoomComponent+"_"+lane, "-", "_")
 	n.GrantsJob = n.Cluster + "-" + component + "-" + lane + "-grants"
+	n.AtoomGrantsJob = n.Cluster + "-" + AtoomComponent + "-" + lane + "-grants"
 
 	for _, b := range []struct {
 		what  string
@@ -130,8 +151,11 @@ func NewNames(component, lane string) (Names, error) {
 		{"installName (the release)", n.Release, maxInstallName},
 		{"infra release", n.Infra, maxHelmRelease},
 		{"database release", n.DB, maxHelmRelease},
+		{"counters' database release", n.AtoomDB, maxHelmRelease},
 		{"database grants Job", n.GrantsJob, maxLabel},
+		{"counters' database grants Job", n.AtoomGrantsJob, maxLabel},
 		{"database owner role", n.Database + "_owner", maxLabel},
+		{"counters' database owner role", n.AtoomDatabase + "_owner", maxLabel},
 		{"host label", n.HostLabel, maxLabel},
 		{"execution id", n.ExecutionID, maxLabel},
 	} {
@@ -158,6 +182,13 @@ func refuseCollidingLane(lane string) error {
 		}
 	}
 
+	// <release>-atoom-db is the counters' database release of the lane
+	// without the suffix, and the database release (<release>-db) of the lane
+	// that has it.
+	if strings.HasSuffix(lane, "-"+AtoomComponent) {
+		return fmt.Errorf("lane %q must not end in -%s: its database release would be the counters' database release of the lane without it; use another lane (E2E_LANE)", lane, AtoomComponent)
+	}
+
 	segments := strings.Split(lane, "-")
 
 	for _, segment := range segments[1:] {
@@ -180,9 +211,9 @@ func (n Names) Ledger(ttl string) []string {
 	return pairs
 }
 
-// Selector selects every object the lane's three releases made.
+// Selector selects every object the lane's four releases made.
 func (n Names) Selector() string {
-	return "app.kubernetes.io/instance in (" + n.Release + "," + n.DB + "," + n.Infra + ")"
+	return "app.kubernetes.io/instance in (" + n.Release + "," + n.DB + "," + n.AtoomDB + "," + n.Infra + ")"
 }
 
 // Lane is where an install lives: its name and its namespace.

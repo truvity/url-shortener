@@ -104,6 +104,12 @@ type Config struct {
 	// LegacyWait makes the upgrades wait with `--wait=legacy`; set by Install
 	// and Reset on helm 4 or newer, CI included (see WantsLegacyWait).
 	LegacyWait bool
+	// QuotaMode is how far the lane's `urls` goes with quota: off (the
+	// default), admin or on (E2E_QUOTA_MODE). Off, nothing of the counters'
+	// database is opened by the service, though its release is installed and
+	// the migration makes its schema. Admin and on count against the lane's
+	// OWN customer (see AppSet), never the installation's.
+	QuotaMode string
 	// SleepHold is how long `sleep` holds the lane against the platform's
 	// TTL sweep (E2E_SLEEP_HOLD, default 7d); WakeHold is the grace `wake`
 	// leaves a woken lane (E2E_WAKE_HOLD, default 14h). See Sleep.
@@ -149,6 +155,12 @@ func fromEnv(ctx context.Context, env func(string) string, whoami func(context.C
 		if len(missing) > 0 {
 			return Config{}, fmt.Errorf("not set: %s (repository variables in the workflow; see .github/workflows/integration.yaml)", strings.Join(missing, ", "))
 		}
+	}
+
+	switch c.QuotaMode = strings.TrimSpace(env("E2E_QUOTA_MODE")); c.QuotaMode {
+	case "", "off", "admin", "on":
+	default:
+		return Config{}, fmt.Errorf("E2E_QUOTA_MODE %q is not one of off, admin, on", c.QuotaMode)
 	}
 
 	if c.TTL != "" {
@@ -241,6 +253,39 @@ func (c Config) ServerCASecret() string { return c.Cluster() + "-ca" }
 // which the infra release renders with postgres.clientCA.
 func (c Config) ClientIssuer() string { return c.Cluster() + "-client" }
 
+// AtoomDBRelease is the install's second database release, the one that makes
+// the counters' database.
+func (c Config) AtoomDBRelease() string { return c.Names.AtoomDB }
+
+// AtoomDatabaseName is the second slot's database, atoom_<lane> with "-" as "_".
+func (c Config) AtoomDatabaseName() string { return c.Names.AtoomDatabase }
+
+// AtoomRoleSecret is a role's (owner or app) client certificate Secret of the
+// second slot, named by the same rule as the first's (RoleSecret).
+func (c Config) AtoomRoleSecret(role string) string {
+	return c.Cluster() + "-role-" + AtoomComponent + "-" + c.Names.Lane + "-" + role
+}
+
+// AtoomDBSet is the values of the second database release: the same Cluster
+// as the first, another slot (component atoom, the lane's own), so the
+// counters have a database, an owner and an app role of their own. The app
+// role's connection limit is the counters' pool (4) at one replica, with room
+// for the migration.
+func (c Config) AtoomDBSet() []string {
+	return []string{
+		"clusterName=" + c.Cluster(),
+		"slot.component=" + AtoomComponent,
+		"slot.lane=" + c.Names.Lane,
+		"slot.appConnectionLimit=8",
+		"reclaimPolicy=delete",
+		"clientCertificateIssuerRef.name=" + c.ClientIssuer(),
+		"clientCertificateIssuerRef.kind=Issuer",
+		"clientCertificateIssuerRef.group=cert-manager.io",
+		"grants.enabled=true",
+		"grants.serverCASecret=" + c.ServerCASecret(),
+	}
+}
+
 // DBSet is the values of the install's database release. The app role's
 // connection limit is the two services' pools (redirect 10, urls 20) at one
 // replica each (truvity/arch D-1757).
@@ -318,6 +363,16 @@ func (c Config) AppSet() []string {
 		"postgres.appSecret=" + c.RoleSecret("app"),
 		"postgres.serverCASecret=" + c.ServerCASecret(),
 
+		// The counters' database, in the shape the platform delivers it
+		// (postgres.extraDatabases.<name>, the same keys as above): the
+		// migration Job makes the schema of the quota counters in it as its
+		// owner, and `urls` opens it as its app role once quota is on.
+		"postgres.extraDatabases.atoom.host=" + c.DatabaseHost(),
+		"postgres.extraDatabases.atoom.database=" + c.AtoomDatabaseName(),
+		"postgres.extraDatabases.atoom.ownerSecret=" + c.AtoomRoleSecret("owner"),
+		"postgres.extraDatabases.atoom.appSecret=" + c.AtoomRoleSecret("app"),
+		"postgres.extraDatabases.atoom.serverCASecret=" + c.ServerCASecret(),
+
 		// The broker, authenticating with a ServiceAccount token.
 		"events.url=nats://nats.nats.svc:4222",
 		"events.auth.audience=" + NATSAudience,
@@ -342,6 +397,13 @@ func (c Config) AppSet() []string {
 		"route.parentRef.group=gateway.networking.k8s.io",
 		"route.parentRef.kind=ListenerSet",
 		"route.parentRef.namespace=" + ParentNamespace,
+	}
+
+	// Quota, when the lane asks for it: the lane counts against its OWN
+	// customer (its name), so two lanes and the installation's `internal`
+	// never share a counter.
+	if c.QuotaMode != "" && c.QuotaMode != "off" {
+		set = append(set, "quota.mode="+c.QuotaMode, "quota.customer="+c.Lane)
 	}
 
 	return set

@@ -121,12 +121,17 @@ func TestTestFailsClearlyWithoutAnInstall(t *testing.T) {
 		t.Errorf("no releases: %v", err)
 	}
 
-	all := []devel.Listed{{Name: n.Infra, Status: "deployed"}, {Name: n.DB, Status: "deployed"}, {Name: n.Release, Status: "failed"}}
+	all := []devel.Listed{{Name: n.Infra, Status: "deployed"}, {Name: n.DB, Status: "deployed"}, {Name: n.AtoomDB, Status: "deployed"}, {Name: n.Release, Status: "failed"}}
 	if err := devel.CheckInstalled(all, n, "emp-jsmit", false); err == nil || !strings.Contains(err.Error(), n.Release+" is failed") {
 		t.Errorf("a failed release: %v", err)
 	}
 
-	all[2].Status = "deployed"
+	// A lane installed before the counters' database existed has no release for it.
+	if err := devel.CheckInstalled(append([]devel.Listed{}, all[0], all[1], devel.Listed{Name: n.Release, Status: "deployed"}), n, "emp-jsmit", false); err == nil || !strings.Contains(err.Error(), n.AtoomDB+" is not installed") {
+		t.Errorf("no counters' database release: %v", err)
+	}
+
+	all[3].Status = "deployed"
 
 	if err := devel.CheckInstalled(all, n, "emp-jsmit", false); err != nil {
 		t.Errorf("a working install: %v", err)
@@ -193,6 +198,18 @@ func TestFromEnvResolvesTheLane(t *testing.T) {
 	env["E2E_TTL"] = "soon"
 	if _, err := devel.FromEnvIn(t.Context(), envOf(env), noCluster, true); err == nil {
 		t.Error("a ttl that is not a duration was accepted")
+	}
+
+	delete(env, "E2E_TTL")
+
+	env["E2E_QUOTA_MODE"] = "sometimes"
+	if _, err := devel.FromEnvIn(t.Context(), envOf(env), noCluster, true); err == nil {
+		t.Error("a quota mode that is not off, admin or on was accepted")
+	}
+
+	env["E2E_QUOTA_MODE"] = "on"
+	if c, err := devel.FromEnvIn(t.Context(), envOf(env), noCluster, true); err != nil || c.QuotaMode != "on" {
+		t.Errorf("quota mode on: %+v %v", c, err)
 	}
 
 	// The lane-only verbs need no estate particulars.

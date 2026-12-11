@@ -24,11 +24,15 @@ func TestNamesAreCarvedInStone(t *testing.T) {
 				Release:     "us-ci-48048265300",
 				Infra:       "us-ci-48048265300-infra",
 				DB:          "us-ci-48048265300-db",
+				AtoomDB:     "us-ci-48048265300-atoom-db",
 				Cluster:     "us-ci-48048265300-infra-pg",
 				Database:    "us_ci_48048265300",
 				HostLabel:   "us-ci-48048265300",
 				ExecutionID: "ci-48048265300",
 				GrantsJob:   "us-ci-48048265300-infra-pg-us-ci-48048265300-grants",
+
+				AtoomDatabase:  "atoom_ci_48048265300",
+				AtoomGrantsJob: "us-ci-48048265300-infra-pg-atoom-ci-48048265300-grants",
 			},
 		},
 		{
@@ -38,11 +42,15 @@ func TestNamesAreCarvedInStone(t *testing.T) {
 				Release:     "us-emp-jsmit",
 				Infra:       "us-emp-jsmit-infra",
 				DB:          "us-emp-jsmit-db",
+				AtoomDB:     "us-emp-jsmit-atoom-db",
 				Cluster:     "us-emp-jsmit-infra-pg",
 				Database:    "us_emp_jsmit",
 				HostLabel:   "us-emp-jsmit",
 				ExecutionID: "emp-jsmit",
 				GrantsJob:   "us-emp-jsmit-infra-pg-us-emp-jsmit-grants",
+
+				AtoomDatabase:  "atoom_emp_jsmit",
+				AtoomGrantsJob: "us-emp-jsmit-infra-pg-atoom-emp-jsmit-grants",
 			},
 		},
 	} {
@@ -72,7 +80,7 @@ func TestTheLedgerNamesTheLane(t *testing.T) {
 	}
 }
 
-// All three releases are stamped, and the stamp is helm's own --labels (on the
+// All four releases are stamped, and the stamp is helm's own --labels (on the
 // release Secret), which is what gemaal reads back.
 func TestEveryReleaseIsStampedWithTheLedger(t *testing.T) {
 	c := config()
@@ -81,6 +89,7 @@ func TestEveryReleaseIsStampedWithTheLedger(t *testing.T) {
 	for _, args := range [][]string{
 		devel.HelmArgs(c, c.InfraRelease(), "infra.tgz", "", c.InfraSet()),
 		devel.HelmArgs(c, c.DBRelease(), devel.CNPGDatabaseChart, devel.CNPGDatabaseVersion, c.DBSet()),
+		devel.HelmArgs(c, c.AtoomDBRelease(), devel.CNPGDatabaseChart, devel.CNPGDatabaseVersion, c.AtoomDBSet()),
 		devel.HelmArgs(c, c.Release, "app.tgz", "", c.AppSet()),
 	} {
 		joined := " " + strings.Join(args, " ") + " "
@@ -98,7 +107,9 @@ func TestEveryReleaseIsStampedWithTheLedger(t *testing.T) {
 // Job <cluster>-<component>-<lane>-grants, whose pods carry it as a label:
 // over 63 bytes and the install fails. With the product's full name as the
 // component the CI lane overruns it; with the short token the lane of any
-// run id fits, and what does not fit is refused instead of cut.
+// run id fits, and what does not fit is refused instead of cut. The counters'
+// database release has a grants Job of its own, three bytes longer (its
+// component is atoom), and it is the one that bounds the lane.
 func TestTheGrantsJobFitsAKubernetesLabel(t *testing.T) {
 	if _, err := devel.NewNames("url-shortener", "ci-48048265300"); err == nil || !strings.Contains(err.Error(), "grants Job") {
 		t.Fatalf("the product's full name as the component was accepted for a CI lane: %v", err)
@@ -107,38 +118,42 @@ func TestTheGrantsJobFitsAKubernetesLabel(t *testing.T) {
 	for _, lane := range []string{
 		"ci-48048265300",
 		"ci-" + strings.Repeat("9", 12), // a run id one digit longer than today's
-		"emp-" + strings.Repeat("s", 16),
+		"emp-" + strings.Repeat("s", 14),
 	} {
 		n, err := devel.NewNames(devel.Component, lane)
 		if err != nil {
 			t.Fatalf("%s: %v", lane, err)
 		}
 
-		if len(n.GrantsJob) > 63 {
-			t.Errorf("%s: grants Job %q is %d bytes", lane, n.GrantsJob, len(n.GrantsJob))
+		for _, job := range []string{n.GrantsJob, n.AtoomGrantsJob} {
+			if len(job) > 63 {
+				t.Errorf("%s: grants Job %q is %d bytes", lane, job, len(job))
+			}
 		}
 
 		for what, v := range map[string]string{
-			"release":  n.Release,
-			"infra":    n.Infra,
-			"db":       n.DB,
-			"cluster":  n.Cluster,
-			"owner":    n.Database + "_owner",
-			"hostname": n.HostLabel,
-			"ledger":   n.ExecutionID,
+			"release":     n.Release,
+			"infra":       n.Infra,
+			"db":          n.DB,
+			"atoom db":    n.AtoomDB,
+			"cluster":     n.Cluster,
+			"owner":       n.Database + "_owner",
+			"atoom owner": n.AtoomDatabase + "_owner",
+			"hostname":    n.HostLabel,
+			"ledger":      n.ExecutionID,
 		} {
 			if len(v) > 63 {
 				t.Errorf("%s: %s %q is %d bytes", lane, what, v, len(v))
 			}
 		}
 
-		if len(n.Release) > 40 || len(n.Infra) > 53 || len(n.DB) > 53 {
+		if len(n.Release) > 40 || len(n.Infra) > 53 || len(n.DB) > 53 || len(n.AtoomDB) > 53 {
 			t.Errorf("%s: over the release bounds (installName 40, Helm 53): %q %q %q", lane, n.Release, n.Infra, n.DB)
 		}
 	}
 
-	if _, err := devel.NewNames(devel.Component, "emp-"+strings.Repeat("s", 17)); err == nil {
-		t.Error("a lane whose grants Job is over 63 bytes was accepted")
+	if _, err := devel.NewNames(devel.Component, "emp-"+strings.Repeat("s", 15)); err == nil || !strings.Contains(err.Error(), "grants Job") {
+		t.Errorf("a lane whose counters' grants Job is over 63 bytes was accepted: %v", err)
 	}
 }
 
@@ -166,6 +181,16 @@ func TestALaneThatCollidesWithACompanionReleaseIsRefused(t *testing.T) {
 		if _, err := devel.NewNames(devel.Component, lane); err == nil {
 			t.Errorf("lane %q was accepted: its application release is %q, another lane's companion", lane, companion)
 		}
+	}
+
+	// The counters' database release of emp-js is us-emp-js-atoom-db, which is
+	// the database release of the lane emp-js-atoom.
+	if short.AtoomDB != devel.Component+"-emp-js-atoom-db" {
+		t.Fatalf("the premise: the counters' database release is %q", short.AtoomDB)
+	}
+
+	if _, err := devel.NewNames(devel.Component, "emp-js-atoom"); err == nil {
+		t.Error("lane emp-js-atoom was accepted: its database release is another lane's counters' database release")
 	}
 
 	for _, lane := range []string{"ci-1-db", "ci-1-infra", "emp-x-emp-y", "emp-x-ci-5", "emp-ci", "ci-1-emp-2"} {
