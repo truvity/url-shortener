@@ -144,6 +144,20 @@
           "type": "string",
           "description": "The shared cluster: the Secret of the server CA, key ca.crt. Not read by this chart."
         },
+        "extraDatabases": {
+          "type": "object",
+          "description": "The product's further databases on the shared cluster, by name, as the platform delivers them (the same five keys as the interface above, handed on as given). Not read by this chart and nothing is rendered for it: the databases and their roles belong to the platform's database release, and the application chart reads them.",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "host": { "type": "string" },
+              "database": { "type": "string" },
+              "ownerSecret": { "type": "string" },
+              "appSecret": { "type": "string" },
+              "serverCASecret": { "type": "string" }
+            }
+          }
+        },
         "clientCA": {
           "type": "boolean",
           "description": "A TEST install only (exception ci-own-cnpg-cluster, until test-pg): this chart's own Cluster verifies its clients against a CA of its own and admits client certificates only, so the run's database release (cnpg-database, slot mode) issues the roles' certificates from the namespaced Issuer <release>-pg-client. The Cluster declares no managed role and its initdb database is a placeholder (arch D-1773)."

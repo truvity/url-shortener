@@ -1,0 +1,19 @@
+# THE devel shape today: quota mode off, and the platform has not made the
+# additional database, so there is no `postgres.extraDatabases.atoom`. The
+# golden beside this holds NOTHING of the second database: no Secret mounted
+# (a missing one would block the pod), no connection block in any pod, no
+# `counters` in the migration's configuration. The test of the same name says
+# so beyond the golden.
+postgres:
+  host: primary-pg-rw.example
+  database: url_shortener_primary
+  ownerSecret: primary-pg-role-url-shortener-primary-owner
+  appSecret: primary-pg-role-url-shortener-primary-app
+  serverCASecret: primary-pg-server-ca
+events:
+  url: nats://nats:4222
+archive:
+  bucket:
+    name: archive
+quota:
+  mode: "off"

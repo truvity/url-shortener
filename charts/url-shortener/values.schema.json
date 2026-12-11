@@ -247,6 +247,35 @@
         "serverCASecret": {
           "type": "string",
           "description": "The Secret of the shared cluster's server CA, key ca.crt."
+        },
+        "extraDatabases": {
+          "type": "object",
+          "description": "The product's further databases on the shared cluster, by name, as the platform hands them (the same five keys as the release's own interface). READ: only `atoom`, the database that holds the quota counters (roles <database>_owner and <database>_app, client certificates, no password). It is read by the migration Job (as the owner, whenever the key is present) and by `urls` (as the app role, only while quota.mode is admin or on). Absent, nothing of a second database is rendered: no mount, no variable, no migration step. Any other name is accepted and NOT read.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "host": { "type": "string", "minLength": 1, "description": "The read-write Service of the cluster that holds this database." },
+              "database": { "type": "string", "minLength": 1, "description": "The additional database, for the counters `atoom_primary`." },
+              "ownerSecret": { "type": "string", "minLength": 1, "description": "The owner role's client certificate Secret, mounted by the migration Job only." },
+              "appSecret": { "type": "string", "minLength": 1, "description": "The app role's client certificate Secret, mounted by `urls` only." },
+              "serverCASecret": { "type": "string", "minLength": 1, "description": "The Secret of the server CA, key ca.crt. Optional: the release's own postgres.serverCASecret applies when it is left out." }
+            }
+          },
+          "properties": {
+            "atoom": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["host", "database", "ownerSecret", "appSecret"],
+              "properties": {
+                "host": { "type": "string", "minLength": 1 },
+                "database": { "type": "string", "minLength": 1 },
+                "ownerSecret": { "type": "string", "minLength": 1 },
+                "appSecret": { "type": "string", "minLength": 1 },
+                "serverCASecret": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
         }
       }
     },
@@ -485,7 +514,7 @@
     "quota": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Admission of link creation by truvity/quota, in the `urls` component. Off by default; `admin` opens the counters in the service's own PostgreSQL and counts nothing; `on` counts and refuses at the ceiling.",
+      "description": "Admission of link creation by truvity/quota, in the `urls` component. Off by default, and then nothing is opened or mounted; `admin` opens the counters, in the additional database `postgres.extraDatabases.atoom`, and counts nothing; `on` counts and refuses at the ceiling. `admin` and `on` refuse to render without that database.",
       "properties": {
         "mode": {
           "enum": ["off", "admin", "on"]

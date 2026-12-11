@@ -1,0 +1,23 @@
+# The additional database exists and quota is still off: the migration Job
+# connects to it as its owner and makes the schema (it is the migration's, and
+# the mode does not gate it), and the service still opens nothing: `urls`
+# carries no connection block and mounts no Secret of the second database.
+postgres:
+  host: primary-pg-rw.example
+  database: url_shortener_primary
+  ownerSecret: primary-pg-role-url-shortener-primary-owner
+  appSecret: primary-pg-role-url-shortener-primary-app
+  serverCASecret: primary-pg-server-ca
+  extraDatabases:
+    atoom:
+      host: primary-pg-rw.example
+      database: atoom_primary
+      ownerSecret: primary-pg-role-atoom-primary-owner
+      appSecret: primary-pg-role-atoom-primary-app
+events:
+  url: nats://nats:4222
+archive:
+  bucket:
+    name: archive
+quota:
+  mode: "off"

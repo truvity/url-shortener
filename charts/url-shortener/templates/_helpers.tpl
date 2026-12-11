@@ -166,6 +166,134 @@ shared cluster, the role's client certificate; otherwise the role's password
 {{- end -}}
 
 {{/*
+atoomDatabase: the ADDITIONAL database of the release's cluster, the one that
+holds the quota counters, as the platform hands it under
+`postgres.extraDatabases.atoom`: host, database, ownerSecret, appSecret and an
+optional serverCASecret (the same keys as the release's own explicit interface).
+Renders its JSON, or NOTHING when the key is absent. That presence is the one
+fact every use of the second database is gated on: no mount, no environment, no
+migration step exists in a release that does not have the key.
+
+Its connection is its own: host, database, certificate Secrets, and a server CA
+that is the entry's own or, left out, the release's postgres.serverCASecret.
+*/}}
+{{- define "url-shortener.atoomDatabase" -}}
+{{- $e := dig "extraDatabases" "atoom" dict (.Values.postgres | default dict) -}}
+{{- if $e -}}{{- toJson $e -}}{{- end -}}
+{{- end -}}
+
+{{/*
+quotaMode: off, admin or on. Absent is off.
+*/}}
+{{- define "url-shortener.quotaMode" -}}
+{{- (.Values.quota | default dict).mode | default "off" -}}
+{{- end -}}
+
+{{/*
+atoomCounters: the ADDITIONAL database, for the component that COUNTS (`urls`),
+and only while quota.mode is admin or on. Renders its JSON, or nothing: with the
+mode off the service opens no second database and is handed no part of one.
+With the mode on and no database the render is refused, because the service
+would refuse to start and a render is the cheaper place to say so.
+*/}}
+{{- define "url-shortener.atoomCounters" -}}
+{{- $mode := include "url-shortener.quotaMode" . -}}
+{{- if ne $mode "off" -}}
+{{- $a := include "url-shortener.atoomDatabase" . -}}
+{{- if not $a -}}
+{{- fail (printf "quota.mode %q needs the counters' database: postgres.extraDatabases.atoom is not set. Set it (the platform hands it), or leave quota.mode off" $mode) -}}
+{{- end -}}
+{{- $a -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+atoomClientMountPath and atoomCAMountPath: where the additional database's
+client certificate and server CA are mounted, as DIRECTORIES (never a subPath),
+beside and never over the main database's.
+*/}}
+{{- define "url-shortener.atoomClientMountPath" -}}
+/etc/url-shortener-atoom-pg-client
+{{- end -}}
+
+{{- define "url-shortener.atoomCAMountPath" -}}
+/etc/url-shortener-atoom-pg-ca
+{{- end -}}
+
+{{/*
+atoomDBEnv: the libpq environment of the additional database, with every name
+prefixed ATOOM_ (the binary reads them with that prefix, so the second
+connection is built by the same client as the first, and has the same
+refusals). Parts, never a URL; verify-full; a client certificate and no
+password. The roles are <database>_owner and <database>_app, the database
+release's slot names, as for the main database.
+
+Takes (dict "root" $ "component" <name> "owner" bool).
+*/}}
+{{- define "url-shortener.atoomDBEnv" -}}
+{{- $a := include "url-shortener.atoomDatabase" .root | fromJson -}}
+{{- $db := required "postgres.extraDatabases.atoom.database is the additional database" $a.database -}}
+- name: ATOOM_PGHOST
+  value: {{ required "postgres.extraDatabases.atoom.host is the additional database's read-write Service" $a.host | quote }}
+- name: ATOOM_PGPORT
+  value: "5432"
+- name: ATOOM_PGDATABASE
+  value: {{ $db | quote }}
+- name: ATOOM_PGUSER
+  value: {{ printf "%s_%s" $db (ternary "owner" "app" (eq .owner true)) | quote }}
+- name: ATOOM_PGSSLMODE
+  value: verify-full
+- name: ATOOM_PGSSLROOTCERT
+  value: {{ include "url-shortener.atoomCAMountPath" .root }}/ca.crt
+- name: ATOOM_PGSSLCERT
+  value: {{ include "url-shortener.atoomClientMountPath" .root }}/tls.crt
+- name: ATOOM_PGSSLKEY
+  value: {{ include "url-shortener.atoomClientMountPath" .root }}/tls.key
+- name: ATOOM_PGAPPNAME
+  value: {{ printf "%s-%s-atoom" (include "url-shortener.name" .root) .component | quote }}
+{{- end -}}
+
+{{/*
+atoomDBVolumes and atoomDBMounts: the additional database's server CA and the
+role's client certificate. The server CA is the entry's own serverCASecret, or
+the release's. The owner's certificate is mounted by the migration Job alone,
+the app's by `urls` alone.
+
+Takes (dict "root" $ "owner" bool).
+*/}}
+{{- define "url-shortener.atoomDBVolumes" -}}
+{{- $a := include "url-shortener.atoomDatabase" .root | fromJson -}}
+{{- $ca := $a.serverCASecret -}}
+{{- if not $ca -}}
+{{- $ca = required "postgres.serverCASecret (or postgres.extraDatabases.atoom.serverCASecret) is the Secret of the server CA of the additional database" (dig "serverCASecret" "" (.root.Values.postgres | default dict)) -}}
+{{- end }}
+- name: atoom-database-ca
+  secret:
+    secretName: {{ $ca }}
+    items:
+      - key: ca.crt
+        path: ca.crt
+- name: atoom-database-client
+  secret:
+    secretName: {{ if eq .owner true }}{{ required "postgres.extraDatabases.atoom.ownerSecret is the owner role's client certificate Secret" $a.ownerSecret }}{{ else }}{{ required "postgres.extraDatabases.atoom.appSecret is the app role's client certificate Secret" $a.appSecret }}{{ end }}
+    defaultMode: 0440
+    items:
+      - key: tls.crt
+        path: tls.crt
+      - key: tls.key
+        path: tls.key
+{{- end -}}
+
+{{- define "url-shortener.atoomDBMounts" -}}
+- name: atoom-database-ca
+  mountPath: {{ include "url-shortener.atoomCAMountPath" . }}
+  readOnly: true
+- name: atoom-database-client
+  mountPath: {{ include "url-shortener.atoomClientMountPath" . }}
+  readOnly: true
+{{- end -}}
+
+{{/*
 dbTLSMode: verify-full, always. The client library refuses anything weaker,
 so a chart that could still render `require` would render a Deployment that
 cannot start. `require` is refused here with the reason, and the root the

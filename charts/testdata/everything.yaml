@@ -10,6 +10,17 @@ installName: example-install
 
 availability: high
 
+# The additional database that holds the quota counters, as the platform
+# hands it (quota.mode on needs it).
+postgres:
+  extraDatabases:
+    atoom:
+      host: pg-atoom-rw
+      database: atoom_primary
+      ownerSecret: atoom-owner-cert
+      appSecret: atoom-app-cert
+      serverCASecret: atoom-server-ca
+
 database:
   host: pg-rw
   name: shortener
