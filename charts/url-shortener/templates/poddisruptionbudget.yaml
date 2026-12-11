@@ -8,15 +8,24 @@ at once while the deployment sits idle and healthy — that is what a budget
 is for, and it is why the two settings are not redundant.
 
 Rendered when `availability` is `high` (delivery interface step 14), or when
-`disruption.enabled` says so; `single` renders none, because a budget on one
-replica can only wedge the drain.
+`disruption.enabled` says so. One budget per component, each selecting that
+component's pods alone, for every component that runs TWO OR MORE replicas:
+`urls`, `web` and `log` as much as `redirect` and `stat`, because a drain that
+evicts both replicas of any of them takes that component down while every
+other one sits healthy. The list is the one the replicas are sized from
+("url-shortener.componentNames"), and the count is the one the Deployment
+gets ("url-shortener.replicas"), so an explicit `replicas.<component>` of 1
+(or 0) drops that component's budget with its second replica. A budget on one
+replica can only wedge the drain, so a component at one replica, the prober
+included, never gets one, and `single` renders none.
 
 `maxUnavailable: 1` rather than `0`: a budget that permits no disruption at
 all does not protect a service, it wedges the drain of the node underneath it
 and the service goes down anyway, later and less predictably.
 */}}
 {{- if include "url-shortener.disruptionOn" . }}
-{{- range $component := list "redirect" "stat" }}
+{{- range $component := include "url-shortener.componentNames" . | fromJsonArray }}
+{{- if ge (int (include "url-shortener.replicas" (dict "root" $ "component" $component))) 2 }}
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -30,6 +39,7 @@ spec:
       app.kubernetes.io/instance: {{ $.Release.Name }}
       app.kubernetes.io/component: {{ $component }}
 ---
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

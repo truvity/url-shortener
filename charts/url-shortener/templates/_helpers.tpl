@@ -727,6 +727,45 @@ otherwise `availability` decides (single: one, high: two). Takes
 {{- end -}}
 
 {{/*
+The five long-running components, as a JSON list. ONE list for what the chart
+renders as a component (templates/components.yaml, "url-shortener.components")
+and for what a PodDisruptionBudget covers (templates/poddisruptionbudget.yaml),
+so a component added here is sized, budgeted and spread together. The prober is
+not one: it is a single replica by construction (templates/prober.yaml).
+*/}}
+{{- define "url-shortener.componentNames" -}}
+{{- toJson (list "redirect" "urls" "web" "stat" "log") -}}
+{{- end -}}
+
+{{/*
+A component's Deployment, as service-lib renders it, plus a spread over
+availability zones when the component runs more than one replica under
+`availability: high`.
+
+service-lib already spreads every Deployment over `kubernetes.io/hostname`
+(`ScheduleAnyway`, so scheduling cannot wedge); it has no zone constraint and
+no value to ask for one. This inserts the zone constraint beside the hostname
+one, with the same skew, the same `ScheduleAnyway` and the same selector, and
+leaves the output of every other case byte for byte as the library renders it.
+The insertion point is the library's own text: when a library version changes
+it, the render fails here and says so, rather than quietly dropping the zone
+constraint. Takes the service-lib spec (dict "context" "name" "platform"
+"config"), and the root as "root".
+*/}}
+{{- define "url-shortener.deployment" -}}
+{{- $out := include "service-lib.deployment" .spec -}}
+{{- if and (eq (include "url-shortener.availability" .root) "high") (ge (int .spec.platform.replicas) 2) -}}
+{{- $host := "        - maxSkew: 1\n          topologyKey: kubernetes.io/hostname\n" -}}
+{{- if not (contains $host $out) -}}
+{{- fail "service-lib no longer renders the hostname topology spread this chart adds the zone spread beside: update \"url-shortener.deployment\"" -}}
+{{- end -}}
+{{- $zone := printf "        - maxSkew: 1\n          topologyKey: topology.kubernetes.io/zone\n          whenUnsatisfiable: ScheduleAnyway\n          labelSelector:\n            matchLabels:%s\n" (include "service-lib.selectorLabels" .spec | nindent 14) -}}
+{{- $out = replace $host (print $zone $host) $out -}}
+{{- end -}}
+{{- $out -}}
+{{- end -}}
+
+{{/*
 Whether the PodDisruptionBudgets render: an explicit `disruption.enabled` wins,
 and otherwise `availability: high` does. A budget on a single replica would
 only wedge the drain of its node, so `single` renders none.

@@ -36,12 +36,12 @@ The migration's file is NOT here — it is in migrate-config.yaml, as part of th
 hook. See that file for why.
 */}}
 {{- $all := include "url-shortener.components" . | fromJson }}
-{{- range $name := list "redirect" "urls" "web" "stat" "log" }}
+{{- range $name := include "url-shortener.componentNames" . | fromJsonArray }}
 {{- $c := get $all $name }}
 {{- $spec := dict "context" $ "name" $name "platform" $c.platform "config" $c.config }}
 {{ include "service-lib.configMap" $spec }}
 ---
-{{ include "service-lib.deployment" $spec }}
+{{ include "url-shortener.deployment" (dict "root" $ "spec" $spec) }}
 {{- with include "service-lib.service" $spec }}
 ---
 {{ . }}
