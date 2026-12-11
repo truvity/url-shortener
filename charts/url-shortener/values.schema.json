@@ -92,7 +92,7 @@
         "single",
         "high"
       ],
-      "description": "How much redundancy this cluster wants (delivery interface step 14). `single`: one replica of every component and no PodDisruptionBudget. `high`: two replicas of every component, a PodDisruptionBudget for each component that runs two or more, and a spread of their pods over zones and nodes. Absent means `single`."
+      "description": "How much redundancy this cluster wants (delivery interface step 14). `single`: one replica of every component and no PodDisruptionBudget. `high`: two replicas of every component and a PodDisruptionBudget for each component that runs two or more. Absent means `single`."
     },
     "observability": {
       "type": "object",

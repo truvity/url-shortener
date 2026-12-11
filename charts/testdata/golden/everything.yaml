@@ -638,14 +638,6 @@ spec:
       terminationGracePeriodSeconds: 45
       topologySpreadConstraints:
         - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/name: url-shortener
-              app.kubernetes.io/instance: example
-              app.kubernetes.io/component: redirect
-        - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
@@ -813,14 +805,6 @@ spec:
           type: RuntimeDefault
       terminationGracePeriodSeconds: 45
       topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/name: url-shortener
-              app.kubernetes.io/instance: example
-              app.kubernetes.io/component: urls
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
@@ -1028,14 +1012,6 @@ spec:
       terminationGracePeriodSeconds: 45
       topologySpreadConstraints:
         - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/name: url-shortener
-              app.kubernetes.io/instance: example
-              app.kubernetes.io/component: web
-        - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
@@ -1167,14 +1143,6 @@ spec:
           type: RuntimeDefault
       terminationGracePeriodSeconds: 45
       topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/name: url-shortener
-              app.kubernetes.io/instance: example
-              app.kubernetes.io/component: stat
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
@@ -1312,14 +1280,6 @@ spec:
           type: RuntimeDefault
       terminationGracePeriodSeconds: 45
       topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/name: url-shortener
-              app.kubernetes.io/instance: example
-              app.kubernetes.io/component: log
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway

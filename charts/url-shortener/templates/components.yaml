@@ -41,7 +41,7 @@ hook. See that file for why.
 {{- $spec := dict "context" $ "name" $name "platform" $c.platform "config" $c.config }}
 {{ include "service-lib.configMap" $spec }}
 ---
-{{ include "url-shortener.deployment" (dict "root" $ "spec" $spec) }}
+{{ include "service-lib.deployment" $spec }}
 {{- with include "service-lib.service" $spec }}
 ---
 {{ . }}
