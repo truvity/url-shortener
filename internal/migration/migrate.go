@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"strings"
 
+	atoompostgres "github.com/truvity/atoom/store/postgres"
 	"gorm.io/gorm"
 
 	"github.com/truvity/url-shortener/internal/models"
@@ -22,6 +23,12 @@ import (
 // so a schema added to a model without being added here fails at migration
 // time rather than at first write.
 var appSchemas = []string{"urls", "stats"}
+
+// quotaSchema is the schema of the quota counters. Its tables are not models
+// of this product: they are the ones atoom's PostgreSQL store driver keeps its
+// items in, made from the driver's own DDL (see createQuotaTables), so the
+// driver at this version finds exactly the tables it was written for.
+const quotaSchema = "quota"
 
 // pgIdent quotes a PostgreSQL identifier: wrapped in double quotes with
 // embedded double quotes doubled. Go's %q is STRING escaping (backslash
@@ -75,6 +82,10 @@ func Run(ctx context.Context, logger *slog.Logger, db *gorm.DB, ownerRole, appRo
 		return fmt.Errorf("create the tables: %w", err)
 	}
 
+	if err := createQuotaTables(db); err != nil {
+		return fmt.Errorf("create the quota tables: %w", err)
+	}
+
 	// Still the owner, which is what makes the grants stick: the grantor
 	// recorded is the owner, so ALTER DEFAULT PRIVILEGES also covers the
 	// tables a FUTURE migration creates.
@@ -87,6 +98,24 @@ func Run(ctx context.Context, logger *slog.Logger, db *gorm.DB, ownerRole, appRo
 	logger.InfoContext(ctx, "migrated")
 
 	return nil
+}
+
+// createQuotaTables makes the schema `quota` and the driver's tables in it,
+// from the DDL the pinned driver prints (atoompostgres.SchemaScript), not from
+// a copy of it that a driver upgrade would leave behind. The script is
+// idempotent (CREATE ... IF NOT EXISTS, and the one meta row is inserted ON
+// CONFLICT DO NOTHING, so a re-run keeps the log's epoch), as a migration that
+// runs on every release needs. It runs as the owner, under the SET ROLE of Run.
+//
+// A new driver version that changes the tables is not migrated here: the driver
+// refuses tables of another schema version at start, and says so.
+func createQuotaTables(db *gorm.DB) error {
+	script, err := atoompostgres.SchemaScript(quotaSchema, 0)
+	if err != nil {
+		return err
+	}
+
+	return db.Exec(script).Error
 }
 
 // grantAppRole gives the runtime role the rights it needs on this product's
@@ -116,6 +145,25 @@ func grantAppRole(ctx context.Context, logger *slog.Logger, db *gorm.DB, appRole
 			if err := db.Exec(stmt).Error; err != nil {
 				return fmt.Errorf("%s: %w", stmt, err)
 			}
+		}
+	}
+
+	// The quota counters: what the driver does to its tables is read, insert,
+	// update and delete rows, and the role may not make a table (the driver
+	// checks the schema instead of making it). The table `keys` has an identity
+	// column, whose sequence the role gets USAGE on, so that its inserts do not
+	// depend on how a server version treats an identity sequence. Nothing else
+	// is granted: no CREATE, no TRUNCATE, no default privileges. The migration
+	// re-grants on every release, which is how a table or sequence a newer
+	// driver adds gets its rights.
+	s, r := pgIdent(quotaSchema), pgIdent(appRole)
+	for _, stmt := range []string{
+		fmt.Sprintf("GRANT USAGE ON SCHEMA %s TO %s", s, r),
+		fmt.Sprintf("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA %s TO %s", s, r),
+		fmt.Sprintf("GRANT USAGE ON ALL SEQUENCES IN SCHEMA %s TO %s", s, r),
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			return fmt.Errorf("%s: %w", stmt, err)
 		}
 	}
 

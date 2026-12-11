@@ -139,21 +139,25 @@ func run() error {
 		return fmt.Errorf("build the store client: %w", err)
 	}
 
-	// Admission is OFF unless the configuration turns it on. Off, no AWS
-	// client is built and nothing here reaches AWS: the handler has no
-	// admitter and Create runs as it always did.
+	// Admission is OFF unless the configuration says otherwise. Off, the
+	// handler has no admitter, the quota tables are not looked at and Create
+	// runs as it always did. `admin` opens the counters and admits everything;
+	// `on` counts.
+	mode, err := admission.ParseMode(cfg.Quota.Mode)
+	if err != nil {
+		return err
+	}
 	var handlerOptions []urls.Option
-	if cfg.Quota.Enabled {
-		admitter, err := admission.OpenDynamoDB(ctx, log,
-			admission.DynamoDB{Table: cfg.Quota.Table, Region: cfg.Quota.Region},
-			admission.Options{Customer: cfg.Quota.Customer})
+	if mode != admission.ModeOff {
+		admitter, err := admission.OpenPostgres(groupCtx, log, db.Pool(),
+			admission.Options{Mode: mode, Customer: cfg.Quota.Customer})
 		if err != nil {
 			return fmt.Errorf("open admission: %w", err)
 		}
 		defer admitter.Close()
 		handlerOptions = append(handlerOptions, urls.WithAdmission(admitter))
-		log.InfoContext(ctx, "admission is on",
-			slog.String("meter", admission.MeterLinksCreated), slog.String("table", cfg.Quota.Table))
+		log.InfoContext(ctx, "admission is open",
+			slog.String("mode", string(mode)), slog.String("meter", admission.MeterLinksCreated))
 	}
 	handler := urls.New(log, storeClient, component, runtime.Version, handlerOptions...)
 

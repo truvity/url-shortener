@@ -115,16 +115,16 @@ type (
 		AppRole   string `json:"appRole"`
 	}
 
-	// Quota is whether link creation asks truvity/quota for admission, and
-	// where the counters are. Absent, or `enabled: false`, means no admission:
-	// Create runs as it always did, and nothing here is read.
+	// Quota is how far link creation goes with truvity/quota. Absent means
+	// `off`: no admission, Create runs as it always did and nothing here is
+	// read. The counters are in the service's own PostgreSQL, so there is
+	// nothing to name here but the customer.
 	Quota struct {
-		Enabled bool `json:"enabled"`
-		// Table is the project's counter table in DynamoDB. The deployment
-		// makes it and names it; the pod's role holds item actions on it alone.
-		Table string `json:"table"`
-		// Region is the table's region.
-		Region string `json:"region"`
+		// Mode is `off` (the default: nothing is opened), `admin` (the counter
+		// store and the quota block are opened and nothing is counted, so that a
+		// limit can be set before counting starts) or `on` (creates are counted
+		// and refused at the ceiling).
+		Mode string `json:"mode"`
 		// Customer is the scope id of the counter: the installation's own
 		// customer. Empty means `internal`.
 		Customer string `json:"customer"`

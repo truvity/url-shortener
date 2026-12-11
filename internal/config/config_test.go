@@ -220,12 +220,13 @@ drain:
 `
 
 // Admission is off unless the file turns it on: no `quota` block, and a block
-// with `enabled: false`, are the same, and neither needs a table.
+// with `mode: off`, are the same, and neither names anything else.
 func TestAdmissionIsOffByDefault(t *testing.T) {
 	const path = "testdata/urls-quota-off.yaml"
 	for name, body := range map[string]string{
 		"absent":   urlsBase,
-		"disabled": urlsBase + "quota:\n  enabled: false\n",
+		"mode off": urlsBase + "quota:\n  mode: \"off\"\n",
+		"no mode":  urlsBase + "quota:\n  customer: internal\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			writeFixture(t, path, body)
@@ -233,32 +234,36 @@ func TestAdmissionIsOffByDefault(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.Quota.Enabled {
-				t.Error("admission is on")
+			if cfg.Quota.Mode != "" && cfg.Quota.Mode != "off" {
+				t.Errorf("admission is %q", cfg.Quota.Mode)
 			}
 		})
 	}
 }
 
-// Turned on, admission needs the table and its region, and a file that turns
-// it on without them is refused by name rather than failing at the first link.
-func TestAdmissionOnNeedsATableAndARegion(t *testing.T) {
+// `admin` and `on` need nothing but the mode: the counters are in the
+// service's own database. A mode that is not one of the three, and the keys
+// that went with DynamoDB, are refused by name rather than ignored.
+func TestAdmissionModes(t *testing.T) {
 	const path = "testdata/urls-quota-on.yaml"
 
-	writeFixture(t, path, urlsBase+"quota:\n  enabled: true\n  table: example-quota\n  region: eu-west-1\n  customer: internal\n")
-	cfg, err := config.LoadUrls(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !cfg.Quota.Enabled || cfg.Quota.Table != "example-quota" || cfg.Quota.Region != "eu-west-1" || cfg.Quota.Customer != "internal" {
-		t.Errorf("the quota block did not decode: %+v", cfg.Quota)
+	for _, mode := range []string{"admin", "on"} {
+		writeFixture(t, path, urlsBase+"quota:\n  mode: \""+mode+"\"\n  customer: internal\n")
+		cfg, err := config.LoadUrls(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Quota.Mode != mode || cfg.Quota.Customer != "internal" {
+			t.Errorf("the quota block did not decode: %+v", cfg.Quota)
+		}
 	}
 
 	for name, body := range map[string]string{
-		"no table":                "quota:\n  enabled: true\n  region: eu-west-1\n",
-		"no region":               "quota:\n  enabled: true\n  table: example-quota\n",
-		"a customer with a slash": "quota:\n  enabled: true\n  table: example-quota\n  region: eu-west-1\n  customer: a/b\n",
-		"a key nothing reads":     "quota:\n  enabled: false\n  ceiling: 5\n",
+		"an unknown mode":         "quota:\n  mode: sometimes\n",
+		"the old switch":          "quota:\n  enabled: true\n",
+		"a table nothing reads":   "quota:\n  mode: \"on\"\n  table: example-quota\n",
+		"a region nothing reads":  "quota:\n  mode: \"on\"\n  region: eu-west-1\n",
+		"a customer with a slash": "quota:\n  mode: \"on\"\n  customer: a/b\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			writeFixture(t, path, urlsBase+body)

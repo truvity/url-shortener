@@ -485,40 +485,14 @@
     "quota": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Admission of link creation by truvity/quota, in the `urls` component. Off by default; on, it needs the counter table's name and region (the pod's credentials are its Pod Identity role).",
+      "description": "Admission of link creation by truvity/quota, in the `urls` component. Off by default; `admin` opens the counters in the service's own PostgreSQL and counts nothing; `on` counts and refuses at the ceiling.",
       "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "table": {
-          "type": "string",
-          "pattern": "^([A-Za-z0-9_.-]{3,255})?$"
-        },
-        "region": {
-          "type": "string"
+        "mode": {
+          "enum": ["off", "admin", "on"]
         },
         "customer": {
           "type": "string",
           "pattern": "^([!-.0-~]{1,128})?$"
-        }
-      },
-      "if": {
-        "required": ["enabled"],
-        "properties": {
-          "enabled": {
-            "const": true
-          }
-        }
-      },
-      "then": {
-        "required": ["table", "region"],
-        "properties": {
-          "table": {
-            "minLength": 3
-          },
-          "region": {
-            "minLength": 1
-          }
         }
       }
     },

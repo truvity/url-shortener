@@ -1,9 +1,10 @@
-# Admission turned on with no counter table. The platform does not hand the table's name to the pod, so a release that turns admission on without naming it
-# is refused here rather than starting a service whose first link fails.
+# A quota mode the chart does not have. `quota.enabled` is gone: the setting is
+# `quota.mode: off | admin | on`, and a release that spells it any other way is
+# refused rather than rendered into a service that starts with admission in a
+# state nobody chose.
 # Everything else is the minimal install, so this is the only reason to refuse.
 quota:
-  enabled: true
-  region: eu-west-1
+  mode: sometimes
 database:
   host: pg
   clusterDomain: cluster.example

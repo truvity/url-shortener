@@ -117,8 +117,13 @@ func Start() (*Server, error) {
 	// 127.0.0.1 on a TCP port rather than a Unix socket: a path in a long
 	// temp directory can exceed the socket path limit, and a client library
 	// that validates its endpoint as host:port refuses a socket path.
+	//
+	// fsync stays ON, unlike the rest of the speed settings: atoom's store driver
+	// (the quota counters) refuses a server with fsync off, as it must in
+	// production, so a test server that ran without it could not start the
+	// driver. The tests are small, so the cost is not felt.
 	opts := fmt.Sprintf("-c listen_addresses=127.0.0.1 -c port=%d -c unix_socket_directories=%s "+
-		"-c fsync=off -c synchronous_commit=off -c full_page_writes=off -c shared_buffers=32MB", port, dir)
+		"-c synchronous_commit=off -c full_page_writes=off -c shared_buffers=32MB", port, dir)
 
 	if out, err := exec.Command(pgctl, "-D", data, "-o", opts, "-l", filepath.Join(dir, "log"), "-w", "-t", "60", "start").CombinedOutput(); err != nil { //nolint:gosec // fixed argv
 		logs, _ := os.ReadFile(filepath.Join(dir, "log"))
