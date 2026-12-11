@@ -615,6 +615,7 @@ spec:
             secretName: primary-pg-role-url-shortener-primary-app
         - name: atoom-database-ca
           secret:
+            defaultMode: 288
             items:
             - key: ca.crt
               path: ca.crt
@@ -1151,6 +1152,7 @@ spec:
         - name: atoom-database-ca
           secret:
             secretName: primary-pg-server-ca
+            defaultMode: 0440
             items:
               - key: ca.crt
                 path: ca.crt

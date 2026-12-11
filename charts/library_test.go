@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -611,6 +612,10 @@ func TestEveryUrlShortenerComponentFollowsItsOwnFile(t *testing.T) {
 		"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGSSLMODE", "PGSSLROOTCERT",
 		"CNPG_CLIENT_PASSWORD_FILE", "PGAPPNAME", "CNPG_CLIENT_POOL_MAX",
 	}
+	atoomClient := []string{
+		"ATOOM_PGHOST", "ATOOM_PGPORT", "ATOOM_PGDATABASE", "ATOOM_PGUSER", "ATOOM_PGSSLMODE",
+		"ATOOM_PGSSLROOTCERT", "ATOOM_PGSSLCERT", "ATOOM_PGSSLKEY", "ATOOM_PGAPPNAME",
+	}
 	for _, values := range []string{"minimal", "everything", "per-component"} {
 		t.Run(values, func(t *testing.T) {
 			out, err := render(t, "-f", filepath.Join("testdata", values+".yaml"))
@@ -628,6 +633,11 @@ func TestEveryUrlShortenerComponentFollowsItsOwnFile(t *testing.T) {
 				var allowed []string
 				if component == "redirect" || component == "urls" {
 					allowed = client
+				}
+				if component == "urls" {
+					// The counters' database, in the same libpq names with a
+					// prefix; only `urls` gets them, and only when quota is on.
+					allowed = append(slices.Clone(client), atoomClient...)
 				}
 				if component == "stat" {
 					// The one JVM component: the heap options are a chart value
