@@ -2702,10 +2702,11 @@ func TestAvailabilitySizesReplicasAndBudget(t *testing.T) {
 		replica int
 		budgets int
 	}{
-		"absent is single":    {nil, 1, 0},
-		"single":              {[]string{"--set", "availability=single"}, 1, 0},
-		"high":                {[]string{"--set", "availability=high"}, 2, 2},
-		"explicit disruption": {[]string{"--set", "disruption.enabled=true"}, 1, 2},
+		"absent is single": {nil, 1, 0},
+		"single":           {[]string{"--set", "availability=single"}, 1, 0},
+		"high":             {[]string{"--set", "availability=high"}, 2, 5},
+		// A budget on one replica can only wedge the drain: none is rendered.
+		"explicit disruption": {[]string{"--set", "disruption.enabled=true"}, 1, 0},
 		"explicit off":        {[]string{"--set", "availability=high", "--set", "disruption.enabled=false"}, 2, 0},
 	} {
 		t.Run(name, func(t *testing.T) {

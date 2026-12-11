@@ -26,7 +26,10 @@ tier: test
 #
 #   single   one replica of every component, and no budget (a budget on a
 #            single replica can only wedge the drain of its node).
-#   high     two replicas, and a budget that keeps one running.
+#   high     two replicas, a budget for each component that runs two or
+#            more (redirect, urls, web, stat and log), and a spread of those
+#            pods over zones and nodes (both `ScheduleAnyway`: a preference,
+#            so a small or one-zone cluster still schedules them).
 #
 # Absent means `single`. An explicit `replicas.<component>` or
 # `disruption.enabled` below still wins over what this gives.
@@ -545,7 +548,9 @@ replicas: {}
 # node drain gapless too, and they are different events: nothing stops a
 # cluster autoscaler from evicting both replicas at once while every
 # deployment sits idle and healthy. It renders when `availability` is `high`;
-# `enabled` says so explicitly, either way.
+# `enabled` says so explicitly, either way. One budget per component, for
+# every component that runs two or more replicas: an explicit
+# `replicas.<component>` of 1 drops that component's budget.
 disruption:
   # enabled: true
   maxUnavailable: 1

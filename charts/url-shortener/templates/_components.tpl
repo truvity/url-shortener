@@ -23,7 +23,7 @@ log: ...}. Takes the root context.
 */}}
 {{- define "url-shortener.components" -}}
 {{- $out := dict -}}
-{{- range $name := list "redirect" "urls" "web" "stat" "log" -}}
+{{- range $name := include "url-shortener.componentNames" $ | fromJsonArray -}}
 {{- $arg := dict "root" $ "component" $name -}}
 {{- $_ := set $out $name (dict "platform" (include "url-shortener.platform" $arg | fromJson) "config" (include "url-shortener.config" $arg | fromJson)) -}}
 {{- end -}}
