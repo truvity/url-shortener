@@ -516,6 +516,35 @@ disruption:
   # enabled: true
   maxUnavailable: 1
 
+# Who may reach a component on the network, as NetworkPolicy objects. Off by
+# default, like everything here that depends on what the platform does with
+# it: a NetworkPolicy is only enforced where the cluster's network plugin
+# enforces it, and one rendered beside a caller the chart does not know about
+# refuses that caller with nothing but a timeout to say why. The platform
+# turns it on, per install, once it has named its outside callers below.
+networkPolicy:
+  # The URL service. Ingress only, and only to the ports it serves (8080 and
+  # `tls.port`), from this release's own `web` and `stat`, its prober when
+  # `prober.enabled`, and what `extraFrom` adds. Nothing else is admitted by
+  # THIS object; whether another policy still admits more is that policy's
+  # doing. The probes port is not listed (see templates/networkpolicy.yaml).
+  urls:
+    enabled: false
+    # Callers from OUTSIDE this release, as NetworkPolicy peers (a podSelector
+    # and/or a namespaceSelector, the same as `from` of a NetworkPolicy
+    # ingress rule): the counterpart of `tls.peers.urls`, which names them to
+    # the service. A selector with a podSelector alone means this namespace;
+    # with a namespaceSelector as well it means those pods in those namespaces.
+    #
+    #   extraFrom:
+    #     - namespaceSelector:
+    #         matchLabels:
+    #           kubernetes.io/metadata.name: example-caller
+    #       podSelector:
+    #         matchLabels:
+    #           app.kubernetes.io/name: example-caller
+    extraFrom: []
+
 resources:
   # Every component is limited in memory: with no limit a leak or a spike takes
   # the node's memory, not just the pod. The limits are 2-3x the peak working

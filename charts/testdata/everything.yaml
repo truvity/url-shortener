@@ -115,6 +115,20 @@ disruption:
   enabled: true
   maxUnavailable: 2
 
+networkPolicy:
+  urls:
+    enabled: true
+    extraFrom:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: example-caller-ns
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: example-caller
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/name: example-sibling
+
 resources:
   redirect:
     requests: { cpu: 11m, memory: 111Mi }

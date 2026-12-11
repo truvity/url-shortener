@@ -880,6 +880,42 @@
         }
       }
     },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Who may reach a component on the network. Off by default.",
+      "properties": {
+        "urls": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Ingress to the URL service, on the ports it serves, from this release's web and stat, its prober when on, and extraFrom.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "extraFrom": {
+              "type": "array",
+              "description": "Callers from outside this release, as NetworkPolicy ingress peers.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "podSelector": {
+                    "type": "object",
+                    "description": "A label selector, passed to Kubernetes verbatim."
+                  },
+                  "namespaceSelector": {
+                    "type": "object",
+                    "description": "A label selector, passed to Kubernetes verbatim."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "tls": {
       "type": "object",
       "additionalProperties": false,

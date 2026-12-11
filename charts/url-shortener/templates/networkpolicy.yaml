@@ -1,0 +1,63 @@
+{{- if not (include "url-shortener.alertsRemote" .) -}}
+{{- if .Values.networkPolicy.urls.enabled }}
+{{/*
+Who may reach the URL service, on the network.
+
+`urls` is the one component that owns the URL tables, and only this release's
+own `web` and `stat` (and, when it is on, the prober) call it: the gateway's
+route reaches `redirect` and `web` alone, never `urls`. So a pod of this
+namespace that is none of those has no reason to open a connection to it, and
+this says so: ingress to `urls` on its two serving ports, from those callers
+and from whatever `networkPolicy.urls.extraFrom` adds, and from nothing else.
+
+  - 8080 is the ordinary listener (cleartext, or TLS under `strict`);
+    `tls.port` is the authenticated one beside it under `permissive`. Both are
+    allowed whatever the mode, so moving the transport between `off`,
+    `permissive` and `strict` never has to be ordered against this object.
+  - The probes listener (:7070) is not here. The kubelet's own probes are not
+    held to a NetworkPolicy, and nothing else reaches it: the product pushes
+    its metrics over OTLP and nothing is scraped (see templates/alerts.yaml).
+  - Peers are selected by component and instance, never by
+    app.kubernetes.io/version: that label is stamped with the chart's version
+    and changes with every rollout, so a selector that named it would stop
+    matching the incumbent pods the moment a new version rolled.
+  - Ingress only. Egress is left as it is: this release's pods keep reaching
+    the database, the broker and the bucket as they did.
+
+A NetworkPolicy ADDS to the policies already selecting the pod: it admits
+what it names and does not remove what another policy admits. A namespace
+baseline that admits every pod of the namespace to these pods keeps doing so
+until it stops; this object only makes the narrower rule exist.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "url-shortener.name" . }}-urls
+  labels:
+    {{- include "url-shortener.labels" . | nindent 4 }}
+    app.kubernetes.io/component: urls
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: urls
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- range (include "url-shortener.urlsCallers" . | fromJsonArray) }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ $.Release.Name }}
+              app.kubernetes.io/component: {{ . }}
+        {{- end }}
+        {{- with .Values.networkPolicy.urls.extraFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: {{ .Values.tls.port }}
+{{- end }}
+{{- end }}

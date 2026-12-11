@@ -643,3 +643,22 @@ every component's, so an allow-list can name it alone.
 {{- define "url-shortener.proberServiceAccountName" -}}
 {{- .Values.prober.serviceAccount.name | default (include "url-shortener.proberName" .) -}}
 {{- end -}}
+
+{{/*
+The components of THIS release that call `urls`, as JSON: `web` and `stat`
+always, and the prober when it is on. This is the list templates/networkpolicy.yaml
+admits, and it is the same set the `urls` configuration grants in `tls.peers`
+(see "url-shortener.config"): who the chart wired to the service is who the
+network lets reach it. `redirect` and `log` never call it, so they are not in it.
+
+A caller from OUTSIDE the release is not derivable from the release and is
+named by the operator instead (`networkPolicy.urls.extraFrom`), as an outside
+caller is named in `tls.peers.urls`.
+*/}}
+{{- define "url-shortener.urlsCallers" -}}
+{{- $callers := list "web" "stat" -}}
+{{- if .Values.prober.enabled -}}
+{{- $callers = append $callers "prober" -}}
+{{- end -}}
+{{- toJson $callers -}}
+{{- end -}}
