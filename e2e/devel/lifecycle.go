@@ -430,7 +430,7 @@ func Asleep(ws []Workload, db DatabaseState) bool {
 	return false
 }
 
-// CheckInstalled is the precondition of `test`: the lane's three releases
+// CheckInstalled is the precondition of `test`: the lane's four releases
 // are deployed and nothing of it sleeps. It says what to run otherwise.
 func CheckInstalled(listed []Listed, n Names, namespace string, asleep bool) error {
 	have := map[string]string{}
@@ -440,7 +440,7 @@ func CheckInstalled(listed []Listed, n Names, namespace string, asleep bool) err
 
 	var problems []string
 
-	for _, name := range []string{n.Infra, n.DB, n.Release} {
+	for _, name := range []string{n.Infra, n.DB, n.AtoomDB, n.Release} {
 		switch status, ok := have[name]; {
 		case !ok:
 			problems = append(problems, name+" is not installed")
@@ -497,7 +497,7 @@ func Reset(ctx context.Context, c Config) error {
 		return err
 	}
 
-	for _, release := range []string{c.Release, c.DBRelease()} {
+	for _, release := range []string{c.Release, c.AtoomDBRelease(), c.DBRelease()} {
 		step("uninstalling %s", release)
 
 		if out, err := output(helm(ctx, uninstallArgs(c, release)...)); err != nil {
@@ -508,6 +508,14 @@ func Reset(ctx context.Context, c Config) error {
 	step("database release %s", c.DBRelease())
 
 	if err := helmInstall(ctx, c, c.DBRelease(), CNPGDatabaseChart, CNPGDatabaseVersion, c.DBSet()); err != nil {
+		Diagnose(ctx, c)
+
+		return err
+	}
+
+	step("counters' database release %s", c.AtoomDBRelease())
+
+	if err := helmInstall(ctx, c, c.AtoomDBRelease(), CNPGDatabaseChart, CNPGDatabaseVersion, c.AtoomDBSet()); err != nil {
 		Diagnose(ctx, c)
 
 		return err
@@ -599,7 +607,7 @@ func Status(ctx context.Context, c Config, w io.Writer) error {
 
 	for _, l := range listed {
 		switch l.Name {
-		case c.Release, c.DBRelease(), c.InfraRelease():
+		case c.Release, c.DBRelease(), c.AtoomDBRelease(), c.InfraRelease():
 			r.Releases = append(r.Releases, l)
 		}
 	}

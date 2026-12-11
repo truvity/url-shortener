@@ -158,7 +158,7 @@ func secretRow(release string, version int, labels string) string {
 // layout.
 func TestHoldIsOneKubectlLabelWithBothLabels(t *testing.T) {
 	c := laneConfig(t)
-	calls := fakeKubectl(t, secretRow(c.Release, 3, "")+secretRow(c.DBRelease(), 1, "")+secretRow(c.InfraRelease(), 2, ""))
+	calls := fakeKubectl(t, secretRow(c.Release, 3, "")+secretRow(c.DBRelease(), 1, "")+secretRow(c.AtoomDBRelease(), 1, "")+secretRow(c.InfraRelease(), 2, ""))
 
 	before := time.Now().UTC().Truncate(time.Second)
 
@@ -176,8 +176,12 @@ func TestHoldIsOneKubectlLabelWithBothLabels(t *testing.T) {
 		}
 	}
 
-	if len(labels) != 3 {
-		t.Fatalf("want one label call per release, got %d: %q", len(labels), labels)
+	if len(labels) != 4 {
+		t.Fatalf("want one label call per release (the counters' database release too), got %d: %q", len(labels), labels)
+	}
+
+	if !strings.Contains(strings.Join(labels, "\n"), c.AtoomDBRelease()) {
+		t.Errorf("the counters' database release is not held: %q", labels)
 	}
 
 	value := regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z$`)

@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// THE HOLD. gemaal's sweeper expires a tenant (the lane's three releases) when
+// THE HOLD. gemaal's sweeper expires a tenant (the lane's four releases) when
 // the newest `updated` of its releases is older than the tier's TTL, and
 // nothing in it reads the sleep annotations or the database's hibernation: a
 // lane that sleeps overnight is deleted, data and all. The only things that
@@ -26,7 +26,7 @@ import (
 //     hold a colon), and a value that does not parse HOLDS the tenant;
 //   - written with `kubectl label secret <name> --overwrite`.
 //
-// `sleep` stamps it on all three releases at now + SleepHold, before it
+// `sleep` stamps it on all four releases at now + SleepHold, before it
 // scales anything. Until gemaal's engine sleeps idle employee lanes instead
 // of deleting them (the platform owns that), that hold is the only reason a
 // sleeping lane keeps its data, and only for as long as it lasts.
@@ -229,16 +229,16 @@ func PlanHold(secrets []ReleaseSecret, until time.Time) []ReleaseSecret {
 }
 
 func releaseSecrets(ctx context.Context, c Config) ([]ReleaseSecret, error) {
-	// Only this lane's three releases, and only the table: `-o json` would
+	// Only this lane's four releases, and only the table: `-o json` would
 	// bring every revision's release payload.
-	selector := "owner=helm,name in (" + c.Release + "," + c.InfraRelease() + "," + c.DBRelease() + ")"
+	selector := "owner=helm,name in (" + c.Release + "," + c.InfraRelease() + "," + c.DBRelease() + "," + c.AtoomDBRelease() + ")"
 
 	out, err := kubectl(ctx, "-n", c.Namespace, "get", "secrets", "-l", selector, "--show-labels", "--no-headers").Output()
 	if err != nil {
 		return nil, fmt.Errorf("list the lane's release Secrets: %w", err)
 	}
 
-	return NewestReleaseSecrets(out, []string{c.Release, c.InfraRelease(), c.DBRelease()})
+	return NewestReleaseSecrets(out, []string{c.Release, c.InfraRelease(), c.DBRelease(), c.AtoomDBRelease()})
 }
 
 // Hold stamps keep-until = now + d, and the marker with the same value, on the

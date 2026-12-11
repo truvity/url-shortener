@@ -96,7 +96,7 @@ func PlanRepair(listed []Listed, n Names, ci bool, now time.Time) RepairPlan {
 
 	stuck := false
 
-	for _, name := range []string{n.Release, n.DB, n.Infra} {
+	for _, name := range []string{n.Release, n.DB, n.AtoomDB, n.Infra} {
 		if IsStuck(status[name]) {
 			stuck = true
 		}
@@ -109,7 +109,7 @@ func PlanRepair(listed []Listed, n Names, ci bool, now time.Time) RepairPlan {
 	if !ci {
 		var busy BusyLane
 
-		for _, name := range []string{n.Release, n.DB, n.Infra} {
+		for _, name := range []string{n.Release, n.DB, n.AtoomDB, n.Infra} {
 			if IsStuck(status[name]) && now.Sub(updated[name]) < repairAfter {
 				busy.Releases = append(busy.Releases, name)
 
@@ -127,7 +127,7 @@ func PlanRepair(listed []Listed, n Names, ci bool, now time.Time) RepairPlan {
 	}
 
 	if ci {
-		for _, name := range []string{n.Release, n.DB, n.Infra} {
+		for _, name := range []string{n.Release, n.DB, n.AtoomDB, n.Infra} {
 			if _, ok := status[name]; ok {
 				plan.Uninstall = append(plan.Uninstall, name)
 			}
@@ -136,7 +136,7 @@ func PlanRepair(listed []Listed, n Names, ci bool, now time.Time) RepairPlan {
 		return plan
 	}
 
-	for _, name := range []string{n.Release, n.DB, n.Infra} {
+	for _, name := range []string{n.Release, n.DB, n.AtoomDB, n.Infra} {
 		st := status[name]
 
 		switch {

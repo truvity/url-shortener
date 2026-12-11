@@ -150,6 +150,14 @@ func Install(ctx context.Context, c Config) error {
 		return err
 	}
 
+	step("counters' database release %s (%s %s)", c.AtoomDBRelease(), CNPGDatabaseChart, CNPGDatabaseVersion)
+
+	if err := helmInstall(ctx, c, c.AtoomDBRelease(), CNPGDatabaseChart, CNPGDatabaseVersion, c.AtoomDBSet()); err != nil {
+		Diagnose(ctx, c)
+
+		return err
+	}
+
 	step("application release %s", c.Release)
 
 	if err := helmInstall(ctx, c, c.Release, appTgz, "", c.AppSet()); err != nil {
@@ -264,7 +272,7 @@ func Uninstall(ctx context.Context, c Config) error {
 func uninstallRelease(ctx context.Context, c Config, release string) error {
 	var errs []error
 
-	for _, name := range []string{release, release + "-db", release + "-infra"} {
+	for _, name := range []string{release, release + "-" + AtoomComponent + "-db", release + "-db", release + "-infra"} {
 		step("uninstalling %s", name)
 
 		out, err := output(helm(ctx, uninstallArgs(c, name)...))
@@ -391,8 +399,14 @@ func IsCILane(name string) bool {
 // with it.
 var legacyRun = regexp.MustCompile(`^us-r[0-9]+-a[0-9]+$`)
 
-// laneOf is the lane's application release a release row belongs to.
+// laneOf is the lane's application release a release row belongs to. The
+// counters' database release (<release>-atoom-db) is taken whole: trimming only
+// "-db" would name a lane that does not exist.
 func laneOf(name string) string {
+	if trimmed, ok := strings.CutSuffix(name, "-"+AtoomComponent+"-db"); ok {
+		return trimmed
+	}
+
 	return strings.TrimSuffix(strings.TrimSuffix(name, "-infra"), "-db")
 }
 
@@ -451,6 +465,7 @@ func Diagnose(ctx context.Context, c Config) {
 	section("database", "get", "cluster.postgresql.cnpg.io/"+c.Cluster())
 	section("database objects", "get", "databases.postgresql.cnpg.io,databaseroles.postgresql.cnpg.io,certificates.cert-manager.io", "-o", "wide")
 	section("database release jobs logs", "logs", "-l", "app.kubernetes.io/instance="+c.DBRelease(), "--all-containers", "--tail=100", "--prefix", "--ignore-errors")
+	section("counters' database release jobs logs", "logs", "-l", "app.kubernetes.io/instance="+c.AtoomDBRelease(), "--all-containers", "--tail=100", "--prefix", "--ignore-errors")
 	section("stream", "get", "streams.jetstream.nats.io", "-l", sel)
 	section("route", "get", "httproute", "-l", sel)
 	section("events", "get", "events", "--sort-by=.lastTimestamp")

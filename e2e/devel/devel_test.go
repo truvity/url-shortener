@@ -29,18 +29,22 @@ func TestTheNamesDeriveFromTheRelease(t *testing.T) {
 	c := config()
 
 	for got, want := range map[string]string{
-		c.InfraRelease():      "us-ci-42-infra",
-		c.Cluster():           "us-ci-42-infra-pg",
-		c.DBRelease():         "us-ci-42-db",
-		c.DatabaseHost():      "us-ci-42-infra-pg-rw.ci-example.svc." + "cluster.local",
-		c.DatabaseName():      "us_ci_42",
-		c.RoleSecret("owner"): "us-ci-42-infra-pg-role-us-ci-42-owner",
-		c.RoleSecret("app"):   "us-ci-42-infra-pg-role-us-ci-42-app",
-		c.ServerCASecret():    "us-ci-42-infra-pg-ca",
-		c.ClientIssuer():      "us-ci-42-infra-pg-client",
-		c.Host():              "us-ci-42.installs.example.test",
-		c.BaseURL():           "https://us-ci-42.installs.example.test",
-		c.ArchivePrefix():     "ci-example/us-ci-42/url-shortener/requests",
+		c.InfraRelease():           "us-ci-42-infra",
+		c.Cluster():                "us-ci-42-infra-pg",
+		c.DBRelease():              "us-ci-42-db",
+		c.AtoomDBRelease():         "us-ci-42-atoom-db",
+		c.AtoomDatabaseName():      "atoom_ci_42",
+		c.AtoomRoleSecret("owner"): "us-ci-42-infra-pg-role-atoom-ci-42-owner",
+		c.AtoomRoleSecret("app"):   "us-ci-42-infra-pg-role-atoom-ci-42-app",
+		c.DatabaseHost():           "us-ci-42-infra-pg-rw.ci-example.svc." + "cluster.local",
+		c.DatabaseName():           "us_ci_42",
+		c.RoleSecret("owner"):      "us-ci-42-infra-pg-role-us-ci-42-owner",
+		c.RoleSecret("app"):        "us-ci-42-infra-pg-role-us-ci-42-app",
+		c.ServerCASecret():         "us-ci-42-infra-pg-ca",
+		c.ClientIssuer():           "us-ci-42-infra-pg-client",
+		c.Host():                   "us-ci-42.installs.example.test",
+		c.BaseURL():                "https://us-ci-42.installs.example.test",
+		c.ArchivePrefix():          "ci-example/us-ci-42/url-shortener/requests",
 	} {
 		if got != want {
 			t.Errorf("got %q, want %q", got, want)
@@ -131,6 +135,7 @@ func TestStaleReleases(t *testing.T) {
 		{Name: "us-ci-1", Updated: old},
 		{Name: "us-ci-1-infra", Updated: old},
 		{Name: "us-ci-1-db", Updated: old},
+		{Name: "us-ci-1-atoom-db", Updated: old},
 		{Name: "us-ci-2-infra", Updated: old}, // its application release is already gone
 		{Name: "us-ci-3", Updated: fresh},     // a run in progress
 		{Name: "us-ci-4", Updated: old},       // this lane
@@ -142,14 +147,19 @@ func TestStaleReleases(t *testing.T) {
 		// database release is fresh, so the lane is in use as well.
 		{Name: "us-ci-7", Updated: old},
 		{Name: "us-ci-7-db", Updated: fresh},
-		{Name: "us-r5-a1", Updated: old},    // the scheme before lanes
-		{Name: "us-registry", Updated: old}, // not that scheme's shape
-		{Name: "us-emp-jane", Updated: old}, // a person's, never swept
+		// The counters' database release belongs to its lane (not to a lane
+		// named us-ci-8-atoom), and a fresh one keeps the lane.
+		{Name: "us-ci-8", Updated: old},
+		{Name: "us-ci-8-atoom-db", Updated: fresh},
+		{Name: "us-ci-9-atoom-db", Updated: old}, // its application release is already gone
+		{Name: "us-r5-a1", Updated: old},         // the scheme before lanes
+		{Name: "us-registry", Updated: old},      // not that scheme's shape
+		{Name: "us-emp-jane", Updated: old},      // a person's, never swept
 		{Name: "us-emp-jane-db", Updated: old},
 		{Name: "something-else", Updated: old}, // not ours
 	}, "us-ci-4", 3*time.Hour, now)
 
-	want := []string{"us-ci-1", "us-ci-2", "us-r5-a1"}
+	want := []string{"us-ci-1", "us-ci-2", "us-ci-9", "us-r5-a1"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("swept %v, want %v", got, want)
 	}
@@ -288,5 +298,68 @@ func TestTheDatabaseReleaseAndTheApplicationNameTheSameSlot(t *testing.T) {
 
 	if len(c.DatabaseName()+"_owner") > 63 {
 		t.Errorf("%s_owner is over PostgreSQL's 63 characters", c.DatabaseName())
+	}
+}
+
+// The second database release fills the same Cluster with the counters' slot
+// (component atoom, the lane's own), and the application is handed that slot's
+// names under postgres.extraDatabases.atoom, the shape the platform delivers.
+func TestTheCountersDatabaseReleaseAndTheApplicationNameTheSameSlot(t *testing.T) {
+	c := config()
+	db := strings.Join(c.AtoomDBSet(), "\n")
+	app := strings.Join(c.AppSet(), "\n")
+
+	for _, want := range []string{
+		"clusterName=" + c.Cluster(),
+		"slot.component=atoom",
+		"slot.lane=ci-42",
+		"reclaimPolicy=delete",
+		"clientCertificateIssuerRef.name=" + c.ClientIssuer(),
+		"grants.serverCASecret=" + c.ServerCASecret(),
+	} {
+		if !strings.Contains(db, want) {
+			t.Errorf("the counters' database release values lack %q", want)
+		}
+	}
+
+	for _, want := range []string{
+		"postgres.extraDatabases.atoom.host=" + c.DatabaseHost(),
+		"postgres.extraDatabases.atoom.database=atoom_ci_42",
+		"postgres.extraDatabases.atoom.ownerSecret=us-ci-42-infra-pg-role-atoom-ci-42-owner",
+		"postgres.extraDatabases.atoom.appSecret=us-ci-42-infra-pg-role-atoom-ci-42-app",
+		"postgres.extraDatabases.atoom.serverCASecret=" + c.ServerCASecret(),
+	} {
+		if !strings.Contains(app, want) {
+			t.Errorf("the application values lack %q", want)
+		}
+	}
+
+	if c.DBRelease() == c.AtoomDBRelease() || c.DatabaseName() == c.AtoomDatabaseName() {
+		t.Error("the two database releases share a name")
+	}
+}
+
+// Quota is off in a lane unless it asks, and when it does the lane counts
+// against its OWN customer (its name), never the installation's.
+func TestAQuotaLaneCountsAgainstItsOwnCustomer(t *testing.T) {
+	c := config()
+	if got := strings.Join(c.AppSet(), "\n"); strings.Contains(got, "quota.") {
+		t.Errorf("a lane that did not ask for quota is handed quota values: %s", got)
+	}
+
+	for _, mode := range []string{"admin", "on"} {
+		c.QuotaMode = mode
+		set := strings.Join(c.AppSet(), "\n")
+
+		for _, want := range []string{"quota.mode=" + mode, "quota.customer=" + c.Lane} {
+			if !strings.Contains(set, want) {
+				t.Errorf("mode %s: the application values lack %q", mode, want)
+			}
+		}
+	}
+
+	c.QuotaMode = "off"
+	if got := strings.Join(c.AppSet(), "\n"); strings.Contains(got, "quota.") {
+		t.Errorf("quota off hands quota values: %s", got)
 	}
 }
