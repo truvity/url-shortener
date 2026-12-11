@@ -17,6 +17,24 @@
       "type": "string",
       "minLength": 1,
       "description": "The role the running components use, granted on the app schemas after the migration lands. Unset skips the grant, which is correct where the platform grants it instead."
+    },
+    "counters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ownerRole", "appRole"],
+      "description": "The additional database that holds the quota counters. Absent, the job connects to the main database only and never names the second one. Present, the job also connects to it (the libpq environment with the ATOOM_ prefix) as ownerRole, makes the schema `quota` there and grants appRole on it.",
+      "properties": {
+        "ownerRole": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The role of the counters' database that owns its schema."
+        },
+        "appRole": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The role the service connects to the counters' database as, granted USAGE on the schema and row rights on its tables."
+        }
+      }
     }
   }
 }

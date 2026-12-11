@@ -113,12 +113,28 @@ type (
 		Log       Log    `json:"log"`
 		OwnerRole string `json:"ownerRole"`
 		AppRole   string `json:"appRole"`
+		// Counters is the ADDITIONAL database that holds the quota counters.
+		// Absent, the job connects to the main database only and never names
+		// the second one: a release deployed before the platform has made the
+		// database migrates exactly as it did. Present, the job also connects
+		// to it (the libpq environment with the ATOOM_ prefix) and makes the
+		// schema `quota` there.
+		Counters *MigrateCounters `json:"counters,omitempty"`
+	}
+
+	// MigrateCounters is the migration's view of the counters' database.
+	MigrateCounters struct {
+		// OwnerRole is the role of that database that owns its schema.
+		OwnerRole string `json:"ownerRole"`
+		// AppRole is the role the service connects as, granted on the schema.
+		AppRole string `json:"appRole"`
 	}
 
 	// Quota is how far link creation goes with truvity/quota. Absent means
 	// `off`: no admission, Create runs as it always did and nothing here is
-	// read. The counters are in the service's own PostgreSQL, so there is
-	// nothing to name here but the customer.
+	// read. The counters are in an additional database of the service's own
+	// cluster, named by the ATOOM_ libpq environment, so there is nothing to
+	// name here but the customer.
 	Quota struct {
 		// Mode is `off` (the default: nothing is opened), `admin` (the counter
 		// store and the quota block are opened and nothing is counted, so that a

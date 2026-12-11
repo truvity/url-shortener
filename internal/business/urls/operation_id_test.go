@@ -30,7 +30,7 @@ func (r *recordingAdmitter) Admit(ctx context.Context, id string) (admission.Dec
 
 func memoryAdmission(t *testing.T) *recordingAdmitter {
 	t.Helper()
-	a, err := admission.New(quota.NewMemory(), admission.Options{})
+	a, err := admission.New(quota.NewMemory(), quota.NewMemoryLimits(), admission.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

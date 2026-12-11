@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"gorm.io/driver/postgres"
@@ -12,6 +13,7 @@ import (
 
 	atoompostgres "github.com/truvity/atoom/store/postgres"
 	"github.com/truvity/quota"
+	"github.com/truvity/quota/limitstest"
 
 	"github.com/truvity/url-shortener/internal/business/admission"
 	"github.com/truvity/url-shortener/internal/migration"
@@ -23,74 +25,93 @@ func TestMain(m *testing.M) { pgtest.Main(m) }
 const (
 	ownerRole = "url_shortener_owner"
 	appRole   = "url_shortener_app"
+
+	// The roles of the additional database, as the platform names them.
+	counterOwnerRole = "atoom_primary_owner"
+	counterAppRole   = "atoom_primary_app"
 )
 
 var quiet = slog.New(slog.DiscardHandler)
 
-// appPool runs the migration as the owner, the way the migration Job does, and
-// returns a pool that connects as the runtime role: the role the service has,
-// which may use the quota tables and may not make them.
-func appPool(t *testing.T) *pgxpool.Pool {
+// createRoles makes the roles a database release makes, tolerating one a
+// sibling test made (roles are cluster-wide), and lets the owner create what
+// it owns in db.
+func createRoles(t *testing.T, db *pgtest.DB, owner, app string) {
 	t.Helper()
 	ctx := context.Background()
-
-	db := pgtest.Current().NewDatabase(t)
 	admin := db.Open(t, "")
-	for _, role := range []string{ownerRole, appRole} {
-		// Roles are cluster-wide: tolerate one a sibling test made.
+	for _, role := range []string{owner, app} {
 		if _, err := admin.ExecContext(ctx,
 			`DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '`+role+`') THEN CREATE ROLE `+role+` LOGIN; END IF; END $$`); err != nil {
 			t.Fatalf("create role %s: %v", role, err)
 		}
 	}
-	if _, err := admin.ExecContext(ctx, `GRANT CREATE ON DATABASE `+db.Name+` TO `+ownerRole); err != nil {
+	if _, err := admin.ExecContext(ctx, `GRANT CREATE ON DATABASE `+db.Name+` TO `+owner); err != nil {
 		t.Fatalf("grant create to the owner: %v", err)
 	}
-	gdb, err := gorm.Open(postgres.New(postgres.Config{Conn: admin}), &gorm.Config{})
+}
+
+func gormOf(t *testing.T, db *pgtest.DB) *gorm.DB {
+	t.Helper()
+	gdb, err := gorm.Open(postgres.New(postgres.Config{Conn: db.Open(t, "")}), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open gorm: %v", err)
 	}
-	if err := migration.Run(ctx, quiet, gdb, ownerRole, appRole); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	return gdb
+}
 
-	pool, err := pgxpool.New(ctx, db.URL(appRole))
+func poolAs(t *testing.T, db *pgtest.DB, role string) *pgxpool.Pool {
+	t.Helper()
+	pool, err := pgxpool.New(context.Background(), db.URL(role))
 	if err != nil {
-		t.Fatalf("open the pool as %s: %v", appRole, err)
+		t.Fatalf("open the pool as %s: %v", role, err)
 	}
 	t.Cleanup(pool.Close)
 	return pool
 }
 
-// setLimit stores a customer's limit, which is what the admin path will do (the
-// service has none yet, and the host's rules refuse it, so the test goes round
-// them with quota itself, over the same counters).
-func setLimit(t *testing.T, pool *pgxpool.Pool, ceiling int64) {
+// mainPool runs the main database's migration as the owner, the way the
+// migration Job does, and returns a pool that connects as the runtime role.
+func mainPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	counter, stop, err := admission.OpenCounter(context.Background(), quiet, pool)
-	if err != nil {
-		t.Fatal(err)
+	db := pgtest.Current().NewDatabase(t)
+	createRoles(t, db, ownerRole, appRole)
+	if err := migration.Run(context.Background(), quiet, gormOf(t, db), ownerRole, appRole); err != nil {
+		t.Fatalf("migrate: %v", err)
 	}
-	t.Cleanup(stop)
-	plan, err := admission.Plan()
-	if err != nil {
-		t.Fatal(err)
+	return poolAs(t, db, appRole)
+}
+
+// counterPool runs the counters' migration in a SEPARATE database, as the
+// owner of that database, and returns a pool that connects as its runtime role:
+// the role the service has, which may use the quota tables and may not make
+// them.
+func counterPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	db := pgtest.Current().NewDatabase(t)
+	createRoles(t, db, counterOwnerRole, counterAppRole)
+	if err := migration.RunCounters(context.Background(), quiet, gormOf(t, db), counterOwnerRole, counterAppRole); err != nil {
+		t.Fatalf("migrate the counters: %v", err)
 	}
-	q, err := quota.New(counter, []*quota.Plan{plan})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := q.SetLimit(context.Background(), quota.SetLimitRequest{
+	return poolAs(t, db, counterAppRole)
+}
+
+// setLimit stores a customer's limit in the MAIN database, which is what the
+// admin path will do (the service has none yet, and the host's rules refuse it,
+// so the test writes it through the Limits itself).
+func setLimit(t *testing.T, limits quota.Limits, ceiling int64) {
+	t.Helper()
+	if err := limits.PutLimit(context.Background(), quota.LimitRequest{
 		Product: admission.Product, Scope: quota.ScopeCustomer, ScopeID: admission.DefaultCustomer,
-		Meter: admission.MeterLinksCreated, Ceiling: ceiling,
-	}); err != nil {
+		Meter: admission.MeterLinksCreated,
+	}, quota.Limit{Ceiling: ceiling, UpdatedAt: time.Now().Truncate(time.Millisecond)}); err != nil {
 		t.Fatalf("set the limit: %v", err)
 	}
 }
 
-func open(t *testing.T, pool *pgxpool.Pool, mode admission.Mode) *admission.Admission {
+func open(t *testing.T, counters *pgxpool.Pool, limits quota.Limits, mode admission.Mode) *admission.Admission {
 	t.Helper()
-	a, err := admission.OpenPostgres(context.Background(), quiet, pool, admission.Options{Mode: mode})
+	a, err := admission.OpenPostgres(context.Background(), quiet, counters, limits, admission.Options{Mode: mode})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,13 +119,36 @@ func open(t *testing.T, pool *pgxpool.Pool, mode admission.Mode) *admission.Admi
 	return a
 }
 
-// On the service's own PostgreSQL, as the runtime role, with a limit of 3: three
+// The Limits over the main database passes quota's own contract: a limit put
+// is the limit got, whole, and the four parts of a request are the identity of
+// a limit. Each subtest gets a database of its own, migrated, and the pool is
+// the runtime role's, so the rights the migration grants are the ones tested.
+func TestLimitsOverTheMainDatabasePassTheContract(t *testing.T) {
+	limitstest.Run(t, func(t *testing.T) quota.Limits {
+		return admission.NewLimits(mainPool(t))
+	})
+}
+
+// The limit table belongs to the owner and the runtime role may only use it.
+func TestTheLimitsTableIsUsedByTheRuntimeRoleAndNotMadeByIt(t *testing.T) {
+	pool := mainPool(t)
+	ctx := context.Background()
+	setLimit(t, admission.NewLimits(pool), 5)
+	if _, err := pool.Exec(ctx, `CREATE TABLE urls.should_be_refused (id int)`); !pgtest.IsPermissionDenied(err) {
+		t.Errorf("the runtime role made a table: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DROP TABLE urls.customer_limits`); !pgtest.IsPermissionDenied(err) {
+		t.Errorf("the runtime role dropped the limits table: %v", err)
+	}
+}
+
+// On the counters' database, as its runtime role, with a limit of 3 in the main one: three
 // links are admitted and the fourth is refused with the 402-shaped decision,
 // and the refusal counts nothing.
 func TestOnPostgresAdmitsUpToTheLimitAndRefusesTheNext(t *testing.T) {
-	pool := appPool(t)
-	setLimit(t, pool, 3)
-	a := open(t, pool, admission.ModeOn)
+	counters, limits := counterPool(t), admission.NewLimits(mainPool(t))
+	setLimit(t, limits, 3)
+	a := open(t, counters, limits, admission.ModeOn)
 	ctx := context.Background()
 
 	for i := 1; i <= 3; i++ {
@@ -131,8 +175,7 @@ func TestOnPostgresAdmitsUpToTheLimitAndRefusesTheNext(t *testing.T) {
 // A retry of the same operation counts once on PostgreSQL too: the driver keeps
 // the idempotency key.
 func TestOnPostgresARetryCountsOnce(t *testing.T) {
-	pool := appPool(t)
-	a := open(t, pool, admission.ModeOn)
+	a := open(t, counterPool(t), admission.NewLimits(mainPool(t)), admission.ModeOn)
 	id := operationID(t)
 
 	first, err := a.Admit(context.Background(), id)
@@ -149,11 +192,11 @@ func TestOnPostgresARetryCountsOnce(t *testing.T) {
 // the limit every create is still admitted, and when counting starts the
 // counter is where it was.
 func TestAdminModeDoesNotCount(t *testing.T) {
-	pool := appPool(t)
-	setLimit(t, pool, 3)
+	counters, limits := counterPool(t), admission.NewLimits(mainPool(t))
+	setLimit(t, limits, 3)
 	ctx := context.Background()
 
-	admin := open(t, pool, admission.ModeAdmin)
+	admin := open(t, counters, limits, admission.ModeAdmin)
 	for i := 1; i <= 5; i++ {
 		d, err := admin.Admit(ctx, operationID(t))
 		if err != nil {
@@ -164,7 +207,7 @@ func TestAdminModeDoesNotCount(t *testing.T) {
 		}
 	}
 
-	d, err := open(t, pool, admission.ModeOn).Admit(ctx, operationID(t))
+	d, err := open(t, counters, limits, admission.ModeOn).Admit(ctx, operationID(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +226,7 @@ func TestOpenPostgresRefusesWithoutTheTables(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 
-	a, err := admission.OpenPostgres(context.Background(), quiet, pool, admission.Options{Mode: admission.ModeOn})
+	a, err := admission.OpenPostgres(context.Background(), quiet, pool, quota.NewMemoryLimits(), admission.Options{Mode: admission.ModeOn})
 	if !errors.Is(err, atoompostgres.ErrNoSchema) {
 		if a != nil {
 			a.Close()
@@ -209,7 +252,22 @@ func TestParseMode(t *testing.T) {
 
 // Off opens nothing, so New has nothing to build for it.
 func TestNewRefusesModeOff(t *testing.T) {
-	if _, err := admission.New(quota.NewMemory(), admission.Options{Mode: admission.ModeOff}); err == nil {
+	if _, err := admission.New(quota.NewMemory(), quota.NewMemoryLimits(), admission.Options{Mode: admission.ModeOff}); err == nil {
 		t.Fatal("New built an admission for mode off")
+	}
+}
+
+// The two databases do not share tables: the counters' database has no table of
+// the product and the main database has no schema `quota`. The limit is where
+// the product keeps its data, the counters are where the driver keeps its own.
+func TestTheCountersAndTheLimitsAreInDifferentDatabases(t *testing.T) {
+	ctx := context.Background()
+	var n int
+	if err := mainPool(t).QueryRow(ctx, `SELECT count(*) FROM pg_namespace WHERE nspname = 'quota'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("the main database has a schema quota (%d, %v)", n, err)
+	}
+	if err := counterPool(t).QueryRow(ctx,
+		`SELECT count(*) FROM pg_namespace WHERE nspname IN ('urls', 'stats')`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("the counters' database has a schema of the product (%d, %v)", n, err)
 	}
 }

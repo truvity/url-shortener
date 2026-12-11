@@ -1,0 +1,7 @@
+log:
+  level: info
+ownerRole: url_shortener_owner
+appRole: app
+counters:
+  ownerRole: atoom_primary_owner
+  appRole: atoom_primary_app

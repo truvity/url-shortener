@@ -128,19 +128,95 @@ func TestMigratingTwiceChangesNothing(t *testing.T) {
 	}
 }
 
-// TestTheQuotaTablesBelongToTheOwnerAndTheRuntimeRoleOnlyUsesThem: the
-// migration makes the schema `quota` and atoom's store tables in it, as the
-// owner, and the runtime role gets row rights on them and nothing else: it
-// cannot make, change or drop a table, which is why the service checks the
-// tables at start and never makes them.
-func TestTheQuotaTablesBelongToTheOwnerAndTheRuntimeRoleOnlyUsesThem(t *testing.T) {
+const (
+	counterOwnerRole = "atoom_primary_owner"
+	counterAppRole   = "atoom_primary_app"
+)
+
+// countersMigrated is the counters' database: SEPARATE from the main one, with
+// its own owner and runtime role, as the platform provides it. The migration
+// runs as the superuser and becomes the owner (RunCounters does the SET ROLE).
+func countersMigrated(t *testing.T) *pgtest.DB {
+	t.Helper()
+
+	db := pgtest.Current().NewDatabase(t)
+	admin := db.Open(t, "")
+
+	for _, role := range []string{counterOwnerRole, counterAppRole} {
+		if _, err := admin.ExecContext(context.Background(),
+			`DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '`+role+`') THEN CREATE ROLE `+role+` LOGIN; END IF; END $$`); err != nil {
+			t.Fatalf("create role %s: %v", role, err)
+		}
+	}
+
+	if _, err := admin.ExecContext(context.Background(), `GRANT CREATE ON DATABASE `+db.Name+` TO `+counterOwnerRole); err != nil {
+		t.Fatalf("grant create to the owner: %v", err)
+	}
+
+	gdb, err := gorm.Open(postgres.New(postgres.Config{Conn: admin}), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open gorm: %v", err)
+	}
+
+	if err := migration.RunCounters(context.Background(), slog.Default(), gdb, counterOwnerRole, counterAppRole); err != nil {
+		t.Fatalf("migrate the counters: %v", err)
+	}
+
+	return db
+}
+
+// TestTheMainDatabaseHoldsTheLimitsAndNoCounters: the main migration makes the
+// table of the customers' limits, owned by the owner and usable by the runtime
+// role, and it makes NO schema `quota`: the counters are in the other database.
+func TestTheMainDatabaseHoldsTheLimitsAndNoCounters(t *testing.T) {
 	db := migrated(t)
 	ctx := context.Background()
 	app := db.Open(t, appRole)
 
+	var owner string
+	if err := app.QueryRowContext(ctx,
+		`SELECT tableowner FROM pg_tables WHERE schemaname = 'urls' AND tablename = 'customer_limits'`).Scan(&owner); err != nil {
+		t.Fatalf("read the limits table's owner: %v", err)
+	}
+
+	if owner != ownerRole {
+		t.Fatalf("urls.customer_limits belongs to %q, want %q", owner, ownerRole)
+	}
+
+	for _, stmt := range []string{
+		`INSERT INTO urls.customer_limits (product, scope, scope_id, meter, ceiling, updated_at) VALUES ('p', 'customer', 'c', 'm', 3, now())`,
+		`UPDATE urls.customer_limits SET ceiling = 4`,
+		`SELECT count(*) FROM urls.customer_limits`,
+		`DELETE FROM urls.customer_limits`,
+	} {
+		if _, err := app.ExecContext(ctx, stmt); err != nil {
+			t.Errorf("the runtime role cannot %q: %v", stmt, err)
+		}
+	}
+
+	var schemas int
+	if err := app.QueryRowContext(ctx, `SELECT count(*) FROM pg_namespace WHERE nspname = 'quota'`).Scan(&schemas); err != nil {
+		t.Fatal(err)
+	}
+
+	if schemas != 0 {
+		t.Fatal("the main database has a schema quota: the counters belong to the other database")
+	}
+}
+
+// TestTheQuotaTablesBelongToTheOwnerAndTheRuntimeRoleOnlyUsesThem: the
+// counters' migration makes the schema `quota` and atoom's store tables in it,
+// as the owner, and the runtime role gets row rights on them and nothing else:
+// it cannot make, change or drop a table, which is why the service checks the
+// tables at start and never makes them.
+func TestTheQuotaTablesBelongToTheOwnerAndTheRuntimeRoleOnlyUsesThem(t *testing.T) {
+	db := countersMigrated(t)
+	ctx := context.Background()
+	app := db.Open(t, counterAppRole)
+
 	var owners int
 	if err := app.QueryRowContext(ctx,
-		`SELECT count(*) FROM pg_tables WHERE schemaname = 'quota' AND tableowner = $1`, ownerRole).Scan(&owners); err != nil {
+		`SELECT count(*) FROM pg_tables WHERE schemaname = 'quota' AND tableowner = $1`, counterOwnerRole).Scan(&owners); err != nil {
 		t.Fatalf("read the owners: %v", err)
 	}
 
@@ -150,7 +226,7 @@ func TestTheQuotaTablesBelongToTheOwnerAndTheRuntimeRoleOnlyUsesThem(t *testing.
 
 	var others int
 	if err := app.QueryRowContext(ctx,
-		`SELECT count(*) FROM pg_tables WHERE schemaname = 'quota' AND tableowner <> $1`, ownerRole).Scan(&others); err != nil {
+		`SELECT count(*) FROM pg_tables WHERE schemaname = 'quota' AND tableowner <> $1`, counterOwnerRole).Scan(&others); err != nil {
 		t.Fatal(err)
 	}
 
@@ -178,13 +254,23 @@ func TestTheQuotaTablesBelongToTheOwnerAndTheRuntimeRoleOnlyUsesThem(t *testing.
 			t.Errorf("the runtime role tried to %s: got %v, want a permission-denied error", name, err)
 		}
 	}
+
+	// The counters' database has no table of the product.
+	var product int
+	if err := app.QueryRowContext(ctx, `SELECT count(*) FROM pg_namespace WHERE nspname IN ('urls', 'stats')`).Scan(&product); err != nil {
+		t.Fatal(err)
+	}
+
+	if product != 0 {
+		t.Fatal("the counters' database has a schema of the product")
+	}
 }
 
-// TestMigratingTwiceKeepsTheQuotaLogEpoch: the driver's change log has an
+// TestMigratingTheCountersTwiceKeepsTheLogEpoch: the driver's change log has an
 // epoch that a watcher holds on to, and the migration runs on every release.
 // A second run must find the tables and leave the epoch alone.
-func TestMigratingTwiceKeepsTheQuotaLogEpoch(t *testing.T) {
-	db := migrated(t)
+func TestMigratingTheCountersTwiceKeepsTheLogEpoch(t *testing.T) {
+	db := countersMigrated(t)
 	admin := db.Open(t, "")
 	ctx := context.Background()
 
@@ -198,7 +284,7 @@ func TestMigratingTwiceKeepsTheQuotaLogEpoch(t *testing.T) {
 		t.Fatalf("open gorm: %v", err)
 	}
 
-	if err := migration.Run(ctx, slog.Default(), gdb, ownerRole, appRole); err != nil {
+	if err := migration.RunCounters(ctx, slog.Default(), gdb, counterOwnerRole, counterAppRole); err != nil {
 		t.Fatalf("the second run failed: %v", err)
 	}
 
@@ -209,6 +295,25 @@ func TestMigratingTwiceKeepsTheQuotaLogEpoch(t *testing.T) {
 
 	if before != after {
 		t.Fatalf("the log epoch moved from %d to %d on a second run", before, after)
+	}
+}
+
+// TestTheCountersGetNoSequenceGrant: the table of idempotency keys has an
+// identity column, and quota's own CI proves its inserts need no grant on the
+// sequence, so none is given.
+func TestTheCountersGetNoSequenceGrant(t *testing.T) {
+	db := countersMigrated(t)
+	ctx := context.Background()
+
+	var granted int
+	if err := db.Open(t, "").QueryRowContext(ctx,
+		`SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		 WHERE n.nspname = 'quota' AND c.relkind = 'S' AND has_sequence_privilege($1, c.oid, 'USAGE')`, counterAppRole).Scan(&granted); err != nil {
+		t.Fatal(err)
+	}
+
+	if granted != 0 {
+		t.Fatalf("the runtime role holds USAGE on %d sequences of the schema quota", granted)
 	}
 }
 

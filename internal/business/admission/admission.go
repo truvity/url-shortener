@@ -4,8 +4,10 @@
 // quota is a block in atoom's sense: this binary links it and calls it through
 // the in-process client (quotablock.Block.InProcess), so moving it behind a
 // socket later is a change of one line here and nothing in the handler. Its
-// counters are the items of the schema `quota` in the service's own PostgreSQL,
-// reached through atoom's PostgreSQL driver, also in process (see OpenPostgres).
+// counters are the items of the schema `quota` in an ADDITIONAL database of the
+// service's own cluster, reached through atoom's PostgreSQL driver, also in
+// process (see OpenPostgres). The customers' limits are product data and stay
+// in the MAIN database (see Limits).
 //
 // What the service asks, and no more:
 //
@@ -166,7 +168,7 @@ func Rules() quotablock.Rules {
 	})
 }
 
-// Options are what New takes besides the counter.
+// Options are what New takes besides the counter and the limits.
 type Options struct {
 	// Mode is ModeOn (or empty, which is the same) to count, or ModeAdmin to
 	// open the block and count nothing. New refuses ModeOff: off opens nothing.
@@ -185,9 +187,10 @@ type Admission struct {
 	counting bool
 }
 
-// New builds the block over counter and the embedded Plan, with the host's
-// rules. Call Close when the process ends.
-func New(counter quota.Counter, opts Options) (*Admission, error) {
+// New builds the block over counter, limits and the embedded Plan, with the
+// host's rules. Both are required: quota refuses a block without a Limits. Call
+// Close when the process ends.
+func New(counter quota.Counter, limits quota.Limits, opts Options) (*Admission, error) {
 	switch opts.Mode {
 	case "", ModeOn, ModeAdmin:
 	case ModeOff:
@@ -201,6 +204,7 @@ func New(counter quota.Counter, opts Options) (*Admission, error) {
 	}
 	block, err := quotablock.New(quotablock.Options{
 		Counter:      counter,
+		Limits:       limits,
 		Plans:        []*quota.Plan{plan},
 		Rules:        Rules(),
 		QuotaOptions: opts.QuotaOptions,
