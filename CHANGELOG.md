@@ -4,6 +4,61 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## v1.60.0
+
+### Added
+
+- **The quota counters live in an additional PostgreSQL database of the
+  service's own cluster.** The counters are rows in the schema `quota` of a
+  second database (`atoom_primary`, with its own owner and app roles and client
+  certificates), kept by atoom's PostgreSQL store driver linked into the `urls`
+  process. The platform provides the database and hands it to the chart under
+  `postgres.extraDatabases.atoom` (`host`, `database`, `ownerSecret`,
+  `appSecret` and an optional `serverCASecret`, the same keys as the release's
+  own interface). `urls` opens a second, small pool to it (4 connections) as the
+  app role. The migration Job makes the schema from the driver's own DDL as the
+  owner and grants the app role `USAGE` on the schema and row rights on its
+  tables, and nothing else. The infra chart accepts `postgres.extraDatabases`
+  and renders nothing for it. Counters are derived and approximate: a change of
+  the driver's tables drops the schema and starts them from zero.
+- **Customers' limits live in the main database.** A limit is product data, so
+  it stays with the rest of the product's data in the table
+  `urls.customer_limits` (product, scope, scope id and meter, with the ceiling,
+  the time of the write and an optional instant the limit takes effect). The
+  main migration creates it on every release, whatever the quota mode is, and
+  the app role gets its rights through the grants that already cover the schema
+  `urls`. Limits are read through the `quota.Limits` interface over that table,
+  and the implementation passes quota's own `limitstest` contract.
+- **`quota.mode: off | admin | on` says how far admission goes.** `off` (the
+  default) opens and mounts nothing. `admin` opens the counters and the quota
+  block and counts nothing, so every create is admitted and a customer's limit
+  can be set before counting starts. `on` counts and refuses at the ceiling, as
+  `quota.enabled: true` did. Quote the value in YAML: a bare `off` or `on` is a
+  boolean, which the values schema refuses. `admin` and `on` need the counters'
+  database: the chart refuses to render without `postgres.extraDatabases.atoom`,
+  and `urls` refuses to start without it.
+- **The integration suite's lanes get a second database release.** A lane
+  installs `<release>-atoom-db` beside `<release>-db`, passes it to the
+  application as `postgres.extraDatabases.atoom`, and uninstalls, resets, holds,
+  repairs and sweeps it with the rest, so a lane is now four releases.
+  `E2E_QUOTA_MODE` (`admin` or `on`) turns quota on for a lane, counting against
+  the lane's own name as its customer. The lane name may now be 18 bytes at most
+  (the counters' grants Job has the longer name), and a lane ending in `-atoom`
+  is refused. `docs/integration-testing.md` describes it.
+
+### Changed
+
+- **The counters are no longer kept in DynamoDB, and `quota.enabled`,
+  `quota.table` and `quota.region` are gone.** The DynamoDB implementation of
+  admission is removed from the code and the `store/dynamodb` module and the
+  DynamoDB client from `go.mod`; it is not left as an option. The values schema
+  refuses the old keys, so a release that still sets `quota.enabled` fails at
+  render instead of running with admission off.
+- **Dependencies.** `truvity/quota` is v0.2.0 (from v0.1.0), atoom is v0.16.1
+  (from v0.16.0), and the atoom PostgreSQL store driver (`store/postgres`)
+  replaces `store/dynamodb`. The test PostgreSQL now runs with fsync on, which
+  the driver requires.
+
 ## v1.59.0
 
 ### Added
