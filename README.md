@@ -117,6 +117,40 @@ request as a redirect and counted a click for an empty URL. Keeping the body
 as the detail keeps every existing consumer working; moving the type to a
 header means it cannot silently go missing again.
 
+### Admission of link creation (quota)
+
+`urls` can ask [truvity/quota](https://github.com/truvity/quota) whether a
+customer may create another link, before it writes one. It is off by default,
+and `quota.mode` says how far it goes: `off` opens and mounts nothing,
+`admin` opens the counters and counts nothing (so a limit can be set first),
+`on` counts and refuses at the ceiling.
+
+The two kinds of data are in two databases on purpose:
+
+- **The counters** are in an *additional* database of the service's own cluster
+  (`atoom_primary`, roles `atoom_primary_owner` and `atoom_primary_app`), in the
+  schema `quota`, behind atoom's PostgreSQL driver linked into the `urls`
+  process. The platform provides the database, with client-certificate login
+  like the main one, and hands it to the chart under
+  `postgres.extraDatabases.atoom` (`host`, `database`, `ownerSecret`,
+  `appSecret`, optional `serverCASecret`). `urls` opens a second, small pool to
+  it (4 connections) as the app role; the migration Job makes the schema as the
+  owner and grants the app role `USAGE` on it and row rights on its tables, and
+  nothing else (no `CREATE`, no sequence grant). Counters are derived and
+  approximate: a table change drops the schema and starts them from zero.
+- **The customers' limits** are product data and stay in the *main* database,
+  table `urls.customer_limits`, which the main migration makes. `admission.Limits`
+  is the `quota.Limits` over it and passes quota's own `limitstest` contract.
+
+Nothing of the second database exists unless it is asked for. With `quota.mode:
+off` and no `postgres.extraDatabases.atoom` the render holds no Secret, mount
+or variable for it (a Secret that does not exist yet would block a pod), the
+`urls` binary neither reads nor opens it, and the migration Job never connects
+to it (the golden `charts/testdata/golden/quota-off-no-atoom.yaml` and a test
+hold that). With the key present, the migration Job makes the schema whatever
+the mode is; `urls` opens the database only in `admin` and `on`, and refuses to
+start, and the chart to render, in those modes without it.
+
 ### The chart is held to the same schema
 
 `charts/url-shortener` renders one configuration file per binary, and

@@ -55,6 +55,8 @@ An install belongs to a **lane**, and everything it makes is named from it:
 | infrastructure release | `us-ci-48048265300-infra` | `us-emp-jsmit-infra` |
 | database release | `us-ci-48048265300-db` | `us-emp-jsmit-db` |
 | database | `us_ci_48048265300` | `us_emp_jsmit` |
+| counters' database release | `us-ci-48048265300-atoom-db` | `us-emp-jsmit-atoom-db` |
+| counters' database | `atoom_ci_48048265300` | `atoom_emp_jsmit` |
 | public host | `us-ci-48048265300.<installs domain>` | `us-emp-jsmit.<installs domain>` |
 | ledger label | `gemaal.io/execution-id=ci-48048265300` | `gemaal.io/execution-id=emp-jsmit` |
 
@@ -75,18 +77,21 @@ built in one place, `NewNames` in `e2e/devel/lane.go`, and pinned by tests.
   (`<component>-<lane>-infra-pg`), so with `c` the component's length and `l`
   the lane's the Job's name is `2c + 2l + 19` bytes, and `c + l <= 22`. The
   product's full name (`c = 13`) leaves 9 bytes for the lane, and a CI lane
-  (`ci-` and an 11-digit run id) is 14; `us` (`c = 2`) leaves 20, which holds a
-  12-digit run id and a 16-character slug. A lane that would not fit is refused,
+  (`ci-` and an 11-digit run id) is 14; `us` (`c = 2`) leaves 20. The lane's
+  second database release, the one for the quota counters, has the component
+  `atoom` (`c = 5`) and a grants Job of its own, so it is the one that
+  decides: 18 bytes at most, which holds a 12-digit run id and a 14-character
+  slug. A lane that would not fit is refused,
   never cut, and tests hold the bound. The token is one constant
   (`Component` in `e2e/devel/lane.go`): when the lanes move to the shared test
   cluster, whose name is not per lane, the budget is another one and the
   exception ends with a one-line change.
-* **Ledger labels.** All three releases carry `gemaal.io/execution-id=<lane>`
+* **Ledger labels.** All four releases carry `gemaal.io/execution-id=<lane>`
   (and `gemaal.io/ttl` when `E2E_TTL`, a Go duration, is set) on the release
   Secret, so the platform's sweeper can attribute them; the label is exactly
   the lane, and the platform's workarounds find a lane's releases by it. Until
   the platform sweeps the namespace, `e2ectl sweep` removes CI lanes
-  (`us-ci-*`) idle for three hours, by the newest update of the lane's three
+  (`us-ci-*`) idle for three hours, by the newest update of the lane's four
   releases; it never touches the current lane or a person's. A failing sweep is
   logged and does not fail `just up`.
 * **A CI lane has no job suffix.** `ci-<run id>` is one lane per run, so a
@@ -148,7 +153,7 @@ engine sleeps idle employee lanes instead of deleting them, the
 only reason a sleeping lane keeps its data is a **keep-until hold**, which
 `sleep` stamps first: the label `gemaal.io/keep-until` (UTC, layout
 `20060102T150405Z`), with the marker `gemaal.io/sleep-hold=<the same value>` next to it,
-on the newest revision Secret of each of the lane's three releases, for `E2E_SLEEP_HOLD` from now (default `7d`, an interim value until it
+on the newest revision Secret of each of the lane's four releases, for `E2E_SLEEP_HOLD` from now (default `7d`, an interim value until it
 is decided what cleans up a lane that has been asleep for long; at most `7d`,
 which is as long as gemaal grants, and a larger value is refused). Running
 `just sleep` again renews the hold from then. A lane asleep longer than the
@@ -228,15 +233,25 @@ contract's `test` for a live lane is `e2e-test` here.
    of truvity/cnpg, slot mode, reclaim `delete`): the database `us_<lane>`, its
    `_owner` and `_app` roles, their client certificates and the database-level
    grants, as the platform does on the shared clusters;
-4. installs `url-shortener` with the explicit interface
-   `postgres: {host, database, ownerSecret, appSecret, serverCASecret}`; its
-   pre-install hook migrates the schema as `_owner` and grants `_app` its
-   rights, and the services sign in as `_app`, by certificate, with no
-   password.
+4. installs the same chart a second time as `<release>-atoom-db`, with the
+   slot component `atoom`: the database `atoom_<lane>` beside the first, in the
+   same Cluster, with its own `_owner` and `_app` roles and certificates. It
+   holds the quota counters (the platform provides the same, as `atoom_primary`);
+5. installs `url-shortener` with the explicit interface
+   `postgres: {host, database, ownerSecret, appSecret, serverCASecret}` and the
+   counters' database under `postgres.extraDatabases.atoom` (the same keys; the
+   shape the platform delivers). Its pre-install hook migrates the main
+   database's schema as `_owner`, makes the schema `quota` in the counters'
+   database as that database's owner and grants its `_app` rights, and the
+   services sign in as `_app`, by certificate, with no password. Quota itself is
+   off unless `E2E_QUOTA_MODE` is `admin` or `on`; then the lane counts against
+   its own customer (`quota.customer` is the lane's name), never the
+   installation's `internal`.
 
-`e2ectl uninstall` (`just down`) removes the three releases in the reverse
-order: the application, the database release (which drops the database and its
-roles while the Cluster still stands), then the infrastructure.
+`e2ectl uninstall` (`just down`) removes the four releases in the reverse
+order: the application, the counters' database release and the database release
+(each drops its database and roles while the Cluster still stands), then the
+infrastructure.
 
 The images are built on the runner (`hack/snapshot.sh`: GoReleaser, exactly as a
 release) and pushed to the repository's ghcr.io packages as `ci-<sha>`; the
