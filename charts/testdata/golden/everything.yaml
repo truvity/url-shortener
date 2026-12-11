@@ -891,6 +891,7 @@ spec:
             secretName: app-secret
         - name: atoom-database-ca
           secret:
+            defaultMode: 288
             items:
             - key: ca.crt
               path: ca.crt
@@ -1804,6 +1805,7 @@ spec:
         - name: atoom-database-ca
           secret:
             secretName: atoom-server-ca
+            defaultMode: 0440
             items:
               - key: ca.crt
                 path: ca.crt

@@ -1109,6 +1109,7 @@ spec:
         - name: atoom-database-ca
           secret:
             secretName: primary-pg-server-ca
+            defaultMode: 0440
             items:
               - key: ca.crt
                 path: ca.crt

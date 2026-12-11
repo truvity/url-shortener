@@ -2834,7 +2834,14 @@ func TestAdmissionModesAreRenderedIntoTheUrlsConfiguration(t *testing.T) {
 
 func testAdmissionMode(t *testing.T, mode string) {
 	t.Helper()
-	out, err := render(t, "-f", filepath.Join("testdata", "minimal.yaml"), "--set", "quota.mode="+mode)
+	// admin and on need the counters' database, which the platform hands under
+	// postgres.extraDatabases.atoom (the render is refused without it).
+	out, err := render(t, "-f", filepath.Join("testdata", "minimal.yaml"), "--set", "quota.mode="+mode,
+		"--set", "postgres.extraDatabases.atoom.host=pg-atoom-rw",
+		"--set", "postgres.extraDatabases.atoom.database=atoom_primary",
+		"--set", "postgres.extraDatabases.atoom.ownerSecret=atoom-owner-cert",
+		"--set", "postgres.extraDatabases.atoom.appSecret=atoom-app-cert",
+		"--set", "postgres.extraDatabases.atoom.serverCASecret=atoom-server-ca")
 	if err != nil {
 		t.Fatalf("the chart does not render: %v\n%s", err, out)
 	}

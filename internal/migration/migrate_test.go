@@ -308,7 +308,8 @@ func TestTheCountersGetNoSequenceGrant(t *testing.T) {
 	var granted int
 	if err := db.Open(t, "").QueryRowContext(ctx,
 		`SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		 WHERE n.nspname = 'quota' AND c.relkind = 'S' AND has_sequence_privilege($1, c.oid, 'USAGE')`, counterAppRole).Scan(&granted); err != nil {
+		 WHERE n.nspname = 'quota' AND c.relkind = 'S'
+		   AND CASE WHEN c.relkind = 'S' THEN has_sequence_privilege($1, c.oid, 'USAGE') ELSE false END`, counterAppRole).Scan(&granted); err != nil {
 		t.Fatal(err)
 	}
 

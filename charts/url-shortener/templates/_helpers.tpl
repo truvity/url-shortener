@@ -270,6 +270,7 @@ Takes (dict "root" $ "owner" bool).
 - name: atoom-database-ca
   secret:
     secretName: {{ $ca }}
+    defaultMode: 0440
     items:
       - key: ca.crt
         path: ca.crt
