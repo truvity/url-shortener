@@ -30,6 +30,8 @@ import (
 	"connectrpc.com/otelconnect"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/truvity/cnpg/v2/clients/go/pgclient"
+
 	policytelemetry "github.com/truvity/policy/telemetry"
 	"github.com/truvity/policy/transport"
 
@@ -105,6 +107,24 @@ func run() error {
 		return err
 	}
 
+	// The quota mode, and with it whether the counters' database is needed at
+	// all, is settled HERE, before anything listens or dials. `off` (the
+	// default) reads nothing about a second database: a release that is
+	// deployed before the platform has made one starts exactly as it did.
+	// `admin` and `on` need it, and a release without it is refused with the
+	// reason, not left to fail at its first link.
+	mode, err := admission.ParseMode(cfg.Quota.Mode)
+	if err != nil {
+		return err
+	}
+	var counterConfig pgclient.Config
+	if mode != admission.ModeOff {
+		counterConfig, err = runtime.CounterDatabaseConfig(os.Getenv)
+		if err != nil {
+			return fmt.Errorf("quota.mode %q needs the counters' database: %w", mode, err)
+		}
+	}
+
 	// The probe listener comes up FIRST, before the database is dialled.
 	// While the database is away the process is alive and not ready:
 	// liveness answers, readiness says why not, and nothing restarts a
@@ -140,16 +160,20 @@ func run() error {
 	}
 
 	// Admission is OFF unless the configuration says otherwise. Off, the
-	// handler has no admitter, the quota tables are not looked at and Create
-	// runs as it always did. `admin` opens the counters and admits everything;
-	// `on` counts.
-	mode, err := admission.ParseMode(cfg.Quota.Mode)
-	if err != nil {
-		return err
-	}
+	// handler has no admitter, no second database is opened or even named, and
+	// Create runs as it always did. `admin` opens the counters and admits
+	// everything; `on` counts.
 	var handlerOptions []urls.Option
 	if mode != admission.ModeOff {
-		admitter, err := admission.OpenPostgres(groupCtx, log, db.Pool(),
+		// The counters are in the additional database, behind a pool of their
+		// own; the customers' limits are product data and are read from the
+		// main database's pool.
+		counterPool, closeCounters, err := runtime.OpenPool(groupCtx, log, counterConfig)
+		if err != nil {
+			return fmt.Errorf("open admission: %w", err)
+		}
+		defer closeCounters()
+		admitter, err := admission.OpenPostgres(groupCtx, log, counterPool, admission.NewLimits(db.Pool()),
 			admission.Options{Mode: mode, Customer: cfg.Quota.Customer})
 		if err != nil {
 			return fmt.Errorf("open admission: %w", err)

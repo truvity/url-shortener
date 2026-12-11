@@ -15,7 +15,7 @@ import (
 
 func newAdmission(t *testing.T, counter quota.Counter) *admission.Admission {
 	t.Helper()
-	a, err := admission.New(counter, admission.Options{})
+	a, err := admission.New(counter, quota.NewMemoryLimits(), admission.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

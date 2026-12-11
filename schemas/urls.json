@@ -23,7 +23,7 @@
     "quota": {
       "type": "object",
       "additionalProperties": false,
-      "description": "How far link creation goes with truvity/quota. Absent means mode `off`: no admission, and nothing else here is read. The counters are in the service's own PostgreSQL.",
+      "description": "How far link creation goes with truvity/quota. Absent means mode `off`: no admission, and nothing else here is read. The counters are in an additional database of the service's own cluster, named by the ATOOM_ libpq environment, and `admin` and `on` refuse to start without it.",
       "properties": {
         "mode": {
           "enum": [

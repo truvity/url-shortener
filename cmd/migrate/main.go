@@ -93,7 +93,37 @@ func run() error {
 		return fmt.Errorf("migrate: %w", err)
 	}
 
+	// The counters' database, when the release names one. Absent, the second
+	// database is not read from the environment, not dialled and not mentioned.
+	if cfg.Counters != nil {
+		if err := migrateCounters(ctx, log, cfg.Counters); err != nil {
+			return err
+		}
+	}
+
 	log.InfoContext(ctx, "migrated")
+	return nil
+}
+
+// migrateCounters connects to the counters' database as its owner role (the
+// same client, the ATOOM_-prefixed environment) and makes the schema `quota`
+// there.
+func migrateCounters(ctx context.Context, log *slog.Logger, c *config.MigrateCounters) error {
+	cfg, err := runtime.DatabaseConfig(runtime.Prefixed(runtime.CounterEnvPrefix, os.Getenv))
+	if err != nil {
+		return fmt.Errorf("the counters' database: %w (the chart sets the %s variables from postgres.extraDatabases.atoom)", err, runtime.CounterEnvPrefix)
+	}
+	db, closeDB, err := runtime.OpenDatabase(ctx, log, cfg)
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+
+	if err := withSpan(ctx, "migrate.counters", func(ctx context.Context) error {
+		return migration.RunCounters(ctx, log, db.Gorm, c.OwnerRole, c.AppRole)
+	}); err != nil {
+		return fmt.Errorf("migrate the counters: %w", err)
+	}
 	return nil
 }
 

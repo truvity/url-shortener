@@ -156,3 +156,48 @@ func TestRequestRetryIsNotTheStartupRetry(t *testing.T) {
 		t.Errorf("the environment's retry budget was ignored: %+v", got)
 	}
 }
+
+// The second database is read from the same libpq names with a prefix, so it
+// gets the same refusals as the first, and its own pool ceiling.
+func TestCounterDatabaseConfigIsThePrefixedEnvironment(t *testing.T) {
+	e := map[string]string{
+		"ATOOM_PGHOST":        "pg-rw.shop.svc.cluster.example",
+		"ATOOM_PGDATABASE":    "atoom_primary",
+		"ATOOM_PGUSER":        "atoom_primary_app",
+		"ATOOM_PGSSLROOTCERT": "/etc/url-shortener-atoom-pg-ca/ca.crt",
+		"ATOOM_PGSSLCERT":     "/etc/url-shortener-atoom-pg-client/tls.crt",
+		"ATOOM_PGSSLKEY":      "/etc/url-shortener-atoom-pg-client/tls.key",
+		// The main database's variables are not what this reads.
+		"PGHOST":     "main-host",
+		"PGDATABASE": "url_shortener",
+	}
+	cfg, err := runtime.CounterDatabaseConfig(env(e))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Host != "pg-rw.shop.svc.cluster.example" || cfg.Database != "atoom_primary" || cfg.User != "atoom_primary_app" {
+		t.Errorf("the connection parts did not arrive: %v", cfg)
+	}
+	if cfg.SSLCert == "" || cfg.SSLKey == "" || cfg.SSLRootCert == "" {
+		t.Errorf("the certificate parts did not arrive: %v", cfg)
+	}
+	if cfg.MaxConns != 4 {
+		t.Errorf("the counters' pool is %d connections, want 4", cfg.MaxConns)
+	}
+}
+
+// With no second database named, the answer is a refusal that says what to set,
+// and the main database's variables are never borrowed for it.
+func TestCounterDatabaseConfigRefusesWithoutADatabase(t *testing.T) {
+	e := verifyFull()
+	if runtime.CounterDatabaseConfigured(env(e)) {
+		t.Fatal("the counters' database was found in the main database's variables")
+	}
+	_, err := runtime.CounterDatabaseConfig(env(e))
+	if !errors.Is(err, runtime.ErrNoCounterDatabase) {
+		t.Fatalf("got %v, want ErrNoCounterDatabase", err)
+	}
+	if !strings.Contains(err.Error(), "postgres.extraDatabases.atoom") {
+		t.Errorf("the refusal does not say what to set: %v", err)
+	}
+}

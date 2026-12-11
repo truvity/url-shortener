@@ -46,6 +46,19 @@ func TestTheExampleConfigurationsLoad(t *testing.T) {
 		if cfg.OwnerRole == "" {
 			t.Error("ownerRole did not decode")
 		}
+		if cfg.Counters != nil {
+			t.Error("the example names a counters' database: absent must stay absent")
+		}
+	})
+
+	t.Run("migrate with the counters' database", func(t *testing.T) {
+		cfg, err := config.LoadMigrate("testdata/migrate-counters.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Counters == nil || cfg.Counters.OwnerRole != "atoom_primary_owner" || cfg.Counters.AppRole != "atoom_primary_app" {
+			t.Errorf("counters did not decode: %+v", cfg.Counters)
+		}
 	})
 
 	t.Run("redirect", func(t *testing.T) {
