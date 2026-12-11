@@ -1,4 +1,52 @@
 ---
+# Source: url-shortener/templates/networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: example-urls
+  labels:
+    app.kubernetes.io/name: url-shortener
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/component: urls
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: example
+      app.kubernetes.io/component: urls
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: example
+              app.kubernetes.io/component: web
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: example
+              app.kubernetes.io/component: stat
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: example
+              app.kubernetes.io/component: prober
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: example-caller-ns
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: example-caller
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: example-sibling
+      ports:
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 9443
+
+---
 # Source: url-shortener/templates/poddisruptionbudget.yaml
 apiVersion: policy/v1
 kind: PodDisruptionBudget

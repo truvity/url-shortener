@@ -1,0 +1,17 @@
+# A peer the policy does not take: only a podSelector and a namespaceSelector
+# are passed through, so an address range cannot widen the allow-list by a typo
+# or by a copy from another chart.
+networkPolicy:
+  urls:
+    enabled: true
+    extraFrom:
+      - ipBlock:
+          cidr: 10.0.0.0/8
+database:
+  host: pg-rw
+  owner:
+    passwordSecret: pg-owner
+  app:
+    passwordSecret: pg-app
+events:
+  url: nats://nats:4222
