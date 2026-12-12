@@ -1,0 +1,4 @@
+# Laid over ../infra-atom.yaml. The instance renders one database, from its slot.
+cnpg-database-atom:
+  databases:
+    - name: another_database

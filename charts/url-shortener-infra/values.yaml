@@ -303,8 +303,19 @@ databases:
 #
 # and `postgres.extraDatabases.atoom` must say the same: its `database`,
 # `ownerSecret` and `appSecret` are those names and its `host` is the cluster's
-# read-write Service. The component must start with `url-shortener-` and the
-# auth must stay `certificate`; the guard refuses anything else.
+# read-write Service. The guard refuses the render unless:
+#   - `databases.atom.enabled` is an explicit true or false (Helm renders this
+#     instance when the value is missing or null);
+#   - `postgres.host` is set: the counters' database sits beside the platform's
+#     shared cluster;
+#   - the component is exactly `url-shortener-atom` and the auth stays
+#     `certificate`;
+#   - this instance renders nothing else: no `roles`, `databases`,
+#     `databaseName` or `owner` here;
+#   - `grants.host` is `postgres.extraDatabases.atoom.host` and
+#     `grants.networkPolicy.dnsTo` is not empty.
+# The unaliased `cnpg-database` instance, on the shared cluster, takes no
+# `slot`, `databases` or `databaseName` either.
 #
 # What the operator of an installation supplies, and what is deliberately not
 # defaulted here because it names an environment:
@@ -320,14 +331,14 @@ databases:
 #   grants.networkPolicy.dnsTo  where the grants Job finds DNS, as
 #                               NetworkPolicy peers, e.g.
 #                                 - ipBlock: {cidr: 10.0.0.0/16}
-#                               Empty means any destination on port 53; a
-#                               cluster whose DNS is served from the node needs
-#                               the network's CIDR here.
+#                               Required: the chart's own empty default is any
+#                               destination on port 53, and a cluster whose DNS
+#                               is served from the node needs the network's CIDR.
 #   grants.serviceAccount       `{create: true}` where an admission policy
 #                               refuses pods on the namespace's default
 #                               ServiceAccount (cnpg-database 2.48.0 or later)
-#   grants.host                 the read-write Service, when it is not the
-#                               default, <clusterName>-rw in the namespace
+#   grants.host                 the read-write Service the Job dials; required,
+#                               and the same as postgres.extraDatabases.atoom.host
 #
 # `reclaimPolicy: retain` keeps the database and both roles when the objects go:
 # the counters outlive any one deployment. A preview or an ephemeral install says

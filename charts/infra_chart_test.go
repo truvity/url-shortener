@@ -1085,7 +1085,20 @@ func TestTheInfraChartRefusesTwoAccountsOfTheCountersDatabase(t *testing.T) {
 		{"atom-app-secret-mismatch.yaml", `postgres.extraDatabases.atoom.appSecret must be "` + atomAppSecret + `"`},
 		{"atom-without-extra-database.yaml", "postgres.extraDatabases.atoom is not set"},
 		{"atom-without-host.yaml", "postgres.extraDatabases.atoom.host must be set"},
-		{"atom-component-outside-the-product.yaml", `cnpg-database-atom.slot.component must start with "url-shortener-"`},
+		{"atom-component-outside-the-product.yaml", `cnpg-database-atom.slot.component must be "url-shortener-atom"`},
+		{"atom-component-near-miss.yaml", `cnpg-database-atom.slot.component must be "url-shortener-atom"`},
+		{"atom-not-shared-cluster.yaml", "databases.atom.enabled needs the shared cluster (postgres.host set)"},
+		{"atom-extra-roles.yaml", "cnpg-database-atom.roles must be empty"},
+		{"atom-extra-databases.yaml", "cnpg-database-atom.databases must be empty"},
+		{"atom-database-name.yaml", "slot and databaseName are alternatives"},
+		{"atom-owner.yaml", "cnpg-database-atom.owner must be left unset"},
+		{"atom-grants-host-missing.yaml", "cnpg-database-atom.grants.host must be set to postgres.extraDatabases.atoom.host"},
+		{"atom-grants-host-differs.yaml", "cnpg-database-atom.grants.host must be set to postgres.extraDatabases.atoom.host"},
+		{"atom-dns-peers-empty.yaml", "cnpg-database-atom.grants.networkPolicy.dnsTo is empty: name the cluster DNS peers"},
+		{"unaliased-slot.yaml", "cnpg-database.slot.component and cnpg-database.slot.lane must be empty while postgres.host is set"},
+		{"unaliased-slot-lane.yaml", "cnpg-database.slot.component and cnpg-database.slot.lane must be empty while postgres.host is set"},
+		{"unaliased-databases.yaml", "cnpg-database.databases must be empty while postgres.host is set"},
+		{"unaliased-database-name.yaml", "cnpg-database.databaseName must be empty while postgres.host is set"},
 		{"atom-password-auth.yaml", `cnpg-database-atom.slot.auth must be "certificate"`},
 		{"atom-without-slot.yaml", "cnpg-database-atom.slot.component and cnpg-database-atom.slot.lane are not both set"},
 	} {
@@ -1117,5 +1130,36 @@ func TestTheCountersDatabaseDoesNotLiftTheBanOnRoles(t *testing.T) {
 	}
 	if !strings.Contains(out, "cnpg-database.roles must be empty while postgres.host is set") {
 		t.Errorf("the refusal does not say why:\n%s", out)
+	}
+}
+
+// Helm renders an aliased dependency whose condition path is missing or null,
+// as if it were true. A guard that read the same path as "off" would let the
+// instance render with nothing holding it to postgres.extraDatabases.atoom, so
+// the switch must be an explicit boolean.
+func TestTheCountersDatabaseSwitchIsAnExplicitBoolean(t *testing.T) {
+	for _, set := range []string{
+		"databases=null",
+		"databases.atom=null",
+		"databases.atom.enabled=null",
+	} {
+		t.Run(set, func(t *testing.T) {
+			out, err := renderInfra(t, "-f", filepath.Join("testdata", "infra-atom.yaml"), "--set", set)
+			if err == nil {
+				t.Fatalf("the chart rendered with %s:\n%s", set, out)
+			}
+			if !strings.Contains(out, "set databases.atom.enabled to true or false") {
+				t.Errorf("the refusal does not say how to set the switch:\n%s", out)
+			}
+		})
+	}
+
+	// And an explicit false is off, whatever the second instance's values say.
+	out, err := renderInfra(t, infraDefaults("--set", "databases.atom.enabled=false")...)
+	if err != nil {
+		t.Fatalf("an explicit false does not render: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "cnpg-database-atom") {
+		t.Errorf("the second instance rendered although databases.atom.enabled is false:\n%s", out)
 	}
 }

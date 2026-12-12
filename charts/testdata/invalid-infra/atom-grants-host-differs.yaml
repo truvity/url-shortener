@@ -1,0 +1,5 @@
+# Laid over ../infra-atom.yaml. The grants Job would dial a Service the
+# application does not.
+cnpg-database-atom:
+  grants:
+    host: other-pg-rw.example

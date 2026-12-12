@@ -1,0 +1,11 @@
+# Laid over ../infra-atom.yaml. The names agree with the slot and the component
+# starts with url-shortener-, and it is still not the counters' database.
+postgres:
+  extraDatabases:
+    atoom:
+      database: url_shortener_other_primary
+      ownerSecret: primary-pg-role-url-shortener-other-primary-owner
+      appSecret: primary-pg-role-url-shortener-other-primary-app
+cnpg-database-atom:
+  slot:
+    component: url-shortener-other

@@ -1,0 +1,5 @@
+# Laid over ../infra-atom.yaml. The instance renders the counters' database and
+# its two slot roles, and no role of its own.
+cnpg-database-atom:
+  roles:
+    - name: someone_else

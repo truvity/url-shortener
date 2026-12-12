@@ -1,0 +1,3 @@
+# Laid over ../infra-atom.yaml. The slot derives the owner.
+cnpg-database-atom:
+  owner: someone_else

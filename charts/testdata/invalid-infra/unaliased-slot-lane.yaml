@@ -1,0 +1,4 @@
+# Laid over ../infra-atom.yaml. A lane alone is half a slot, and still refused.
+cnpg-database:
+  slot:
+    lane: primary

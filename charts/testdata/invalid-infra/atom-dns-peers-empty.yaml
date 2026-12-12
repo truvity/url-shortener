@@ -1,0 +1,6 @@
+# Laid over ../infra-atom.yaml. The grants Job's egress would admit DNS at any
+# destination.
+cnpg-database-atom:
+  grants:
+    networkPolicy:
+      dnsTo: []
