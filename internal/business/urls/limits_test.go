@@ -602,12 +602,15 @@ func TestEveryCallActsForTheConfiguredCustomerAndNoOther(t *testing.T) {
 
 	// A hand-made request that names a customer in every way a field could: the
 	// message has no such fields, so they are not read.
-	for proc, body := range map[string]string{
-		"SetLimit":    `{"meter":"` + meter + `","ceiling":"99","customer":"other","customerId":"other","scope":"SCOPE_CUSTOMER","scopeId":"other","scope_id":"other","product":"other"}`,
-		"GetLimit":    `{"meter":"` + meter + `","customer":"other","scopeId":"other"}`,
-		"GetUsage":    `{"meter":"` + meter + `","customer":"other","scopeId":"other"}`,
-		"DeleteLimit": `{"meter":"` + meter + `","customer":"other","scopeId":"other"}`,
+	// In this order, and not a map's: the check below needs SetLimit to run
+	// before DeleteLimit, and a map ranges in a different order every run.
+	for _, call := range []struct{ proc, body string }{
+		{"SetLimit", `{"meter":"` + meter + `","ceiling":"99","customer":"other","customerId":"other","scope":"SCOPE_CUSTOMER","scopeId":"other","scope_id":"other","product":"other"}`},
+		{"GetLimit", `{"meter":"` + meter + `","customer":"other","scopeId":"other"}`},
+		{"GetUsage", `{"meter":"` + meter + `","customer":"other","scopeId":"other"}`},
+		{"DeleteLimit", `{"meter":"` + meter + `","customer":"other","scopeId":"other"}`},
 	} {
+		proc, body := call.proc, call.body
 		res, err := http.Post(r.url+procPrefix+proc, jsonContent, strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
