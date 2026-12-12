@@ -1,0 +1,6 @@
+# Laid over ../infra-atom.yaml. A peer with nothing in it admits every destination.
+cnpg-database-atom:
+  grants:
+    networkPolicy:
+      dnsTo:
+        - {}

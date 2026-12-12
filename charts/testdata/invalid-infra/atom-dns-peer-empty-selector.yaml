@@ -1,0 +1,6 @@
+# Laid over ../infra-atom.yaml. An empty selector selects every namespace.
+cnpg-database-atom:
+  grants:
+    networkPolicy:
+      dnsTo:
+        - namespaceSelector: {}

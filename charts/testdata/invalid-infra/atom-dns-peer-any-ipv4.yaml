@@ -1,0 +1,10 @@
+# Laid over ../infra-atom.yaml. One good peer does not excuse a second that is
+# the whole network.
+cnpg-database-atom:
+  grants:
+    networkPolicy:
+      dnsTo:
+        - ipBlock:
+            cidr: 10.0.0.0/16
+        - ipBlock:
+            cidr: 0.0.0.0/0

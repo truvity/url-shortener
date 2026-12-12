@@ -1076,6 +1076,7 @@ func TestTheApplicationChartMountsWhatTheInfraChartCreates(t *testing.T) {
 // the second. The render refuses when they disagree, and says which value to
 // change.
 func TestTheInfraChartRefusesTwoAccountsOfTheCountersDatabase(t *testing.T) {
+	standalone := []string{"atom-without-extra-database.yaml", "unaliased-slot-own-cluster.yaml", "unaliased-slot-platform-owned.yaml", "unaliased-databases-own-cluster.yaml"}
 	for _, tc := range []struct {
 		file string
 		want string
@@ -1095,17 +1096,28 @@ func TestTheInfraChartRefusesTwoAccountsOfTheCountersDatabase(t *testing.T) {
 		{"atom-grants-host-missing.yaml", "cnpg-database-atom.grants.host must be set to postgres.extraDatabases.atoom.host"},
 		{"atom-grants-host-differs.yaml", "cnpg-database-atom.grants.host must be set to postgres.extraDatabases.atoom.host"},
 		{"atom-dns-peers-empty.yaml", "cnpg-database-atom.grants.networkPolicy.dnsTo is empty: name the cluster DNS peers"},
-		{"unaliased-slot.yaml", "cnpg-database.slot.component and cnpg-database.slot.lane must be empty while postgres.host is set"},
-		{"unaliased-slot-lane.yaml", "cnpg-database.slot.component and cnpg-database.slot.lane must be empty while postgres.host is set"},
-		{"unaliased-databases.yaml", "cnpg-database.databases must be empty while postgres.host is set"},
+		{"unaliased-slot.yaml", "cnpg-database.slot.component and cnpg-database.slot.lane must be empty:"},
+		{"unaliased-slot-lane.yaml", "cnpg-database.slot.component and cnpg-database.slot.lane must be empty:"},
+		{"unaliased-databases.yaml", "cnpg-database.databases must be empty:"},
+		{"atom-grants-disabled.yaml", "cnpg-database-atom.grants.enabled must be true"},
+		{"atom-dns-peer-empty.yaml", "cnpg-database-atom.grants.networkPolicy.dnsTo[0] names nowhere"},
+		{"atom-dns-peer-empty-selector.yaml", "cnpg-database-atom.grants.networkPolicy.dnsTo[0] names nowhere"},
+		{"atom-dns-peer-any-ipv4.yaml", "cnpg-database-atom.grants.networkPolicy.dnsTo[1] names nowhere"},
+		{"atom-dns-peer-any-ipv6.yaml", "cnpg-database-atom.grants.networkPolicy.dnsTo[0] names nowhere"},
+		{"atom-grants-image.yaml", "cnpg-database-atom.grants.image.repository must be left at the chart's default"},
+		{"atom-issuer.yaml", `cnpg-database-atom.clientCertificateIssuerRef.name must be left unset or be "cnpg-example-primary-pg"`},
+		{"unaliased-slot-own-cluster.yaml", "cnpg-database.slot.component and cnpg-database.slot.lane must be empty:"},
+		{"unaliased-slot-platform-owned.yaml", "cnpg-database.slot.component and cnpg-database.slot.lane must be empty:"},
+		{"unaliased-databases-own-cluster.yaml", "cnpg-database.databases must be empty:"},
 		{"unaliased-database-name.yaml", "cnpg-database.databaseName must be empty while postgres.host is set"},
 		{"atom-password-auth.yaml", `cnpg-database-atom.slot.auth must be "certificate"`},
 		{"atom-without-slot.yaml", "cnpg-database-atom.slot.component and cnpg-database-atom.slot.lane are not both set"},
 	} {
 		t.Run(strings.TrimSuffix(tc.file, ".yaml"), func(t *testing.T) {
 			files := []string{"infra-atom.yaml", filepath.Join("invalid-infra", tc.file)}
-			if tc.file == "atom-without-extra-database.yaml" {
-				// A key cannot be removed by a later file, so this one stands alone.
+			if slices.Contains(standalone, tc.file) {
+				// A key cannot be removed by a later file, and the install's mode is
+				// not an overlay's to change, so these stand alone.
 				files = files[1:]
 			}
 			out, err := renderInfraAtom(t, files...)

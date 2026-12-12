@@ -1,0 +1,5 @@
+# Laid over ../infra-atom.yaml. The certificates are issued by the cluster's own
+# issuer, cnpg-<namespace>-<clusterName>.
+cnpg-database-atom:
+  clientCertificateIssuerRef:
+    name: some-other-issuer

@@ -1,0 +1,7 @@
+# NOT laid over anything: this chart renders its own Cluster, and the unaliased
+# instance still renders no database of `databases`.
+postgres:
+  runtimePasswordSecret: example-pg-runtime
+cnpg-database:
+  databases:
+    - name: another_database

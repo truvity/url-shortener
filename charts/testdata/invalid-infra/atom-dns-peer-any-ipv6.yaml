@@ -1,0 +1,7 @@
+# Laid over ../infra-atom.yaml. The whole IPv6 network.
+cnpg-database-atom:
+  grants:
+    networkPolicy:
+      dnsTo:
+        - ipBlock:
+            cidr: "::/0"

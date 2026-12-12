@@ -1,0 +1,8 @@
+# NOT laid over anything: this chart renders its own Cluster, and the unaliased
+# instance still renders no database from a slot.
+postgres:
+  runtimePasswordSecret: example-pg-runtime
+cnpg-database:
+  slot:
+    component: url-shortener
+    lane: primary
