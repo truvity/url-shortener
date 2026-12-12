@@ -31,15 +31,14 @@ import (
 // with the slot component the platform gives the counters' database,
 // AtoomComponent: url-shortener-atom-<lane>-db, the database
 // url_shortener_atom_<lane>. Its component is long (c=18), and its grants Job
-// is the longest name of the lane. In the lane's own Cluster
-// (<component>-<lane>-infra-pg, l+12 bytes) that Job is 2l+39 bytes, so the
-// lane is 12 bytes at most; in the shared test Cluster (test-pg) it is l+34,
-// and gemaal's longest lane (16) fits with 13 bytes to spare. The short
-// application component is a documented exception to the platform's database
-// naming (url_shortener_<lane>), see docs/integration-testing.md. When the lanes
-// move to the shared test cluster, whose name is not per lane, the budget is no
-// longer this one and the exception goes: set Component to the product's full
-// name, the one line this change is.
+// is the longest name of the lane. In the shared test Cluster (test-pg) that
+// Job is l+34 bytes, so gemaal's longest lane (16) fits with 13 bytes to
+// spare. In a Cluster of the lane's own (E2E_OWN_CLUSTER,
+// <component>-<lane>-infra-pg, l+12 bytes) it is 2l+39 bytes, so a lane is 12
+// bytes at most there: NewNames holds a lane to the shared budget,
+// NewOwnClusterNames to the narrower one. The short application component is
+// a documented exception to the platform's database naming
+// (url_shortener_<lane>), see docs/integration-testing.md.
 const (
 	// Component is the product's short token in every name of a lane.
 	Component = "us"
@@ -103,7 +102,13 @@ type Names struct {
 	DB      string
 	AtoomDB string
 
-	// Cluster is the database Cluster the infra chart renders, <infra>-pg.
+	// OwnCluster is true when the lane has a Cluster of its own (the infra
+	// release renders it); false is the shared test Cluster.
+	OwnCluster bool
+
+	// Cluster is the database Cluster the lane's databases live in: the shared
+	// test Cluster (SharedClusterName), or, with OwnCluster, the one the infra
+	// chart renders, <infra>-pg.
 	Cluster string
 
 	// Database is the slot's database, <component>_<lane> with "-" as "_".
@@ -130,10 +135,20 @@ type Names struct {
 	AtoomGrantsJob string
 }
 
-// NewNames derives the names of a lane and refuses a pair whose derived
-// names would not fit Kubernetes' bounds, rather than cutting them: a cut
-// name is two lanes that collide.
+// NewNames derives the names of a lane on the shared test Cluster and refuses
+// a pair whose derived names would not fit Kubernetes' bounds, rather than
+// cutting them: a cut name is two lanes that collide.
 func NewNames(component, lane string) (Names, error) {
+	return newNames(component, lane, false)
+}
+
+// NewOwnClusterNames is NewNames for a lane with a Cluster of its own
+// (E2E_OWN_CLUSTER): the Cluster's name is longer, so the lane has less room.
+func NewOwnClusterNames(component, lane string) (Names, error) {
+	return newNames(component, lane, true)
+}
+
+func newNames(component, lane string, own bool) (Names, error) {
 	for what, v := range map[string]string{"component": component, "lane": lane} {
 		if !laneShape.MatchString(v) {
 			return Names{}, fmt.Errorf("%s %q must be lower-case letters, digits and -, starting with a letter", what, v)
@@ -144,12 +159,17 @@ func NewNames(component, lane string) (Names, error) {
 		return Names{}, err
 	}
 
-	n := Names{Component: component, Lane: lane}
+	n := Names{Component: component, Lane: lane, OwnCluster: own}
 	n.Release = component + "-" + lane
 	n.Infra = n.Release + "-infra"
 	n.DB = n.Release + "-db"
 	n.AtoomDB = CountersDBRelease(n.Release)
-	n.Cluster = n.Infra + "-pg"
+	n.Cluster = SharedClusterName
+
+	if own {
+		n.Cluster = n.Infra + "-pg"
+	}
+
 	n.Database = strings.ReplaceAll(component+"_"+lane, "-", "_")
 	n.HostLabel = n.Release
 	n.ExecutionID = lane
@@ -241,6 +261,25 @@ func (n Names) Ledger(ttl string) []string {
 	return pairs
 }
 
+// Teardown is the order the lane's releases are uninstalled in, given the
+// database releases to take down (the application first, every database
+// release last, as gemaal's lane rule has it): in the shared test Cluster
+// nothing the infra release made holds a database, so the infra release goes
+// before them. In a Cluster of the lane's own the infra release renders it,
+// and the databases are dropped (reclaim delete) while it still stands, so it
+// goes last.
+func (n Names) Teardown(dbs ...string) []string {
+	return teardownOrder(n.OwnCluster, n.Release, n.Infra, dbs)
+}
+
+func teardownOrder(own bool, app, infra string, dbs []string) []string {
+	if own {
+		return append(append([]string{app}, dbs...), infra)
+	}
+
+	return append([]string{app, infra}, dbs...)
+}
+
 // Selector selects every object the lane's four releases made.
 func (n Names) Selector() string {
 	return "app.kubernetes.io/instance in (" + n.Release + "," + n.DB + "," + n.AtoomDB + "," + n.Infra + ")"
@@ -253,18 +292,30 @@ type Lane struct {
 	// CI is true for a CI run (GITHUB_RUN_ID set): its lane is disposable,
 	// a person's is not.
 	CI bool
+	// OwnCluster is true when E2E_OWN_CLUSTER asks for a Cluster of the lane's
+	// own instead of the shared test Cluster.
+	OwnCluster bool
 }
 
 // ResolveLane decides the lane and the namespace from the environment, and
-// from the cluster token only for a person who set neither override:
+// from the cluster token only for a person who did not name the lane:
 //
 //	lane       E2E_LANE, else ci-<GITHUB_RUN_ID> in CI, else emp-<slug>
-//	namespace  E2E_NAMESPACE, else DefaultNamespace in CI, else emp-<slug>
+//	namespace  E2E_NAMESPACE, else the shared test namespace (SharedNamespace)
 //
 // <slug> is the one `emp:{slug}` group of the caller's own token
-// (`kubectl auth whoami`). CI never reaches it. The shared per-installation
-// namespace is configuration: set E2E_NAMESPACE.
+// (`kubectl auth whoami`). CI never reaches it, and neither does a person who
+// sets E2E_LANE.
+//
+// With E2E_OWN_CLUSTER the lane has a Cluster of its own and the old
+// namespaces apply: OwnClusterCINamespace in CI, the person's own emp-<slug>
+// otherwise.
 func ResolveLane(ctx context.Context, env func(string) string, whoami func(context.Context) ([]byte, error)) (Lane, error) {
+	own, err := ownClusterFromEnv(env)
+	if err != nil {
+		return Lane{}, err
+	}
+
 	lane := strings.TrimSpace(env("E2E_LANE"))
 	namespace := strings.TrimSpace(env("E2E_NAMESPACE"))
 
@@ -279,13 +330,22 @@ func ResolveLane(ctx context.Context, env func(string) string, whoami func(conte
 
 		if namespace == "" {
 			namespace = DefaultNamespace
+			if own {
+				namespace = OwnClusterCINamespace
+			}
 		}
 
-		return Lane{Name: lane, Namespace: namespace, CI: true}, nil
+		return Lane{Name: lane, Namespace: namespace, CI: true, OwnCluster: own}, nil
 	}
 
+	if namespace == "" && !own {
+		namespace = DefaultNamespace
+	}
+
+	// In own-Cluster mode a person's namespace is their own, which needs the
+	// slug as the lane does.
 	if lane != "" && namespace != "" {
-		return Lane{Name: lane, Namespace: namespace}, nil
+		return Lane{Name: lane, Namespace: namespace, OwnCluster: own}, nil
 	}
 
 	slug, err := slugFromCluster(ctx, whoami)
@@ -301,7 +361,7 @@ func ResolveLane(ctx context.Context, env func(string) string, whoami func(conte
 		namespace = employeeLanePrefix + slug
 	}
 
-	return Lane{Name: lane, Namespace: namespace}, nil
+	return Lane{Name: lane, Namespace: namespace, OwnCluster: own}, nil
 }
 
 func slugFromCluster(ctx context.Context, whoami func(context.Context) ([]byte, error)) (string, error) {

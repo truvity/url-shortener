@@ -187,7 +187,22 @@ func TestFromEnvResolvesTheLane(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 
-	// Switching to the shared namespace is the variable and nothing else.
+	if c.OwnCluster() || c.Cluster() != "test-pg" {
+		t.Errorf("a lane does not default to the shared Cluster: %+v", c)
+	}
+
+	// The opt-out: a Cluster of the lane's own, in this repository's former CI
+	// namespace, with the names of that shape.
+	env["E2E_OWN_CLUSTER"] = "1"
+
+	c, err = devel.FromEnvIn(t.Context(), envOf(env), noCluster, true)
+	if err != nil || !c.OwnCluster() || c.Namespace != devel.OwnClusterCINamespace || c.Cluster() != "us-ci-48048265-infra-pg" {
+		t.Errorf("%+v %v", c, err)
+	}
+
+	delete(env, "E2E_OWN_CLUSTER")
+
+	// The namespace is the variable and nothing else.
 	env["E2E_NAMESPACE"] = "shared-test"
 
 	c, err = devel.FromEnvIn(t.Context(), envOf(env), noCluster, true)

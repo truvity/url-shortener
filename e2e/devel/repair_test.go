@@ -65,8 +65,20 @@ func TestACILaneWithAStuckReleaseIsRemovedWhole(t *testing.T) {
 
 	// The cancelled attempt: infra deployed, db deployed, app mid-upgrade.
 	plan := devel.PlanRepair(rows(n, "pending-upgrade", "deployed", "deployed"), n, true, repairNow)
-	if got, want := fmt.Sprint(plan.Uninstall), fmt.Sprint([]string{n.Release, n.DB, n.Infra}); got != want || len(plan.Refuse) != 0 {
+	if got, want := fmt.Sprint(plan.Uninstall), fmt.Sprint([]string{n.Release, n.Infra, n.DB}); got != want || len(plan.Refuse) != 0 {
 		t.Errorf("got %+v, want uninstall %s", plan, want)
+	}
+
+	// With a Cluster of its own the infrastructure release holds it, so the
+	// databases go first.
+	own, err := devel.NewOwnClusterNames(devel.Component, "ci-48048265")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	plan = devel.PlanRepair(rows(own, "pending-upgrade", "deployed", "deployed"), own, true, repairNow)
+	if got, want := fmt.Sprint(plan.Uninstall), fmt.Sprint([]string{own.Release, own.DB, own.Infra}); got != want {
+		t.Errorf("own Cluster: got %s, want uninstall %s", got, want)
 	}
 
 	// Cancelled in the first install, so only infra exists, pending.

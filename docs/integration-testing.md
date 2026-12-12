@@ -50,7 +50,7 @@ An install belongs to a **lane**, and everything it makes is named from it:
 | | CI | a person |
 |---|---|---|
 | lane | `ci-<GITHUB_RUN_ID>` (no attempt: a re-run reuses its lane) | `emp-<slug>` |
-| namespace | this repository's CI namespace | `emp-<slug>` |
+| namespace | the shared test namespace (`shared-url-shortener-internal-test`) | the same |
 | application release | `us-ci-48048265300` | `us-emp-jsmit` |
 | infrastructure release | `us-ci-48048265300-infra` | `us-emp-jsmit-infra` |
 | database release | `us-ci-48048265300-db` | `us-emp-jsmit-db` |
@@ -69,28 +69,32 @@ built in one place, `NewNames` in `e2e/devel/lane.go`, and pinned by tests.
 * **The slug** is the one `emp:{slug}` group of your own cluster token (`kubectl
   auth whoami`), the way gemaal's harness reads it. `E2E_LANE` names the lane
   yourself.
-* **The namespace** is `E2E_NAMESPACE` when set; otherwise this repository's CI
-  namespace in CI, and `emp-<slug>` for a person. Moving every lane into one
-  shared namespace per installation is that variable and nothing else.
+* **The namespace** is `E2E_NAMESPACE` when set; otherwise the shared test
+  namespace, `shared-url-shortener-internal-test`, for CI and for a person
+  alike. The lane's name stays `emp-<slug>`; only the namespace moved. The
+  namespace holds ONE database Cluster, `test-pg`, which every lane's database
+  releases fill: a lane has no Cluster of its own (see "The shared test
+  Cluster" below). `E2E_OWN_CLUSTER=1` brings the old shape back, with the old
+  namespaces: this repository's former CI namespace in CI, `emp-<slug>` for a
+  person.
 * **The component is `us`**, not `url-shortener`: a documented exception to the
-  platform's database naming (`url_shortener_<lane>`), forced by length. The
-  platform's database release names a Job
-  `<cluster>-<component>-<lane>-grants`, and its pods carry that name as a
-  label, which Kubernetes caps at 63 bytes. The cluster is the lane's own
-  (`<component>-<lane>-infra-pg`), so with `c` the component's length and `l`
-  the lane's the Job's name is `2c + 2l + 19` bytes, and `c + l <= 22`. The
-  product's full name (`c = 13`) leaves 9 bytes for the lane, and a CI lane
-  (`ci-` and an 11-digit run id) is 14; `us` (`c = 2`) leaves 20. The lane's
+  platform's database naming (`url_shortener_<lane>`), forced by length when
+  the lane had a Cluster of its own. The platform's database release names a
+  Job `<cluster>-<component>-<lane>-grants`, and its pods carry that name as a
+  label, which Kubernetes caps at 63 bytes. In a lane's own Cluster
+  (`<component>-<lane>-infra-pg`) with `c` the component's length and `l` the
+  lane's the Job's name is `2c + 2l + 19` bytes, and `c + l <= 22`; the lane's
   second database release, the one for the quota counters, has the component
-  `url-shortener-atom` (`c = 18`) and a grants Job of its own, so it is the one
-  that decides: in the lane's own Cluster it is `2l + 39` bytes, so a lane is
-  12 bytes at most (a 9-digit run id, an 8-character slug), and in the shared
-  test Cluster (`test-pg`) it is `l + 34`, which holds the platform's
-  longest lane (16 bytes). A lane that would not fit is refused,
-  never cut, and tests hold the bound. The token is one constant
-  (`Component` in `e2e/devel/lane.go`): when the lanes move to the shared test
-  cluster, whose name is not per lane, the budget is another one and the
-  exception ends with a one-line change.
+  `url-shortener-atom` (`c = 18`) and a grants Job of its own, which decides:
+  `2l + 39` bytes there, so a lane is 12 bytes at most. In the shared test
+  Cluster (`test-pg`) the same Job is `l + 34`: gemaal's longest lanes (`emp-`
+  with a 12-character slug, `ci-` with a 13-digit run id, 16 bytes each) fit
+  with 13 to spare, and the longest lane is 29 bytes. Every derived name in
+  `test-pg` is held to 63 bytes and every Helm release to 53 (an
+  `installName` to 40); a lane that would not fit is refused, never cut, and
+  tests hold the bound for both shapes. The token is one constant
+  (`Component` in `e2e/devel/lane.go`); with the shared Cluster the budget no
+  longer forces it, so the exception can end with a one-line change.
 * **Ledger labels.** All four releases carry `gemaal.io/execution-id=<lane>`
   (and `gemaal.io/ttl` when `E2E_TTL`, a Go duration, is set) on the release
   Secret, so the platform's sweeper can attribute them; the label is exactly
@@ -192,11 +196,11 @@ default, `auto`, follows the old release's client-side apply. So a lane release
 that helm 3 installed moves to server-side apply on its first helm 4 upgrade. A
 CI lane never gets the flags.
 
-**Not yet verified for people.** A namespace `emp-<slug>` may lack the
-`tenancy-crd-admin` access that CI's namespace has, so whether a person can
-create the CNPG and JetStream objects the infrastructure release renders is not
-established (the platform tracks it). `just up` may fail at the
-`-infra` release for a person until then.
+**Not yet verified for people.** Whether a person's identity may create the
+JetStream objects the infrastructure release renders, and the database
+releases' objects, in the shared test namespace is not established (the
+platform tracks it). `just up` may fail at the `-infra` or a `-db` release for a
+person until then.
 
 `reset` recycles the application and database releases (the database is dropped
 and made again empty, the migration runs again); the infrastructure release,
@@ -229,15 +233,17 @@ contract's `test` for a live lane is `e2e-test` here.
 1. creates the ServiceAccounts the charts would (the archiver runs as the
    namespace's standing account that has the Pod Identity association, so the
    charts are told not to render any);
-2. installs `url-shortener-infra` as `<release>-infra` (the database Cluster,
-   the stream), waits for the database. With `postgres.clientCA` the Cluster
-   brings its own client CA and the namespaced Issuer `<infra release>-pg-client`,
-   and admits client certificates only (exception ci-own-cnpg-cluster, until
-   test-pg);
-3. installs the platform's database release `<release>-db` (`cnpg-database`
-   of truvity/cnpg, slot mode, reclaim `delete`): the database `us_<lane>`, its
-   `_owner` and `_app` roles, their client certificates and the database-level
-   grants, as the platform does on the shared clusters;
+2. installs `url-shortener-infra` as `<release>-infra` (the stream). Told where
+   the database is (`postgres.host`), the chart renders no Cluster and no
+   role. With `E2E_OWN_CLUSTER=1` it renders the lane's own Cluster instead
+   (`postgres.clientCA`: a client CA of its own and the namespaced Issuer
+   `<infra release>-pg-client`, client certificates only) and the install waits
+   for it;
+3. installs the platform's database release `us-<lane>-db` (`cnpg-database`
+   of truvity/cnpg, slot mode, reclaim `delete`) into `test-pg`: the database
+   `us_<lane>`, its `_owner` and `_app` roles, their client certificates (from
+   the ClusterIssuer `cnpg-<namespace>-test-pg`) and the database-level grants,
+   as the platform does on the shared clusters;
 4. installs the same chart a second time as `url-shortener-atom-<lane>-db`, with
    the slot component `url-shortener-atom`: the database
    `url_shortener_atom_<lane>` beside the first, in the
@@ -255,10 +261,22 @@ contract's `test` for a live lane is `e2e-test` here.
    installation's `internal`. The front end's admin endpoints are off unless
    `E2E_ADMIN` is `on`, which adds the values in "The customer's limit" below.
 
-`e2ectl uninstall` (`just down`) removes the four releases in the reverse
-order: the application, the counters' database release and the database release
-(each drops its database and roles while the Cluster still stands), then the
-infrastructure.
+`e2ectl uninstall` (`just down`) removes the four releases: the application,
+the infrastructure, then every database release last (the counters' and the
+application's; each drops its database and roles, reclaim `delete`), gemaal's
+rule for a lane. With `E2E_OWN_CLUSTER=1` the infrastructure release renders the
+Cluster, so it goes after the databases, while the Cluster still stands.
+
+### The shared test Cluster
+
+The platform fixes four things for it, and they are constants in one file
+(`e2e/devel/shared.go`): the namespace `shared-url-shortener-internal-test`, the
+Cluster `test-pg`, the ClusterIssuer of the roles' client certificates
+`cnpg-<namespace>-<cluster>` and the server CA Secret `<cluster>-server-ca`
+(the read-write host is `<cluster>-rw.<namespace>` and the cluster domain).
+The Cluster is the platform's and many lanes': a lane never hibernates it
+(`sleep` scales the lane's workloads down and leaves its data in it), waits for
+it or deletes it; `e2ectl status` shows no database line for it.
 
 The images are built on the runner (`hack/snapshot.sh`: GoReleaser, exactly as a
 release) and pushed to the repository's ghcr.io packages as `ci-<sha>`; the
@@ -355,7 +373,8 @@ The cluster's API endpoint and certificate authority, the access issuer, the
 installs domain and the shared test bucket therefore arrive as repository
 variables (`DEVEL_API_SERVER`, `DEVEL_API_CA`, `SLUIS_ISSUER`,
 `E2E_INSTALLS_DOMAIN`, `E2E_ARCHIVE_BUCKET`, `E2E_ARCHIVE_REGION`; optionally
-`E2E_NAMESPACE`, `E2E_LANE`, `E2E_TTL`, and the variables of "The customer's
+`E2E_NAMESPACE` (leave it unset: the default is the shared test namespace),
+`E2E_OWN_CLUSTER`, `E2E_LANE`, `E2E_TTL`, and the variables of "The customer's
 limit"), and `hack/kubeconfig.sh` writes the
 kubeconfig at run time.
 

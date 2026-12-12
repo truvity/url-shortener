@@ -149,6 +149,19 @@ func laneConfig(t *testing.T) devel.Config {
 	return devel.Config{Namespace: "emp-jsmit", Lane: "emp-jsmit", Names: n, Release: n.Release}
 }
 
+// ownLaneConfig is laneConfig with a Cluster of the lane's own, the only mode
+// in which the lane has a database Cluster to read, hibernate and wait for.
+func ownLaneConfig(t *testing.T) devel.Config {
+	t.Helper()
+
+	n, err := devel.NewOwnClusterNames(devel.Component, "emp-jsmit")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return devel.Config{Namespace: "emp-jsmit", Lane: "emp-jsmit", Names: n, Release: n.Release}
+}
+
 func secretRow(release string, version int, labels string) string {
 	return "sh.helm.release.v1." + release + ".v" + string(rune('0'+version)) + "   helm.sh/release.v1   1   1d   " + labels + "name=" + release + ",owner=helm,version=" + string(rune('0'+version)) + "\n"
 }

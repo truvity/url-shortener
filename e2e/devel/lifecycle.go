@@ -260,7 +260,15 @@ func workloads(ctx context.Context, c Config) ([]Workload, error) {
 	return ParseWorkloads(out)
 }
 
+// database reads the lane's own Cluster. On the shared test Cluster there is
+// none: the Cluster is the platform's and many lanes' (sleep must not
+// hibernate it, wake and install must not wait for it), so the lane has no
+// database state to read or change.
 func database(ctx context.Context, c Config) (DatabaseState, error) {
+	if !c.OwnCluster() {
+		return DatabaseState{}, nil
+	}
+
 	out, err := kubectl(ctx, "-n", c.Namespace, "get", "cluster.postgresql.cnpg.io/"+c.Cluster(), "--ignore-not-found", "-o", "json").Output()
 	if err != nil {
 		return DatabaseState{}, fmt.Errorf("read the database Cluster: %w", err)
@@ -298,7 +306,9 @@ func apply(ctx context.Context, c Config, actions []Action) error {
 
 // Sleep holds the lane against the platform's TTL sweep (keep-until, for
 // SleepHold), scales its workloads to zero (the count kept in the
-// replicas-before-sleep annotation) and hibernates its database Cluster. The
+// replicas-before-sleep annotation) and hibernates its database Cluster, when
+// the lane has one of its own (on the shared test Cluster the lane's data just
+// stays in it). The
 // hold goes first: a sleep that dies half way must not leave an idle lane
 // that the sweep may take. A lane already asleep stays so, and its hold is
 // renewed.
@@ -481,7 +491,7 @@ func Require(ctx context.Context, c Config) error {
 }
 
 // Reset clears the lane's data and keeps its infrastructure release (the
-// database Cluster and the stream): the application and the database
+// stream, and in own-Cluster mode the database Cluster): the application and the database
 // releases are recycled, so the database is dropped (reclaim delete) and made
 // again empty, and the migration runs again. It needs the packaged charts, as
 // Install does.
