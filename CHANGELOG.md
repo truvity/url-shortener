@@ -17,11 +17,12 @@ subjects under them are the GitHub Release's own list.
   `reclaimPolicy` defaults to `retain`, because the counters outlive any one
   deployment; a preview or an ephemeral install says `delete`. It is off by
   default (`databases.atom.enabled: false`), and then nothing of it is
-  rendered. What names an environment is deliberately not defaulted and is
-  supplied by whoever installs: `clusterName`, `lane`,
-  `grants.extraConnect`, `grants.networkPolicy.dnsTo` (required) and
-  `grants.host`; `grants.serviceAccount` is for clusters that refuse pods on the
-  default ServiceAccount.
+  rendered. The defaults are the primary lane on the namespace's `primary-pg`.
+  What names an environment is not defaulted and is supplied by whoever
+  installs: `grants.host` (required, and equal to
+  `postgres.extraDatabases.atoom.host`), `grants.networkPolicy.dnsTo`
+  (required) and `grants.extraConnect`; `grants.serviceAccount` is for clusters
+  that refuse pods on the default ServiceAccount.
 - **The render refuses a counters' database that disagrees with what the
   application reads.** `postgres.extraDatabases.atoom` is still what the
   application chart reads, so with the instance on it must be set, and its
@@ -41,10 +42,11 @@ subjects under them are the GitHub Release's own list.
 
 ### Changed
 
-- **The unaliased `cnpg-database` instance may no longer set `slot`,
-  `databases` or `databaseName` on the shared cluster.** It takes no slot and
-  no databases in any mode, so it cannot be turned into a second way to create
-  the counters' database. What it renders is what it did.
+- **The unaliased `cnpg-database` instance may no longer set
+  `slot.component`, `slot.lane` or `databases`, in any mode, nor
+  `databaseName` on the shared cluster.** It renders the runtime role's
+  credential and no database, so it cannot be turned into a second way to
+  create the counters' database. What it renders is what it did.
 - **Dependencies.** `cnpg-database` moves from 2.31.0 to 2.51.0 for both
   instances (slot mode needs 2.42.0 or later and `grants.serviceAccount`
   2.48.0 or later). The values schema's description of
