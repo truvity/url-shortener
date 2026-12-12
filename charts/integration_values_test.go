@@ -25,6 +25,21 @@ func develConfig() devel.Config {
 	}
 }
 
+// develOwnConfig is develConfig with a Cluster of the lane's own
+// (E2E_OWN_CLUSTER).
+func develOwnConfig() devel.Config {
+	c := develConfig()
+
+	names, err := devel.NewOwnClusterNames(devel.Component, c.Lane)
+	if err != nil {
+		panic(err)
+	}
+
+	c.Names = names
+
+	return c
+}
+
 func setArgs(set []string) []string {
 	var args []string
 	for _, s := range set {
@@ -34,12 +49,42 @@ func setArgs(set []string) []string {
 	return args
 }
 
+// On the shared test Cluster the lane's infrastructure release renders the
+// stream and no database: no Cluster, no CA and no Issuer of its own, which
+// the platform's database releases fill in the shared Cluster instead.
 func TestTheIntegrationSuitesValuesRenderTheInfrastructureChart(t *testing.T) {
 	c := develConfig()
 
 	out, err := renderInfra(t, append(setArgs(c.InfraSet()), "--namespace", c.Namespace)...)
 	if err != nil {
 		t.Fatalf("the infrastructure chart refuses the integration suite's values: %v\n%s", err, out)
+	}
+
+	for _, want := range []string{
+		"kind: Stream",
+		"account: \"" + c.Namespace + "\"",
+		"- \"" + c.Namespace + "-" + c.Release + ".redirect\"",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the infrastructure render lacks %q:\n%s", want, out)
+		}
+	}
+
+	for _, refuse := range []string{"kind: Cluster", "kind: Issuer", "hostssl all all all cert", "-pg-client"} {
+		if strings.Contains(out, refuse) {
+			t.Errorf("the infrastructure render of a lane on the shared Cluster holds %q:\n%s", refuse, out)
+		}
+	}
+}
+
+// With E2E_OWN_CLUSTER the infrastructure release renders the lane's own
+// Cluster, with a client CA of its own.
+func TestTheIntegrationSuitesOwnClusterValuesRenderTheInfrastructureChart(t *testing.T) {
+	c := develOwnConfig()
+
+	out, err := renderInfra(t, append(setArgs(c.InfraSet()), "--namespace", c.Namespace)...)
+	if err != nil {
+		t.Fatalf("the infrastructure chart refuses the integration suite's own-Cluster values: %v\n%s", err, out)
 	}
 
 	for _, want := range []string{
@@ -58,7 +103,13 @@ func TestTheIntegrationSuitesValuesRenderTheInfrastructureChart(t *testing.T) {
 }
 
 func TestTheIntegrationSuitesValuesRenderTheApplicationChart(t *testing.T) {
-	c := develConfig()
+	for name, c := range map[string]devel.Config{"shared Cluster": develConfig(), "own Cluster": develOwnConfig()} {
+		t.Run(name, func(t *testing.T) { checkApplicationRender(t, c) })
+	}
+}
+
+func checkApplicationRender(t *testing.T, c devel.Config) {
+	t.Helper()
 
 	out, err := render(t, append(setArgs(c.AppSet()), "--namespace", c.Namespace)...)
 	if err != nil {

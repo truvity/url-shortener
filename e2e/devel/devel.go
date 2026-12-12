@@ -1,7 +1,8 @@
 // Package devel is the integration suite's deploy half: it installs a
 // lane's release of the two charts into a namespace of the devel cluster (the
-// repository's CI namespace for CI, the person's own for a person; see
-// ResolveLane), and says where the lane answers.
+// shared test namespace, whose one database Cluster the lanes' database
+// releases fill; see ResolveLane and shared.go), and says where the lane
+// answers.
 //
 // THE TWO DOORS. The test process touches a release through exactly two
 // doors and nothing else:
@@ -46,8 +47,10 @@ const (
 	// ClusterAudience opens the Kubernetes API.
 	ClusterAudience = "k8s:devel"
 
-	// DefaultNamespace is this repository's CI namespace.
-	DefaultNamespace = "ci-truvity-" + App
+	// DefaultNamespace is the namespace a lane lives in unless E2E_NAMESPACE
+	// says another: the shared test namespace, for CI and for people (see
+	// shared.go).
+	DefaultNamespace = SharedNamespace
 
 	// StandingS3Account is the namespace's standing ServiceAccount that has
 	// the only Pod Identity association in a CI namespace: the archiver runs
@@ -71,12 +74,13 @@ const (
 // Config is everything an install needs from outside the repository.
 type Config struct {
 	// Namespace is the namespace the lane lives in (E2E_NAMESPACE; else the
-	// lane's own default, see ResolveLane).
+	// shared test namespace, see ResolveLane).
 	Namespace string
 	// Lane is the install's lane: ci-<run id> in CI, emp-<slug> for a person
 	// (E2E_LANE overrides).
 	Lane string
-	// Names is everything derived from the component and the lane.
+	// Names is everything derived from the component and the lane. Its
+	// OwnCluster says where the lane's databases live (E2E_OWN_CLUSTER).
 	Names Names
 	// Release is the application release, Names.Release.
 	Release string
@@ -197,7 +201,7 @@ func fromEnv(ctx context.Context, env func(string) string, whoami func(context.C
 		return Config{}, err
 	}
 
-	names, err := NewNames(Component, lane.Name)
+	names, err := newNames(Component, lane.Name, lane.OwnCluster)
 	if err != nil {
 		return Config{}, err
 	}
@@ -210,18 +214,26 @@ func fromEnv(ctx context.Context, env func(string) string, whoami func(context.C
 // InfraRelease is the infrastructure release of the pair.
 func (c Config) InfraRelease() string { return c.Names.Infra }
 
-// Cluster is the database Cluster the infra chart renders: <infra release>-pg.
+// Cluster is the database Cluster the lane's databases live in: the shared
+// test Cluster, or in own-Cluster mode the one the infra chart renders,
+// <infra release>-pg.
 func (c Config) Cluster() string { return c.Names.Cluster }
 
-// The database of a test install, in the platform's shape (truvity/arch
-// SEC-67, D-1793): the infra release's own one-instance Cluster
-// (postgres.clientCA, exception ci-own-cnpg-cluster until test-pg is live),
-// filled by the platform's database release, cnpg-database of
-// truvity/cnpg in slot mode. That release makes the database
-// <component>_<lane> (us_<lane>), its roles _owner and _app, their client certificates
-// and the database-level grants; the charts hold no database and no role. The
+// OwnCluster is true when the lane brings its own Cluster (E2E_OWN_CLUSTER);
+// false is the shared test Cluster, the default.
+func (c Config) OwnCluster() bool { return c.Names.OwnCluster }
+
+// The database of a test install, in the platform's shape: the platform's
+// database release, cnpg-database of
+// truvity/cnpg in slot mode, filled into the namespace's shared test Cluster
+// (shared.go). That release makes the database <component>_<lane>
+// (us_<lane>), its roles _owner and _app, their client certificates and the
+// database-level grants; the charts hold no database and no role. The
 // services sign in as _app and the migration Job as _owner, by certificate,
 // with no password.
+//
+// Until the lanes moved onto the shared Cluster each had one of its own, in
+// the infra release (postgres.clientCA); that stays behind E2E_OWN_CLUSTER=1.
 const (
 	// CNPGDatabaseChart is the platform's database release chart.
 	CNPGDatabaseChart = "oci://ghcr.io/truvity/charts/cnpg-database"
@@ -232,10 +244,9 @@ const (
 	// The slot's component and lane are the install's own (Names.Component
 	// and Names.Lane): the database is per lane. The grants Job is named
 	// <cluster>-<component>-<lane>-grants and its pods carry that name as a
-	// label, so it must stay under Kubernetes' 63-byte label limit. It ran
-	// past it when the slot's lane was a constant only because the release
-	// name carried the run and the attempt; NewNames now refuses any pair
-	// that would, and the component is the short token Component.
+	// label, so it must stay under Kubernetes' 63-byte label limit. NewNames
+	// refuses any pair that would, and the component is the short token
+	// Component.
 
 	// clusterDomain is the Kubernetes cluster domain, the chart's default
 	// (database.clusterDomain).
@@ -247,9 +258,7 @@ func (c Config) DBRelease() string { return c.Names.DB }
 
 // DatabaseHost is the read-write Service of the Cluster, fully qualified, the
 // name the server certificate CNPG issues for it carries.
-func (c Config) DatabaseHost() string {
-	return c.Cluster() + "-rw." + c.Namespace + ".svc." + clusterDomain
-}
+func (c Config) DatabaseHost() string { return ClusterHost(c.Cluster(), c.Namespace) }
 
 // DatabaseName is the slot's database, <component>_<lane> with "-" as "_".
 func (c Config) DatabaseName() string { return c.Names.Database }
@@ -259,12 +268,36 @@ func (c Config) RoleSecret(role string) string {
 	return c.Cluster() + "-role-" + c.Names.Component + "-" + c.Names.Lane + "-" + role
 }
 
-// ServerCASecret is the Cluster's own server authority (CNPG's, key ca.crt).
-func (c Config) ServerCASecret() string { return c.Cluster() + "-ca" }
+// ServerCASecret is the Cluster's server authority (key ca.crt): the shared
+// Cluster's <cluster>-server-ca, or in own-Cluster mode CNPG's own,
+// <cluster>-ca.
+func (c Config) ServerCASecret() string {
+	if c.OwnCluster() {
+		return c.Cluster() + "-ca"
+	}
 
-// ClientIssuer is the namespaced Issuer of the roles' client certificates,
-// which the infra release renders with postgres.clientCA.
-func (c Config) ClientIssuer() string { return c.Cluster() + "-client" }
+	return SharedServerCA(c.Cluster())
+}
+
+// ClientIssuer is the issuer of the roles' client certificates: the shared
+// Cluster's ClusterIssuer cnpg-<namespace>-<cluster>, or in own-Cluster mode
+// the namespaced Issuer the infra release renders with postgres.clientCA.
+func (c Config) ClientIssuer() string {
+	if c.OwnCluster() {
+		return c.Cluster() + "-client"
+	}
+
+	return SharedIssuer(c.Namespace, c.Cluster())
+}
+
+// ClientIssuerKind is the kind of ClientIssuer.
+func (c Config) ClientIssuerKind() string {
+	if c.OwnCluster() {
+		return "Issuer"
+	}
+
+	return "ClusterIssuer"
+}
 
 // AtoomDBRelease is the install's second database release, the one that makes
 // the counters' database.
@@ -292,7 +325,7 @@ func (c Config) AtoomDBSet() []string {
 		"slot.appConnectionLimit=8",
 		"reclaimPolicy=delete",
 		"clientCertificateIssuerRef.name=" + c.ClientIssuer(),
-		"clientCertificateIssuerRef.kind=Issuer",
+		"clientCertificateIssuerRef.kind=" + c.ClientIssuerKind(),
 		"clientCertificateIssuerRef.group=cert-manager.io",
 		"grants.enabled=true",
 		"grants.serverCASecret=" + c.ServerCASecret(),
@@ -310,7 +343,7 @@ func (c Config) DBSet() []string {
 		"slot.appConnectionLimit=30",
 		"reclaimPolicy=delete",
 		"clientCertificateIssuerRef.name=" + c.ClientIssuer(),
-		"clientCertificateIssuerRef.kind=Issuer",
+		"clientCertificateIssuerRef.kind=" + c.ClientIssuerKind(),
 		"clientCertificateIssuerRef.group=cert-manager.io",
 		"grants.enabled=true",
 		"grants.serverCASecret=" + c.ServerCASecret(),
@@ -339,14 +372,16 @@ func accountsOf(release string) []string {
 	return []string{release + "-redirect", release + "-urls", release + "-web", release + "-stat", release + "-migrate"}
 }
 
-// InfraSet is the infrastructure release's values.
+// InfraSet is the infrastructure release's values. On the shared test Cluster
+// it renders no Cluster and no role (the chart does that for any release that
+// is told where its database is, postgres.host); in own-Cluster mode it
+// renders the lane's Cluster with a client CA of its own.
 func (c Config) InfraSet() []string {
-	return []string{
+	set := []string{
 		// The name the pair shares: the stream and the subjects derive from
 		// it, and the application release below is told the same.
 		"installName=" + c.Release,
 		"tier=test",
-		"postgres.clientCA=true",
 		// The broker gives each namespace an account of its own; the stream
 		// is created inside it, and one copy is a test's answer. FILE
 		// storage, because a namespace's account carries no memory-storage
@@ -357,6 +392,12 @@ func (c Config) InfraSet() []string {
 		"events.storage=file",
 		"events.maxAge=1h",
 	}
+
+	if c.OwnCluster() {
+		return append(set, "postgres.clientCA=true")
+	}
+
+	return append(set, "postgres.host="+c.DatabaseHost())
 }
 
 // AppSet is the application release's values. Everything in it is

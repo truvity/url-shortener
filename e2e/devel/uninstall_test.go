@@ -142,3 +142,87 @@ func TestUninstallsWaitLegacyOnHelm4AndPlainOnHelm3(t *testing.T) {
 		})
 	}
 }
+
+// helmCalls are the release names of every `helm <verb>` call, in order.
+func helmCalls(calls []string, verb string) []string {
+	var out []string
+
+	for _, call := range calls {
+		fields := strings.Fields(call)
+		if len(fields) < 5 || fields[0] != "helm" || fields[3] != verb {
+			continue
+		}
+
+		// `helm upgrade --install <release>`; `helm uninstall <release>`.
+		if fields[4] == "--install" && len(fields) > 5 {
+			out = append(out, fields[5])
+		} else {
+			out = append(out, fields[4])
+		}
+	}
+
+	return out
+}
+
+// The uninstall order: the application, then the infrastructure, then every
+// database release last (gemaal's lane rule). With a Cluster of the lane's own
+// the infrastructure release renders it, and the databases are dropped while
+// it stands, so it goes after them.
+func TestUninstallTakesTheDatabasesDownLast(t *testing.T) {
+	for name, tc := range map[string]struct {
+		c    devel.Config
+		want []string
+	}{
+		"shared Cluster": {laneConfig(t), []string{"us-emp-jsmit", "us-emp-jsmit-infra", "url-shortener-atom-emp-jsmit-db", "us-emp-jsmit-db"}},
+		"own Cluster":    {ownLaneConfig(t), []string{"us-emp-jsmit", "url-shortener-atom-emp-jsmit-db", "us-emp-jsmit-db", "us-emp-jsmit-infra"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := fakeHelmAndKubectl(t, "v4.3.1", "[]")
+
+			if err := devel.Uninstall(context.Background(), tc.c); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := helmCalls(calls(), "uninstall"); !slices.Equal(got, tc.want) {
+				t.Errorf("uninstalled %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// The shared Cluster is not the lane's: an install renders no Cluster in the
+// infra release, waits for none, and sleeps or wakes none; the two database
+// releases go in after the infra release and before the application.
+func TestInstallOnTheSharedClusterTouchesNoCluster(t *testing.T) {
+	calls := fakeHelmAndKubectl(t, "v4.3.1", "[]")
+
+	charts := t.TempDir()
+	for _, name := range []string{devel.App + "-0.1.0.tgz", devel.App + "-infra-0.1.0.tgz"} {
+		if err := os.WriteFile(filepath.Join(charts, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	c := laneConfig(t)
+	c.ChartsDir = charts
+
+	if err := devel.Install(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+
+	got := calls()
+
+	if want := []string{"us-emp-jsmit-infra", "us-emp-jsmit-db", "url-shortener-atom-emp-jsmit-db", "us-emp-jsmit"}; !slices.Equal(helmCalls(got, "upgrade"), want) {
+		t.Errorf("installed %q, want %q", helmCalls(got, "upgrade"), want)
+	}
+
+	for _, call := range got {
+		if strings.Contains(call, "cluster.postgresql.cnpg.io") {
+			t.Errorf("the lane read or changed a Cluster it does not own: %q", call)
+		}
+
+		if strings.Contains(call, "postgres.clientCA") {
+			t.Errorf("the infra release was asked for a Cluster: %q", call)
+		}
+	}
+}

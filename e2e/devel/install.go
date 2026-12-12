@@ -95,11 +95,13 @@ func ChartTgzs(dir string) (app, infra string, err error) {
 // chart upgrade does not put back the replicas `sleep` took away:
 //
 //  1. the accounts, which the charts take by name and never invent;
-//  2. the infrastructure release (the database Cluster with its own client CA,
-//     the stream), and a wait for the database to be ready;
-//  3. the platform's database release (cnpg-database, slot mode), which makes
-//     the database, its _owner and _app roles, their client certificates and
-//     the database-level grants (helm --wait returns after its grants hook);
+//  2. the infrastructure release (the stream; in own-Cluster mode also the
+//     database Cluster with its own client CA, and a wait for it to be ready);
+//  3. the platform's database releases (cnpg-database, slot mode), into the
+//     shared test Cluster (or the lane's own), which make the database, its
+//     _owner and _app roles, their client certificates and the database-level
+//     grants (helm --wait returns after its grants hook): the application's
+//     and the counters';
 //  4. the application release, whose pre-install hook migrates the schema in
 //     the cluster as _owner (helm --wait returns only when it completed).
 //
@@ -134,12 +136,16 @@ func Install(ctx context.Context, c Config) error {
 		return err
 	}
 
-	step("waiting for the database %s", c.Cluster())
+	// The shared Cluster is the platform's, not this lane's: it is not ours to
+	// wait for, and the database release's own --wait says whether it answers.
+	if c.OwnCluster() {
+		step("waiting for the database %s", c.Cluster())
 
-	if err := waitDatabase(ctx, c, clusterTimeout, pollInterval); err != nil {
-		Diagnose(ctx, c)
+		if err := waitDatabase(ctx, c, clusterTimeout, pollInterval); err != nil {
+			Diagnose(ctx, c)
 
-		return fmt.Errorf("the database did not become ready: %w", err)
+			return fmt.Errorf("the database did not become ready: %w", err)
+		}
 	}
 
 	step("database release %s (%s %s)", c.DBRelease(), CNPGDatabaseChart, CNPGDatabaseVersion)
@@ -254,9 +260,10 @@ func (c Config) ensureAccounts(ctx context.Context) error {
 	return nil
 }
 
-// Uninstall removes what Install made, in the reverse order: the application,
-// the database release (reclaim delete drops the database and its roles while
-// the Cluster still stands), then the infrastructure. It is meant for
+// Uninstall removes what Install made: the application, the infrastructure,
+// then every database release last (reclaim delete drops the database and its
+// roles). In own-Cluster mode the infrastructure release renders the Cluster,
+// so it goes after the databases, while the Cluster still stands. It is meant for
 // `if: always()`: it tolerates everything already being gone, and wakes a
 // sleeping lane first (a hibernated Cluster cannot drop its database).
 func Uninstall(ctx context.Context, c Config) error {
@@ -272,7 +279,7 @@ func Uninstall(ctx context.Context, c Config) error {
 func uninstallRelease(ctx context.Context, c Config, release string) error {
 	var errs []error
 
-	for _, name := range []string{release, CountersDBRelease(release), release + "-db", release + "-infra"} {
+	for _, name := range teardownOrder(c.OwnCluster(), release, release+"-infra", []string{CountersDBRelease(release), release + "-db"}) {
 		step("uninstalling %s", name)
 
 		out, err := output(helm(ctx, uninstallArgs(c, name)...))
@@ -480,11 +487,18 @@ func Diagnose(ctx context.Context, c Config) {
 
 // Env is what the test process reads: the lane's public base URL, and the
 // lane and namespace (so the test process does not ask the cluster who the
-// person is a second time).
+// person is a second time), and the switch of own-Cluster mode when it is on
+// (so the names the test process derives are the ones the install used).
 func Env(c Config) map[string]string {
-	return map[string]string{
+	env := map[string]string{
 		"E2E_URL":       c.BaseURL(),
 		"E2E_NAMESPACE": c.Namespace,
 		"E2E_LANE":      c.Lane,
 	}
+
+	if c.OwnCluster() {
+		env[OwnClusterVar] = "1"
+	}
+
+	return env
 }
