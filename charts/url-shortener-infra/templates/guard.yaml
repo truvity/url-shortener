@@ -33,6 +33,20 @@ release owns every role, so this chart's cnpg-database renders none. */}}
 {{- if $cnpg.roles }}
 {{- fail "cnpg-database.roles must be empty while postgres.host is set: the platform's database release owns the roles on the shared cluster (truvity/arch SEC-67)" }}
 {{- end }}
+{{- /* The unaliased instance renders nothing of a database of its own here:
+cnpg-database 2.42.0 and later can (slot mode, `databases`, `databaseName`), and
+a database rendered here would be a second owner of what the platform's release
+declares. The counters' database is the SECOND instance's, below. */}}
+{{- $slotOf := $cnpg.slot | default dict }}
+{{- if or $slotOf.component $slotOf.lane }}
+{{- fail "cnpg-database.slot.component and cnpg-database.slot.lane must be empty while postgres.host is set: the platform's database release owns the databases on the shared cluster; the counters' database is cnpg-database-atom's (databases.atom.enabled)" }}
+{{- end }}
+{{- if $cnpg.databases }}
+{{- fail "cnpg-database.databases must be empty while postgres.host is set: the platform's database release owns the databases on the shared cluster" }}
+{{- end }}
+{{- if $cnpg.databaseName }}
+{{- fail "cnpg-database.databaseName must be empty while postgres.host is set: the platform's database release owns the databases on the shared cluster" }}
+{{- end }}
 {{- if $pg.runtimePassword.generate }}
 {{- fail "postgres.runtimePassword.generate is set while postgres.host is set: the shared cluster's roles sign in by client certificate, with no password" }}
 {{- end }}
@@ -118,21 +132,55 @@ The application chart does not read that instance. It reads
 `postgres.extraDatabases.atoom` (host, database, ownerSecret, appSecret), and
 derives the two roles from the database name. So the same fact is stated twice
 again, here under `postgres.extraDatabases.atoom` and under
-`cnpg-database-atom.slot`, and the way it drifts is a Database nothing opens
-or a Secret nothing mounts. The render refuses unless they agree. The unaliased
+`cnpg-database-atom`, and the way it drifts is a Database nothing opens or a
+Secret nothing mounts. The render refuses unless they agree. The unaliased
 instance's ban on roles (above) is unchanged: this instance renders the
 counters' database and its two slot roles, which the unaliased one never does.
+
+Helm decides whether the instance renders at all from the condition
+`databases.atom.enabled`, and treats a path that is missing, null or not a
+boolean as ENABLED. So the guard cannot read the switch the way a template
+would (`dig ... false`): it requires an explicit boolean, and runs every check
+below whenever the instance would render.
 */}}
-{{- if (dig "atom" "enabled" false (.Values.databases | default dict)) }}
+{{- $dbs := .Values.databases }}
+{{- $atomSwitch := "" }}
+{{- if kindIs "map" $dbs }}
+{{- if kindIs "map" $dbs.atom }}
+{{- $atomSwitch = $dbs.atom.enabled }}
+{{- end }}
+{{- end }}
+{{- if not (kindIs "bool" $atomSwitch) }}
+{{- fail "set databases.atom.enabled to true or false: Helm renders the cnpg-database-atom instance when the value is missing or null, and the guard that holds it to postgres.extraDatabases.atoom needs to know" }}
+{{- end }}
+{{- if $atomSwitch }}
+{{- if not (include "url-shortener-infra.pgShared" .) }}
+{{- fail "databases.atom.enabled needs the shared cluster (postgres.host set): the counters' database is declared beside the platform's cluster, and the application chart reads it from postgres.extraDatabases.atoom" }}
+{{- end }}
 {{- $atom := index .Values "cnpg-database-atom" | default dict }}
+{{- /* This instance renders the counters' database and its two slot roles and
+nothing else: no role of its own, no second database, and no names the slot
+does not derive. */}}
+{{- if $atom.roles }}
+{{- fail "cnpg-database-atom.roles must be empty: the instance renders the counters' database and its two slot roles, and nothing else" }}
+{{- end }}
+{{- if $atom.databases }}
+{{- fail "cnpg-database-atom.databases must be empty: the instance renders the counters' database from its slot, and nothing else" }}
+{{- end }}
+{{- if $atom.databaseName }}
+{{- fail "cnpg-database-atom.databaseName must be empty: the slot derives the database name" }}
+{{- end }}
+{{- if ne ($atom.owner | default "app") "app" }}
+{{- fail (printf "cnpg-database-atom.owner must be left unset (got %q): the slot derives the owner" $atom.owner) }}
+{{- end }}
 {{- $slot := $atom.slot | default dict }}
 {{- $component := $slot.component | default "" }}
 {{- $lane := $slot.lane | default "" }}
 {{- if or (not $component) (not $lane) }}
 {{- fail "databases.atom.enabled is true but cnpg-database-atom.slot.component and cnpg-database-atom.slot.lane are not both set: the counters' database is derived from them" }}
 {{- end }}
-{{- if not (hasPrefix "url-shortener-" $component) }}
-{{- fail (printf "cnpg-database-atom.slot.component must start with \"url-shortener-\" (got %q): this chart declares only its own product's databases" $component) }}
+{{- if ne $component "url-shortener-atom" }}
+{{- fail (printf "cnpg-database-atom.slot.component must be \"url-shortener-atom\" (got %q): this chart declares the counters' database of its own product, and nothing else" $component) }}
 {{- end }}
 {{- if ne ($slot.auth | default "certificate") "certificate" }}
 {{- fail (printf "cnpg-database-atom.slot.auth must be \"certificate\" (got %q): the application chart mounts each role's client certificate and signs in without a password" $slot.auth) }}
@@ -158,5 +206,14 @@ counters' database and its two slot roles, which the unaliased one never does.
 {{- end }}
 {{- if ne ($extra.appSecret | default "") (printf "%s-app" $secretStem) }}
 {{- fail (printf "postgres.extraDatabases.atoom.appSecret must be %q, the app role's client certificate Secret that cnpg-database-atom derives (got %q)" (printf "%s-app" $secretStem) ($extra.appSecret | default "")) }}
+{{- end }}
+{{- /* The grants Job dials the host the application dials, and finds DNS where
+the operator says; neither has a default that names an environment. */}}
+{{- $grants := $atom.grants | default dict }}
+{{- if ne ($grants.host | default "") $extra.host }}
+{{- fail (printf "cnpg-database-atom.grants.host must be set to postgres.extraDatabases.atoom.host %q, the read-write Service the grants Job dials (got %q)" $extra.host ($grants.host | default "")) }}
+{{- end }}
+{{- if not (($grants.networkPolicy | default dict).dnsTo) }}
+{{- fail "cnpg-database-atom.grants.networkPolicy.dnsTo is empty: name the cluster DNS peers (NetworkPolicy peers, for example an ipBlock of the network's CIDR) the grants Job reaches DNS at" }}
 {{- end }}
 {{- end }}

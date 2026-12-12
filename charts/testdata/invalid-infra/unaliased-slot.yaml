@@ -1,0 +1,6 @@
+# Laid over ../infra-atom.yaml. On the shared cluster the unaliased instance
+# renders no database of its own; the counters' database is the alias's.
+cnpg-database:
+  slot:
+    component: url-shortener
+    lane: primary

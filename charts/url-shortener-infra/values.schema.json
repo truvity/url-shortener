@@ -146,7 +146,7 @@
         },
         "extraDatabases": {
           "type": "object",
-          "description": "The product's further databases on the shared cluster, by name, as the platform delivers them (the same five keys as the interface above, handed on as given). Not read by this chart and nothing is rendered for it: the databases and their roles belong to the platform's database release, and the application chart reads them.",
+          "description": "The product's further databases on the shared cluster, by name, as the platform delivers them (the same five keys as the interface above, handed on as given). The application chart reads them. This chart renders nothing for them and reads only `atoom`, and only while databases.atom.enabled: templates/guard.yaml then holds its host, database, ownerSecret and appSecret to what the cnpg-database-atom instance derives. Otherwise the databases and their roles belong to the platform's database release.",
           "additionalProperties": {
             "type": "object",
             "properties": {

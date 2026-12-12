@@ -1,0 +1,5 @@
+# Laid over ../infra-atom.yaml. The unaliased instance declares no database
+# on the shared cluster.
+cnpg-database:
+  databases:
+    - name: another_database

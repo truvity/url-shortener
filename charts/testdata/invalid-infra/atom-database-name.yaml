@@ -1,0 +1,4 @@
+# Laid over ../infra-atom.yaml. The slot derives the database name. The chart's
+# own guard would refuse this too, but cnpg-database refuses it first.
+cnpg-database-atom:
+  databaseName: another_database

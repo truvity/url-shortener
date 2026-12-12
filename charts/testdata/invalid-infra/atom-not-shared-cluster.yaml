@@ -1,0 +1,5 @@
+# Laid over ../infra-atom.yaml. The counters' database is declared beside the
+# platform's shared cluster; with no postgres.host this chart would render its
+# own Cluster and nothing would agree on where the database is.
+postgres:
+  host: ""
