@@ -186,7 +186,8 @@ func TestTheGrantsJobFitsAKubernetesLabelInAnOwnCluster(t *testing.T) {
 }
 
 // The names of a lane of gemaal's longest shapes (emp-<slug> with a 12-character
-// slug, ci-<run id> with 13 digits: 16 characters each) in the shared test
+// slug, 16 characters; ci-<run id> with 12 digits, 15; and a 13-digit one, 16,
+// beyond the lane grammar and kept as headroom) in the shared test
 // Cluster, where the lanes live: every name derived from the lane and the
 // slot is held to its Kubernetes bound. A Helm release is 53 and an
 // installName 40; anything that becomes a label value is 63, the grants Job
@@ -201,10 +202,11 @@ func TestTheLongestLanesFitEveryDerivedNameInTheSharedCluster(t *testing.T) {
 
 	for _, lane := range []string{
 		"emp-" + strings.Repeat("s", 12), // gemaal's longest employee lane, 16
-		"ci-" + strings.Repeat("9", 13),  // a 13-digit run id, 16
+		"ci-" + strings.Repeat("9", 12),  // the longest CI lane the grammar admits, 15
+		"ci-" + strings.Repeat("9", 13),  // headroom past the grammar, 16
 	} {
-		if len(lane) != 16 {
-			t.Fatalf("%s is %d characters, the test is about 16", lane, len(lane))
+		if len(lane) < 15 || len(lane) > 16 {
+			t.Fatalf("%s is %d characters, the test is about 15 and 16", lane, len(lane))
 		}
 
 		n, err := devel.NewNames(devel.Component, lane)
@@ -433,15 +435,63 @@ func TestALaneForAPerson(t *testing.T) {
 	}
 
 	// A lane override keeps the shared namespace, and the cluster is not asked.
-	lane, err = devel.ResolveLane(t.Context(), envOf(map[string]string{"E2E_LANE": "emp-jsmit-b"}), noCluster)
-	if err != nil || lane.Name != "emp-jsmit-b" || lane.Namespace != devel.SharedNamespace {
+	lane, err = devel.ResolveLane(t.Context(), envOf(map[string]string{"E2E_LANE": "emp-jsmitb"}), noCluster)
+	if err != nil || lane.Name != "emp-jsmitb" || lane.Namespace != devel.SharedNamespace {
 		t.Errorf("%+v %v", lane, err)
 	}
 
 	// Both overrides: nothing to ask the cluster.
-	lane, err = devel.ResolveLane(t.Context(), envOf(map[string]string{"E2E_LANE": "emp-x", "E2E_NAMESPACE": "ns-x"}), noCluster)
-	if err != nil || lane.Name != "emp-x" || lane.Namespace != "ns-x" {
+	lane, err = devel.ResolveLane(t.Context(), envOf(map[string]string{"E2E_LANE": "emp-xy", "E2E_NAMESPACE": "ns-x"}), noCluster)
+	if err != nil || lane.Name != "emp-xy" || lane.Namespace != "ns-x" {
 		t.Errorf("%+v %v", lane, err)
+	}
+}
+
+// The shared test Cluster admits a lane's roles by the platform's lane grammar
+// and nothing wider; a lane outside it is refused before anything is
+// installed, whether it came from the person's token, the run id or E2E_LANE.
+// With a Cluster of the lane's own the old, wider shapes stay.
+func TestALaneOutsideTheSharedGrammarIsRefusedEarly(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env    map[string]string
+		groups []string
+		ok     bool
+	}{
+		"employee":                     {groups: []string{"emp:abcde"}, ok: true},
+		"employee, longest slug":       {groups: []string{"emp:abcdefghijkl"}, ok: true},
+		"employee with a hyphen":       {groups: []string{"emp:john-doe"}},
+		"employee, leading digit":      {groups: []string{"emp:1abc"}},
+		"employee, slug of one":        {groups: []string{"emp:a"}},
+		"employee, slug of 13":         {groups: []string{"emp:abcdefghijklm"}},
+		"CI run id":                    {env: map[string]string{"GITHUB_RUN_ID": "48974338923"}, ok: true},
+		"CI run id, 12 digits":         {env: map[string]string{"GITHUB_RUN_ID": strings.Repeat("4", 12)}, ok: true},
+		"CI run id, 13 digits":         {env: map[string]string{"GITHUB_RUN_ID": strings.Repeat("4", 13)}},
+		"override, employee":           {env: map[string]string{"E2E_LANE": "emp-abcde"}, ok: true},
+		"override, hyphen":             {env: map[string]string{"E2E_LANE": "emp-john-doe"}},
+		"override, leading digit":      {env: map[string]string{"E2E_LANE": "emp-1abc"}},
+		"override, CI":                 {env: map[string]string{"E2E_LANE": "ci-48974338923"}, ok: true},
+		"override, CI, 13 digits":      {env: map[string]string{"E2E_LANE": "ci-" + strings.Repeat("4", 13)}},
+		"override, other prefix":       {env: map[string]string{"E2E_LANE": "bob-smith"}},
+		"override of a CI run":         {env: map[string]string{"GITHUB_RUN_ID": "7", "E2E_LANE": "ci-7-b"}},
+		"override of a CI run, shaped": {env: map[string]string{"GITHUB_RUN_ID": "7", "E2E_LANE": "emp-abcde"}, ok: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lane, err := devel.ResolveLane(t.Context(), envOf(tc.env), whoami(tc.groups...))
+
+			switch {
+			case tc.ok && err != nil:
+				t.Errorf("refused: %v", err)
+			case !tc.ok && (err == nil || !strings.Contains(err.Error(), "lane grammar")):
+				t.Errorf("accepted %+v (%v)", lane, err)
+			}
+		})
+	}
+
+	// A Cluster of the lane's own keeps the wider shapes.
+	for _, l := range []string{"emp-john-doe", "emp-1abc", "ci-" + strings.Repeat("4", 13), "emp-jsmit-b"} {
+		if _, err := devel.ResolveLane(t.Context(), envOf(map[string]string{"E2E_OWN_CLUSTER": "1", "E2E_LANE": l, "E2E_NAMESPACE": "kind"}), noCluster); err != nil {
+			t.Errorf("own Cluster, lane %q: %v", l, err)
+		}
 	}
 }
 
