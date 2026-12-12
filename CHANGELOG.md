@@ -4,6 +4,60 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## v1.63.0
+
+### Added
+
+- **The infra chart can declare the quota counters' database.** With
+  `databases.atom.enabled: true` the chart renders a second instance of the
+  shared `cnpg-database` chart (`cnpg-database-atom`) in slot mode: the
+  component `url-shortener-atom` on lane `primary` gives the database
+  `url_shortener_atom_primary`, its owner and app roles, a client certificate
+  for each, and the grants Job that closes the database to every other role.
+  `reclaimPolicy` defaults to `retain`, because the counters outlive any one
+  deployment; a preview or an ephemeral install says `delete`. It is off by
+  default (`databases.atom.enabled: false`), and then nothing of it is
+  rendered. What names an environment is deliberately not defaulted and is
+  supplied by whoever installs: `clusterName`, `lane`,
+  `grants.extraConnect`, `grants.networkPolicy.dnsTo` (required) and
+  `grants.host`; `grants.serviceAccount` is for clusters that refuse pods on the
+  default ServiceAccount.
+- **The render refuses a counters' database that disagrees with what the
+  application reads.** `postgres.extraDatabases.atoom` is still what the
+  application chart reads, so with the instance on it must be set, and its
+  `host`, `database`, `ownerSecret` and `appSecret` must be what the instance
+  derives; the render is refused naming the value otherwise. The guard also
+  requires `databases.atom.enabled` to be an explicit boolean (Helm renders an
+  aliased dependency whose condition is missing or null as if it were true),
+  the shared cluster (`postgres.host`), the slot component exactly
+  `url-shortener-atom`, certificate authentication, and no roles, databases,
+  `databaseName` or `owner` of the instance's own. `grants.host` must be the
+  host of `postgres.extraDatabases.atoom`, `grants.networkPolicy.dnsTo` must
+  name somewhere (a non-empty selector, or an `ipBlock` that is not the whole
+  network), the grants Job must stay on so that CONNECT and TEMPORARY are
+  revoked from PUBLIC, the Job's image repository stays the chart's default
+  because the Job holds the owner's key, and a client certificate issuer, if
+  given, is the cluster's own.
+
+### Changed
+
+- **The unaliased `cnpg-database` instance may no longer set `slot`,
+  `databases` or `databaseName` on the shared cluster.** It takes no slot and
+  no databases in any mode, so it cannot be turned into a second way to create
+  the counters' database. What it renders is what it did.
+- **Dependencies.** `cnpg-database` moves from 2.31.0 to 2.51.0 for both
+  instances (slot mode needs 2.42.0 or later and `grants.serviceAccount`
+  2.48.0 or later). The values schema's description of
+  `postgres.extraDatabases` now says the infra chart reads `atoom`, and
+  documents the new `databases` and `cnpg-database-atom` keys.
+- **Upgrading: nothing changes unless you switch it on.** With the defaults,
+  including the values of a stage or production installation that does not set
+  `databases.atom.enabled`, the rendered objects are the same as in v1.62.0:
+  the counters' database is not declared, and the only difference is the newer
+  `cnpg-database` dependency, whose unaliased instance renders what it did. To
+  turn it on, set `postgres.extraDatabases.atoom`, then `databases.atom.enabled:
+  true` with the `cnpg-database-atom` values listed above.
+
 ## v1.62.0
 
 ### Added
