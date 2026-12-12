@@ -316,6 +316,8 @@ metadata:
     app.kubernetes.io/component: web
 data:
   web.yaml: |
+    admin:
+      enabled: true
     assets:
       directory: /app/assets
     csp:
@@ -1002,7 +1004,7 @@ spec:
         # Restart on a configuration change. Without this a `helm upgrade`
         # that only edits the ConfigMap changes nothing at all: the pods keep
         # the file they started with, and the deploy reads as successful.
-        checksum/config: 986b6fec65e4e8538f6f30cd16210812d9f0ec28cbde71794da193296c26db09
+        checksum/config: 35411b64c8c18ecc714b9cd115f594cd25599abe013a8ae5eea0b82b231c1a22
     spec:
       serviceAccountName: example-web
       automountServiceAccountToken: false
@@ -1542,6 +1544,11 @@ spec:
         - path:
             type: PathPrefix
             value: /r/
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - x-urlshortener-route
       backendRefs:
         - group: ""
           kind: Service
@@ -1555,6 +1562,10 @@ spec:
             value: /faro/collect
           method: POST
       filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - x-urlshortener-route
         - type: URLRewrite
           urlRewrite:
             path:
@@ -1567,11 +1578,36 @@ spec:
           namespace: telemetry
           port: 12347
           weight: 1
+    - name: example-admin
+      matches:
+        - path:
+            type: PathPrefix
+            value: /admin/
+        - path:
+            type: PathPrefix
+            value: /api/admin/
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: x-urlshortener-route
+                value: admin
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: example-web
+          port: 8080
+          weight: 1
     - name: example-rule
       matches:
         - path:
             type: PathPrefix
             value: /
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - x-urlshortener-route
       backendRefs:
         - group: ""
           kind: Service

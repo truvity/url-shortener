@@ -155,6 +155,7 @@ resources:
 route:
   enabled: true
   ruleName: example-rule
+  adminRuleName: example-admin
   parentRef:
     name: example-gateway
     namespace: gateways
@@ -189,6 +190,8 @@ web:
     appName: example-web
     environment: example
     sampleRate: 0.25
+  admin:
+    enabled: true
 
 prober:
   enabled: true
