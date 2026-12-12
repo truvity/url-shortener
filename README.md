@@ -151,17 +151,95 @@ hold that). With the key present, the migration Job makes the schema whatever
 the mode is; `urls` opens the database only in `admin` and `on`, and refuses to
 start, and the chart to render, in those modes without it.
 
-The customer's link limit has an RPC, `LimitsService`
-(`proto/urlshortener/v1/limits.proto`): `GetLimit`, `SetLimit`, `DeleteLimit` and
-`GetUsage`, for the one meter `url-shortener.links.created`. It is **internal**:
-`urls` serves it on the listener it already has, which only the release's own
-components reach over mutual TLS, and it has no sign-in of its own. It names no
-customer: every call is for the installation's configured `quota.customer`.
-With `quota.mode: off` every call answers `failed_precondition` ("quota is
-off"); in `admin` and `on` a set or a delete is logged at INFO with the old and
-the new ceiling. The usage it reports is approximate, and in `admin` mode it is
-always 0 used. There is **no UI yet**: until there is, the RPC is called by
-hand over the same transport.
+#### The customer's link limit
+
+A **limit** belongs to one customer, the one the installation is configured
+with (`quota.customer`), and to one meter, `url-shortener.links.created`: the
+links created per month. Nothing in the API or the page names another
+customer. Until a limit is stored the embedded plan's default applies, **100
+links a month**. A stored limit replaces that default whole (the last write
+wins); `validFrom` sets when it takes effect, and before it the default still
+applies. A limit of **0 blocks** creation. "Back to default" deletes the stored
+limit, and the default applies again.
+
+The three modes, for the limit:
+
+| `quota.mode` | creation | what it is for |
+| --- | --- | --- |
+| `off` | not asked | nothing is opened; every limits call answers `failed_precondition` ("quota is off") and the page says limits are not enabled |
+| `admin` | always admitted, nothing counted | set a limit **before** counting starts; the usage shows 0 used |
+| `on` | counted, refused at the ceiling | the limit is enforced |
+
+The usage is **approximate**: a counter serves admission, not billing, and can
+be dropped and started again. It is never a bill.
+
+The limit has an RPC, `LimitsService`
+(`proto/urlshortener/v1/limits.proto`): `GetLimit`, `SetLimit`, `DeleteLimit`
+and `GetUsage`. It is **internal**: `urls` serves it on the listener it
+already has, and it has no sign-in of its own. Who may change a limit is decided
+by who can call it, and the path below is how the page reaches it.
+
+**The admin path, from the browser to the table:**
+
+1. The browser asks the gateway for `/admin/quota` (the page) or
+   `/api/admin/quota`. The route has a rule of its own for those paths,
+   `route.adminRuleName` (default `admin`), which **sets** the header
+   `x-urlshortener-route: admin`, replacing anything the client sent. Every
+   other rule of the route **removes** that header, so it cannot be forged
+   through the site, the resolver or the telemetry rule.
+2. `web` serves the page and `/api/admin/` only when `web.admin.enabled` is on
+   **and** the request carries the marker. Any other request gets a bare 403
+   (the log says why). `web` has no sign-in and does not know who is calling.
+3. `web` calls `LimitsService` on `urls` over mutual TLS. `urls` checks the
+   caller's verified certificate identity, not a header or a body: only this
+   release's own `web` account may call it. `stat`, the prober and whoever
+   `tls.peers.urls` adds reach `urls` as before and are refused here, and the
+   list is not configurable. With the transport off there is no certificate to
+   match, so a cleartext call is refused whatever it says; the service needs
+   `tls.mode` on (`permissive` or `strict`).
+4. `urls` hands the call to the quota block, which writes the limit to
+   `urls.customer_limits` in the main database.
+
+The marker is believable only because the gateway is the one way to reach the
+`web` pods, which is what `networkPolicy.web` says. The chart refuses to render
+`web.admin.enabled` without the route and that policy. A policy that attaches
+to the admin rule is the platform's, and so is forbidding any other route to
+the `web` Service made outside this chart: the chart cannot see those.
+
+**Turning it on safely**, in this order:
+
+1. Turn the transport on (`tls.mode`), and give `web` a service account of
+   its own (the render refuses one it shares with another component).
+2. Enable the route (`route.enabled`).
+3. Have the platform attach its admin sign-in policy to the admin rule **by
+   name** (`route.adminRuleName`), before step 5. The rule is rendered with
+   step 5; a policy that names a rule that does not exist is reported as
+   accepted and **protects nothing**, so check that it is attached once the
+   rule exists.
+4. Set `networkPolicy.web` with `enabled: true` and `from` naming the gateway
+   proxy pods. Each peer needs a `namespaceSelector` **and** a `podSelector`,
+   each with labels: an empty selector means everything, and an `ipBlock`
+   cannot name the proxy. The render refuses a peer that does not. A
+   NetworkPolicy is enforced only where the cluster's network plugin enforces
+   it.
+5. Set `web.admin.enabled: true`.
+6. Set `quota.mode` to `admin`, set the limit on the page, and then set the
+   mode to `on`.
+
+**Before `on`:** an installation that runs the prober with quota `on` uses up
+the default within minutes, because the prober creates a new link on every pass
+and a new URL always counts. Set a high limit in `admin` mode first.
+
+**The change record.** `urls` logs every change at INFO with the old and the
+new values: `limit set` (meter, old and new ceiling, `valid_from`) and `limit
+deleted`. `web` logs `limit change` for every attempt (method, meter, outcome),
+and a refused admin request as a warning. Neither knows who made the change,
+because the sign-in is the gateway's: the log is the record of what changed,
+and the platform's logs say who signed in.
+
+**Retries.** A link created from the page carries no operation id, so a
+browser retry of a create that did succeed may count twice. An API client that
+sends its own `operation_id` is counted once per id.
 
 ### The chart is held to the same schema
 
