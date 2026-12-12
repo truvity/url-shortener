@@ -2098,6 +2098,69 @@ func TestLimitsAreGrantedToTheWebAloneAndOnlyWithTheTransportOn(t *testing.T) {
 	}
 }
 
+// The grant to LimitsService is an ACCOUNT, so the web's account must be the
+// web's alone once the transport is on: a name shared with another component,
+// the prober (switched on or not), the migration, or `default` would let every
+// pod running as it set and delete a customer's limit, and nothing else says so.
+func TestTheWebAccountMustBeTheWebsAloneWhenLimitsAreGranted(t *testing.T) {
+	transport := []string{"--set", "images.web.tag=dev",
+		"--set", "tls.mode=permissive", "--set", "tls.components.urls.mode=strict",
+		"--set", "tls.trustDomain=example.internal"}
+	with := func(name string, extra ...string) (string, error) {
+		return render(t, defaults(append(append(append([]string{}, transport...),
+			"--set", "serviceAccount.components.web.name="+name), extra...)...)...)
+	}
+
+	for _, tc := range []struct {
+		name, account string
+		extra         []string
+	}{
+		{"the stat account", "example-stat", nil},
+		{"the urls account", "example-urls", nil},
+		{"the redirect account", "example-redirect", nil},
+		{"the prober account, prober off", "example-prober", nil},
+		{"the prober account, prober on", "example-prober", []string{"--set", "prober.enabled=true"}},
+		{"the migration account", "example-migrate", nil},
+		{"the default account", "default", nil},
+	} {
+		t.Run("refuses "+tc.name, func(t *testing.T) {
+			out, err := with(tc.account, tc.extra...)
+			if err == nil {
+				t.Fatalf("a web account of %q was accepted:\n%s", tc.account, out)
+			}
+			if !strings.Contains(out, "serviceAccount") {
+				t.Errorf("the refusal does not name what is wrong: %s", out)
+			}
+		})
+	}
+
+	// The refusals this chart's own, not only the older check's: with the
+	// prober off the older check does not look at its account.
+	if out, _ := with("example-prober"); !strings.Contains(out, "the prober could change a customer's limit") {
+		t.Errorf("a web account shared with a prober that is off is not refused by name: %s", out)
+	}
+	// `default` is refused by the account rules before this check runs; this
+	// one says the same, so the grant does not rest on their order.
+	if out, _ := with("default"); !strings.Contains(out, `"default"`) {
+		t.Errorf("the default account is not refused by name: %s", out)
+	}
+
+	out, err := with("shop-frontend")
+	if err != nil {
+		t.Fatalf("a web account of its own was refused: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "serviceAccount: shop-frontend") {
+		t.Errorf("urls.yaml does not grant limits to the web's own account:\n%s", out)
+	}
+
+	// With the transport off nothing is granted, so nothing is checked: the
+	// release renders as it did.
+	if out, err := render(t, defaults("--set", "images.web.tag=dev",
+		"--set", "serviceAccount.components.web.name=example-prober")...); err != nil {
+		t.Errorf("the transport off refused a web account that grants nothing: %v\n%s", err, out)
+	}
+}
+
 func TestBrowserTelemetryDefaultsToTheSameOriginPathAndRefusesPlainHTTP(t *testing.T) {
 	out, err := render(t, defaults("--set", "images.web.tag=dev", "--set", "web.faro.enabled=true")...)
 	if err != nil {

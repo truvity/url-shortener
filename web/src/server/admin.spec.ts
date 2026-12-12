@@ -293,6 +293,24 @@ describe("/api/admin/quota", () => {
       ]);
     });
 
+    it("accepts a real leap day, in a zone, and keeps the instant", async () => {
+      const fake = fakeLimits();
+      const t = await start({ limits: fake.limits });
+      for (const [validFrom, ms] of [
+        ["2028-02-29T00:00:00Z", Date.UTC(2028, 1, 29)],
+        ["2028-02-29T23:59:59.5+02:00", Date.UTC(2028, 1, 29, 21, 59, 59, 500)],
+      ] as const) {
+        const res = await t.call("/api/admin/quota", {
+          method: "PUT",
+          headers: JSON_BODY,
+          body: JSON.stringify({ meter: METER, ceiling: 1, validFrom }),
+        });
+        expect(res.status, validFrom).toBe(200);
+        const request = fake.calls.at(-1)?.request as { validFrom?: { seconds: bigint; nanos: number } };
+        expect(Number(request.validFrom?.seconds) * 1000 + (request.validFrom?.nanos ?? 0) / 1e6).toBe(ms);
+      }
+    });
+
     it("accepts 0, which blocks, and the largest ceiling there is, without a validFrom", async () => {
       const fake = fakeLimits();
       const t = await start({ limits: fake.limits });
@@ -337,6 +355,31 @@ describe("/api/admin/quota", () => {
         "a ceiling of 1e300": `{"meter":"${METER}","ceiling":1e300}`,
         "a field it does not know": JSON.stringify({ meter: METER, ceiling: 1, customer: "other" }),
         "a validFrom that is not a string": JSON.stringify({ meter: METER, ceiling: 1, validFrom: 5 }),
+        "a validFrom on February 31": JSON.stringify({
+          meter: METER,
+          ceiling: 1,
+          validFrom: "2027-02-31T00:00:00Z",
+        }),
+        "a validFrom on April 31": JSON.stringify({
+          meter: METER,
+          ceiling: 1,
+          validFrom: "2027-04-31T12:00:00+02:00",
+        }),
+        "a validFrom on February 29 of a year that is not a leap year": JSON.stringify({
+          meter: METER,
+          ceiling: 1,
+          validFrom: "2027-02-29T00:00:00Z",
+        }),
+        "a validFrom at 24:00": JSON.stringify({
+          meter: METER,
+          ceiling: 1,
+          validFrom: "2027-01-01T24:00:00Z",
+        }),
+        "a validFrom at minute 60": JSON.stringify({
+          meter: METER,
+          ceiling: 1,
+          validFrom: "2027-01-01T00:60:00Z",
+        }),
         "a validFrom without a zone": JSON.stringify({
           meter: METER,
           ceiling: 1,

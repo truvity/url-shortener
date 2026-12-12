@@ -465,6 +465,37 @@ for `stat` too. The migration counts, so its rights stay off the request path.
 {{- end -}}
 {{- end -}}
 
+{{/*
+Refuses a web account that anything else could be running as, once `urls`
+grants LimitsService to it (`limits.peers`). The grant is an ACCOUNT, so every
+pod that runs as that account may set and delete a customer's limit: a web
+account shared with `stat`, the prober, the migration or any other component of
+this release, or the namespace's `default` account (which every pod without its
+own account runs as), would hand the grant to all of them, and nothing else
+would say so. checkComponentAccounts refuses most of these already, but only for
+workloads that are on; this refuses them whether or not they are, because the
+prober or a hook can be switched on later and the account is the grant.
+
+Takes the root context; returns nothing, or fails.
+*/}}
+{{- define "url-shortener.checkWebAccountForLimits" -}}
+{{- $web := include "url-shortener.componentServiceAccountName" (dict "root" . "component" "web") -}}
+{{- if eq $web "default" -}}
+{{- fail "serviceAccount.components.web.name is \"default\": the URL service admits the web account to the limits service, and every pod of the namespace without an account of its own runs as \"default\". Give the web component an account of its own." -}}
+{{- end -}}
+{{- range (list "redirect" "urls" "stat" "log") -}}
+{{- if eq $web (include "url-shortener.componentServiceAccountName" (dict "root" $ "component" .)) -}}
+{{- fail (printf "serviceAccount: web and %s would both run as %q, and the URL service admits that account to the limits service, so %s could change a customer's limit. Give the web component an account of its own." . $web .) -}}
+{{- end -}}
+{{- end -}}
+{{- if eq $web (include "url-shortener.proberServiceAccountName" .) -}}
+{{- fail (printf "serviceAccount: web and the prober would both run as %q, and the URL service admits that account to the limits service, so the prober could change a customer's limit. Give the web component an account of its own." $web) -}}
+{{- end -}}
+{{- if eq $web (include "url-shortener.migrateServiceAccountName" .) -}}
+{{- fail (printf "serviceAccount: web and the migration would both run as %q, and the URL service admits that account to the limits service, so the migration could change a customer's limit. Give the web component an account of its own." $web) -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "url-shortener.migrateServiceAccountName" -}}
 {{- .Values.serviceAccount.migrate.name | default (printf "%s-migrate" (include "url-shortener.name" .)) -}}
 {{- end -}}

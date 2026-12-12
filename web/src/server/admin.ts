@@ -63,7 +63,7 @@ const DEFAULT_METER = "url-shortener.links.created";
 const METER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** What a JSON number carries exactly, and what `urls` accepts as a ceiling. */
 const MAX_CEILING = Number.MAX_SAFE_INTEGER;
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+const ISO = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export type Log = (level: string, message: string, rest?: Record<string, unknown>) => void;
 
@@ -262,10 +262,7 @@ async function readChange(req: IncomingMessage, res: ServerResponse): Promise<Ch
   }
   const change: Change = { meter, ceiling };
   if (fields.validFrom !== undefined && fields.validFrom !== null) {
-    const at =
-      typeof fields.validFrom === "string" && ISO.test(fields.validFrom)
-        ? Date.parse(fields.validFrom)
-        : Number.NaN;
+    const at = typeof fields.validFrom === "string" ? exactTime(fields.validFrom) : Number.NaN;
     if (Number.isNaN(at)) {
       return bad(
         400,
@@ -275,6 +272,38 @@ async function readChange(req: IncomingMessage, res: ServerResponse): Promise<Ch
     change.validFromMs = at;
   }
   return change;
+}
+
+/**
+ * The instant of an ISO 8601 timestamp with a zone, in milliseconds, or NaN
+ * when it is not one. `Date.parse` alone is too kind: it reads 2027-02-31 as
+ * 2027-03-03 and T24:00:00Z as the next day's midnight, and a limit that takes
+ * effect on a day nobody wrote is worse than a refusal. So the calendar and
+ * clock fields as written must survive a round trip through a Date: the
+ * fields are read back as UTC (the zone only shifts the instant, never which
+ * fields are valid) and must equal what was typed.
+ */
+function exactTime(text: string): number {
+  const m = ISO.exec(text);
+  if (m === null) return Number.NaN;
+  const [year, month, day, hour, minute, second] = [m[1], m[2], m[3], m[4], m[5], m[6] ?? "0"].map(
+    Number,
+  ) as [number, number, number, number, number, number];
+  // setUTCFullYear, because Date.UTC reads the years 0 to 99 as 1900 to 1999.
+  const wall = new Date(0);
+  wall.setUTCFullYear(year, month - 1, day);
+  wall.setUTCHours(hour, minute, second, 0);
+  if (
+    wall.getUTCFullYear() !== year ||
+    wall.getUTCMonth() !== month - 1 ||
+    wall.getUTCDate() !== day ||
+    wall.getUTCHours() !== hour ||
+    wall.getUTCMinutes() !== minute ||
+    wall.getUTCSeconds() !== second
+  ) {
+    return Number.NaN;
+  }
+  return Date.parse(text);
 }
 
 function meterOf(value: string): string | undefined {

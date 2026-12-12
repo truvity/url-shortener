@@ -278,7 +278,9 @@ operator added, and none of them may call it. Only this release's own `web` is
 granted, by its account, and it is not configurable: an operator who adds a
 caller to `tls.peers.urls` does not thereby let it set a limit. With the
 transport off there is no certificate to match, so nothing is rendered and the
-service refuses every call. */ -}}
+service refuses every call. The web account must be the web's alone (see
+checkWebAccountForLimits): the grant is the account, not the component. */ -}}
+{{- include "url-shortener.checkWebAccountForLimits" $root -}}
 {{- $_ := set $cfg "limits" (dict "peers" (list (dict "namespace" $root.Release.Namespace "serviceAccount" (include "url-shortener.componentServiceAccountName" (dict "root" $root "component" "web"))))) -}}
 {{- end -}}
 {{- /* Admission of link creation (truvity/quota). Rendered ONLY when the mode is admin or on: an off release has no `quota` key at all, which is what the binary reads as off. The values schema refuses any other mode. */ -}}
