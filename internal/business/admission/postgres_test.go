@@ -96,9 +96,8 @@ func counterPool(t *testing.T) *pgxpool.Pool {
 	return poolAs(t, db, counterAppRole)
 }
 
-// setLimit stores a customer's limit in the MAIN database, which is what the
-// admin path will do (the service has none yet, and the host's rules refuse it,
-// so the test writes it through the Limits itself).
+// setLimit stores a customer's limit in the MAIN database straight through the
+// Limits, as a fixture: the admin path (Admission.SetLimit) is tested on its own.
 func setLimit(t *testing.T, limits quota.Limits, ceiling int64) {
 	t.Helper()
 	if err := limits.PutLimit(context.Background(), quota.LimitRequest{
@@ -213,6 +212,83 @@ func TestAdminModeDoesNotCount(t *testing.T) {
 	}
 	if d.Outcome != admission.Admitted || d.Total != 1 || d.Ceiling != 3 {
 		t.Fatalf("the first counted admit = %+v, want total 1 of 3: admin mode counted", d)
+	}
+}
+
+// The admin path over the real stores: the limit goes to the main database
+// as the runtime role, the counters to the additional one, and a round trip of
+// set, read, admit, usage and delete holds.
+func TestOnPostgresTheAdminPathRoundTrips(t *testing.T) {
+	counters, limits := counterPool(t), admission.NewLimits(mainPool(t))
+	a := open(t, counters, limits, admission.ModeOn)
+	ctx := context.Background()
+
+	if _, found, err := a.GetLimit(ctx, admission.MeterLinksCreated); err != nil || found {
+		t.Fatalf("before a set: found %v, %v; want none", found, err)
+	}
+	if err := a.SetLimit(ctx, admission.MeterLinksCreated, 2, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	l, found, err := a.GetLimit(ctx, admission.MeterLinksCreated)
+	if err != nil || !found || l.Ceiling != 2 || l.UpdatedAt.IsZero() || !l.ValidFrom.IsZero() {
+		t.Fatalf("GetLimit = %+v, %v, %v; want a stored 2 in force at once", l, found, err)
+	}
+
+	for i := 1; i <= 2; i++ {
+		if d, err := a.Admit(ctx, operationID(t)); err != nil || d.Outcome != admission.Admitted {
+			t.Fatalf("admit %d: %+v, %v", i, d, err)
+		}
+	}
+	if d, err := a.Admit(ctx, operationID(t)); err != nil || d.Outcome != admission.Exhausted {
+		t.Fatalf("admit 3 = %+v, %v; want exhausted at 2", d, err)
+	}
+	s, err := a.Usage(ctx, admission.MeterLinksCreated)
+	if err != nil || s.Used != 2 || s.Ceiling != 2 || s.Source != admission.SourceCustomer || !s.Approximate {
+		t.Fatalf("usage = %+v, %v; want 2 of 2 from the customer's limit", s, err)
+	}
+
+	// A limit that is not in force yet is stored, and the default shows.
+	if err := a.SetLimit(ctx, admission.MeterLinksCreated, 1, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := a.Usage(ctx, admission.MeterLinksCreated); err != nil || s.Ceiling != 100 || s.Source != admission.SourceDefault {
+		t.Fatalf("usage with a limit ahead = %+v, %v; want the default", s, err)
+	}
+
+	if err := a.DeleteLimit(ctx, admission.MeterLinksCreated); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := a.GetLimit(ctx, admission.MeterLinksCreated); err != nil || found {
+		t.Fatalf("after the delete: found %v, %v; want none", found, err)
+	}
+	if err := a.DeleteLimit(ctx, admission.MeterLinksCreated); err != nil {
+		t.Errorf("a second delete: %v", err)
+	}
+}
+
+// In admin mode the limit can be set and read, and usage says 0 used because
+// nothing is counted; when counting starts the limit is already there.
+func TestOnPostgresAdminModeSetsALimitAndShowsNothingUsed(t *testing.T) {
+	counters, limits := counterPool(t), admission.NewLimits(mainPool(t))
+	admin := open(t, counters, limits, admission.ModeAdmin)
+	ctx := context.Background()
+
+	if err := admin.SetLimit(ctx, admission.MeterLinksCreated, 3, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		if _, err := admin.Admit(ctx, operationID(t)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := admin.Usage(ctx, admission.MeterLinksCreated)
+	if err != nil || s.Used != 0 || s.Ceiling != 3 || s.Source != admission.SourceCustomer {
+		t.Fatalf("usage in admin mode = %+v, %v; want 0 used of the stored 3", s, err)
+	}
+
+	d, err := open(t, counters, limits, admission.ModeOn).Admit(ctx, operationID(t))
+	if err != nil || d.Outcome != admission.Admitted || d.Ceiling != 3 || d.Total != 1 {
+		t.Fatalf("the first counted admit = %+v, %v; want total 1 of the stored 3", d, err)
 	}
 }
 

@@ -16,8 +16,10 @@
 //     with, and a deployment cannot mount another);
 //   - one customer, the installation's single customer (`internal` by default),
 //     whose id is configuration, not something a caller of the RPC may choose;
-//   - Admit only. Setting a customer's limit and reading usage are the admin
-//     path, which this service does not have yet, so the rules refuse them.
+//   - Admit, and the admin path for that one customer and that one meter: read,
+//     set and delete its limit, and read its usage (see Admin). Everything else
+//     the block can do, for another product, meter, scope or customer, the
+//     rules refuse.
 //
 // How much of this runs is the mode (see Mode): off opens nothing, admin opens
 // the store and the block and counts nothing, on counts and refuses.
@@ -71,8 +73,8 @@ const (
 	// always did. It is the default.
 	ModeOff Mode = "off"
 	// ModeAdmin opens the counter store and the quota block, so that a limit
-	// can be set (the admin path, which comes later) before counting starts,
-	// and counts nothing: every Admit is admitted without touching a counter.
+	// can be set (see Admin) before counting starts, and counts nothing: every
+	// Admit is admitted without touching a counter, so Usage shows 0 used.
 	ModeAdmin Mode = "admin"
 	// ModeOn counts creates and refuses at the ceiling.
 	ModeOn Mode = "on"
@@ -152,21 +154,35 @@ func ValidOperationID(id string) bool {
 }
 
 // Rules are the host's rules for the block (deny by default): the only caller
-// is this binary, and the only thing it may do is Admit one unit of its own
-// meter for a customer scope. Everything else, including every call of the
-// admin path, is refused until the service has an admin path.
+// is this binary, and it may Admit one unit of its own meter, and read, set and
+// delete the limit of that meter and read its usage (the admin path, see
+// Admin), all for a customer scope. Usage names no meter, so it is allowed for
+// this product and customer scope alone. Everything else is refused.
+//
+// The rules do not pin the customer: every call goes through Admission, which
+// always sends the configured one, and no caller of this package chooses it.
 func Rules() quotablock.Rules {
 	return quotablock.RulesFunc(func(_ context.Context, r quotablock.Request) error {
-		switch {
-		case r.Op != quotablock.OpAdmit,
-			r.Product != Product,
-			r.Meter != MeterLinksCreated,
-			r.Scope != quota.ScopeCustomer:
-			return errors.New("admission: refused by the host's rules")
+		if r.Product != Product || r.Scope != quota.ScopeCustomer {
+			return errRefused
+		}
+		switch r.Op {
+		case quotablock.OpAdmit, quotablock.OpSetLimit, quotablock.OpGetLimit, quotablock.OpDeleteLimit:
+			if r.Meter != MeterLinksCreated {
+				return errRefused
+			}
+		case quotablock.OpUsage:
+			if r.Meter != "" {
+				return errRefused
+			}
+		default:
+			return errRefused
 		}
 		return nil
 	})
 }
+
+var errRefused = errors.New("admission: refused by the host's rules")
 
 // Options are what New takes besides the counter and the limits.
 type Options struct {

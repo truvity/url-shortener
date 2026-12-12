@@ -171,27 +171,49 @@ func TestTheOperationIDIsALowerCaseUUIDv7(t *testing.T) {
 	}
 }
 
-// Deny by default: only an Admit of this product's own meter, for a customer
-// scope, is allowed; the admin path and every other name are refused.
-func TestTheRulesAllowOnlyThisProductsAdmit(t *testing.T) {
-	ok := quotablock.Request{Op: quotablock.OpAdmit, Product: admission.Product, Scope: quota.ScopeCustomer, ScopeID: "internal", Meter: admission.MeterLinksCreated}
-	if err := admission.Rules().Decide(context.Background(), ok); err != nil {
-		t.Fatalf("the service's own admit was refused: %v", err)
+// Deny by default: only this product's own meter, for a customer scope, may be
+// admitted, read, set or deleted, and only its usage (which names no meter)
+// may be read; every other name and operation is refused.
+func TestTheRulesAllowOnlyThisProductsAdmitAndAdminPath(t *testing.T) {
+	ctx := context.Background()
+	for _, op := range []quotablock.Op{quotablock.OpAdmit, quotablock.OpSetLimit, quotablock.OpGetLimit, quotablock.OpDeleteLimit} {
+		ok := quotablock.Request{Op: op, Product: admission.Product, Scope: quota.ScopeCustomer, ScopeID: "internal", Meter: admission.MeterLinksCreated}
+		if err := admission.Rules().Decide(ctx, ok); err != nil {
+			t.Errorf("%s of the service's own meter was refused: %v", op, err)
+		}
+		for name, mutate := range map[string]func(*quotablock.Request){
+			"another product":    func(r *quotablock.Request) { r.Product = "another-product" },
+			"another meter":      func(r *quotablock.Request) { r.Meter = "url-shortener.redirects.served" },
+			"no meter":           func(r *quotablock.Request) { r.Meter = "" },
+			"organization scope": func(r *quotablock.Request) { r.Scope = quota.ScopeOrganization },
+		} {
+			r := ok
+			mutate(&r)
+			if err := admission.Rules().Decide(ctx, r); err == nil {
+				t.Errorf("%s, %s: allowed, want refused", op, name)
+			}
+		}
+	}
+
+	usage := quotablock.Request{Op: quotablock.OpUsage, Product: admission.Product, Scope: quota.ScopeCustomer, ScopeID: "internal"}
+	if err := admission.Rules().Decide(ctx, usage); err != nil {
+		t.Errorf("usage of the service's own customer was refused: %v", err)
 	}
 	for name, mutate := range map[string]func(*quotablock.Request){
-		"set limit":          func(r *quotablock.Request) { r.Op = quotablock.OpSetLimit },
-		"delete limit":       func(r *quotablock.Request) { r.Op = quotablock.OpDeleteLimit },
-		"get limit":          func(r *quotablock.Request) { r.Op = quotablock.OpGetLimit },
-		"usage":              func(r *quotablock.Request) { r.Op = quotablock.OpUsage },
 		"another product":    func(r *quotablock.Request) { r.Product = "another-product" },
-		"another meter":      func(r *quotablock.Request) { r.Meter = "url-shortener.redirects.served" },
+		"a meter":            func(r *quotablock.Request) { r.Meter = admission.MeterLinksCreated },
 		"organization scope": func(r *quotablock.Request) { r.Scope = quota.ScopeOrganization },
 	} {
-		r := ok
+		r := usage
 		mutate(&r)
-		if err := admission.Rules().Decide(context.Background(), r); err == nil {
-			t.Errorf("%s: allowed, want refused", name)
+		if err := admission.Rules().Decide(ctx, r); err == nil {
+			t.Errorf("usage, %s: allowed, want refused", name)
 		}
+	}
+
+	unknown := quotablock.Request{Op: quotablock.Op("something_new"), Product: admission.Product, Scope: quota.ScopeCustomer, ScopeID: "internal", Meter: admission.MeterLinksCreated}
+	if err := admission.Rules().Decide(ctx, unknown); err == nil {
+		t.Error("an unknown operation was allowed, want refused")
 	}
 }
 
