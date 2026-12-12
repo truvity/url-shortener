@@ -4,6 +4,108 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## v1.62.0
+
+### Added
+
+- **A customer's link limit can be read, set and cleared through the quota
+  block.** The in-process admission block has an admin path for the configured
+  customer and the `url-shortener.links.created` meter: read the limit and the
+  approximate usage, set a ceiling (an optional `validFrom` says when it takes
+  effect; 0 blocks creation), and delete it to go back to the plan's default of
+  100 links a month. Nothing else of the block is opened, and no request names
+  another customer or meter. With quota `off` every call answers
+  `failed_precondition`; in `admin` mode the usage shows 0 used.
+- **`LimitsService` on `urls` (`GetLimit`, `SetLimit`, `DeleteLimit`,
+  `GetUsage`), callable only by this release's own `web`.** It is mounted on the
+  listener `urls` already has, in every quota mode, and each call is checked
+  against the caller's verified mutual-TLS certificate identity, never a header
+  or a body. The new `limits.peers` list names the accounts admitted; the chart
+  renders it as the release's own `web` account when the transport is on
+  (`tls.mode` `permissive` or `strict`), and it is not configurable. `stat`, the
+  prober and whoever `tls.peers.urls` adds still reach `UrlsService` and
+  `MetaService` as before and are refused here. With the transport off there is
+  no certificate to match, so every call is refused. Set and delete are logged
+  at INFO with the old and the new values.
+- **The front end has JSON endpoints for the limit under `/api/admin/quota`**
+  (GET, PUT and DELETE), and **a page at `/admin/quota`** that shows the limit,
+  the approximate usage, the reset time, the stored limit's dates and the quota
+  mode, and sets or clears the limit. The page confirms before a ceiling of 0
+  and before lowering the ceiling below current use, and the main page does not
+  link to it. `validFrom` is checked as written: a date that does not exist
+  (`2027-02-31`) or a `T24:00:00Z` is a 400 instead of a different day. Connect
+  errors map to 400, 404, 503 and 502, and no 5xx carries raw detail.
+- **The endpoints refuse by default.** A request is served only when
+  `web.admin.enabled` is true (default `false`) AND it carries the route marker,
+  the header `x-urlshortener-route: admin`; anything else gets a bare 403. The
+  front end has no sign-in and does not know who is calling: who may use the
+  endpoints is decided by the gateway's admin rule and the sign-in policy the
+  platform attaches to it.
+- **The chart renders the admin route rule and an ingress policy for `web`.**
+  With `web.admin.enabled: true` the route gains a rule of its own,
+  `route.adminRuleName` (default `admin`), for `/admin` and `/api/admin` and
+  everything below them, which sets the marker and replaces any value the client
+  sent. Attach the platform's sign-in policy to it by name before turning the
+  switch on: a policy that names a rule that does not exist is reported as
+  accepted and protects nothing. The new `networkPolicy.web` (off by default)
+  admits ingress to the web pods on their serving port from
+  `networkPolicy.web.from` and from nothing else, because the marker can be believed only if the gateway
+  is the one way to reach the web pods. While the admin switch is on every peer
+  must carry both a `namespaceSelector` and a `podSelector`, each with at least
+  one label or expression (an empty selector means everything, and an `ipBlock`
+  cannot name the gateway proxy).
+- **The integration suite has a journey for the limit.** It sets the lane
+  customer's ceiling through the public host, meets it with a 402 and clears it,
+  and checks that the admin endpoint is refused when the admin rule is not in
+  front. A lane installed with `E2E_ADMIN=on` gets strict `urls` transport,
+  `web.admin.enabled` and a web ingress peer built from
+  `E2E_GATEWAY_NAMESPACE_LABELS` and `E2E_GATEWAY_POD_LABELS`; a variable that
+  is unset fails the install at once, and with `E2E_ADMIN` unset that test skips
+  and the lane is as before. A lane that was not installed with the admin
+  switch runs a refusal check instead: the admin endpoint answers 403 when the
+  admin rule is not in front of it. `docs/integration-testing.md` and the
+  README's quota section describe the admin path, an ordered checklist for
+  turning it on, and the change record.
+
+### Changed
+
+- **Every rule of the route now removes the marker header, on every install
+  that has a route, whether or not the admin switch is on.** Each of the
+  resolver, the telemetry and the site rules gains a `RequestHeaderModifier`
+  that removes `x-urlshortener-route`, so a client cannot forge it. It costs
+  nothing and closes the door before anyone opens it, but it does change the
+  rendered HTTPRoute of an install that never touches the admin switch. It
+  does not change what any request does: nothing reads that header unless
+  `web.admin.enabled` is on.
+- **New render refusals.** Two route rules of one name are refused: `ruleName`,
+  `redirectRuleName`, the telemetry rule's name (when enabled) and
+  `adminRuleName` (when the admin switch is on) must all differ, because a
+  policy attaches to a rule by name and must find exactly one. With the
+  transport on, a web service account that is the namespace's `default` or is
+  shared with another component, the prober (on or off) or the migration is
+  refused, because the grant to `LimitsService` is an account and would reach
+  every pod that runs as it. `web.admin.enabled` without `route.enabled`, or
+  without `networkPolicy.web.enabled` and a non-empty `networkPolicy.web.from`,
+  is refused, as is an enabled `networkPolicy.web` with no peers (a rule with
+  no peers admits every source).
+- **Dependencies.** atoom is v0.17.0 (from v0.16.1), for `common`, `socket`,
+  `store` and `store/postgres`. It is additive (the seal block's `Rewrap` can
+  drop recipients that are no longer listed) and changes nothing the counters
+  use.
+- **Upgrading: nothing changes unless you switch it on, except the marker
+  strip.** The admin endpoints stay off, `networkPolicy.web` renders nothing,
+  the route has no admin rule, and a `urls` with `tls.mode: off` refuses every
+  `LimitsService` call. To turn the admin path on, in this order: the transport
+  (`tls.mode`) with a `web` service account of its own; `route.enabled`; the
+  platform's sign-in policy attached to the admin rule by name;
+  `networkPolicy.web` with `enabled` and `from` naming the gateway proxy pods;
+  then `web.admin.enabled: true`. Set a limit in `quota.mode: admin` before
+  switching to `on`, because an installation whose prober runs under `on` uses
+  up the default within minutes. A NetworkPolicy adds to the policies already
+  selecting a pod and is enforced only where the cluster's network plugin
+  enforces it, and any other route to the `web` Service made outside this chart
+  is not covered by the marker strip and is the platform's to forbid.
+
 ## v1.61.0
 
 ### Added
