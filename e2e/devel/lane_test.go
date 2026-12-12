@@ -15,12 +15,50 @@ import (
 func TestNamesAreCarvedInStone(t *testing.T) {
 	for _, tc := range []struct {
 		lane string
+		own  bool
 		want devel.Names
 	}{
 		{
 			lane: "ci-48048265",
 			want: devel.Names{
 				Component: "us", Lane: "ci-48048265",
+				Release:     "us-ci-48048265",
+				Infra:       "us-ci-48048265-infra",
+				DB:          "us-ci-48048265-db",
+				AtoomDB:     "url-shortener-atom-ci-48048265-db",
+				Cluster:     "test-pg",
+				Database:    "us_ci_48048265",
+				HostLabel:   "us-ci-48048265",
+				ExecutionID: "ci-48048265",
+				GrantsJob:   "test-pg-us-ci-48048265-grants",
+
+				AtoomDatabase:  "url_shortener_atom_ci_48048265",
+				AtoomGrantsJob: "test-pg-url-shortener-atom-ci-48048265-grants",
+			},
+		},
+		{
+			lane: "emp-jsmit",
+			want: devel.Names{
+				Component: "us", Lane: "emp-jsmit",
+				Release:     "us-emp-jsmit",
+				Infra:       "us-emp-jsmit-infra",
+				DB:          "us-emp-jsmit-db",
+				AtoomDB:     "url-shortener-atom-emp-jsmit-db",
+				Cluster:     "test-pg",
+				Database:    "us_emp_jsmit",
+				HostLabel:   "us-emp-jsmit",
+				ExecutionID: "emp-jsmit",
+				GrantsJob:   "test-pg-us-emp-jsmit-grants",
+
+				AtoomDatabase:  "url_shortener_atom_emp_jsmit",
+				AtoomGrantsJob: "test-pg-url-shortener-atom-emp-jsmit-grants",
+			},
+		},
+		{
+			lane: "ci-48048265",
+			own:  true,
+			want: devel.Names{
+				Component: "us", Lane: "ci-48048265", OwnCluster: true,
 				Release:     "us-ci-48048265",
 				Infra:       "us-ci-48048265-infra",
 				DB:          "us-ci-48048265-db",
@@ -37,8 +75,9 @@ func TestNamesAreCarvedInStone(t *testing.T) {
 		},
 		{
 			lane: "emp-jsmit",
+			own:  true,
 			want: devel.Names{
-				Component: "us", Lane: "emp-jsmit",
+				Component: "us", Lane: "emp-jsmit", OwnCluster: true,
 				Release:     "us-emp-jsmit",
 				Infra:       "us-emp-jsmit-infra",
 				DB:          "us-emp-jsmit-db",
@@ -54,13 +93,18 @@ func TestNamesAreCarvedInStone(t *testing.T) {
 			},
 		},
 	} {
-		got, err := devel.NewNames(devel.Component, tc.lane)
+		derive := devel.NewNames
+		if tc.own {
+			derive = devel.NewOwnClusterNames
+		}
+
+		got, err := derive(devel.Component, tc.lane)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.lane, err)
 		}
 
 		if got != tc.want {
-			t.Errorf("%s:\n got %+v\nwant %+v", tc.lane, got, tc.want)
+			t.Errorf("%s (own cluster %v):\n got %+v\nwant %+v", tc.lane, tc.own, got, tc.want)
 		}
 	}
 }
@@ -109,18 +153,18 @@ func TestEveryReleaseIsStampedWithTheLedger(t *testing.T) {
 // name as the component the lane overruns it; with the short token it fits,
 // and what does not fit is refused instead of cut. The counters' database
 // release has a grants Job of its own (its component is url-shortener-atom,
-// 18 bytes), and in the lane's own Cluster it is the one that bounds the lane:
-// 2l+39 bytes, so a lane is 12 bytes at most until the lanes move to the shared
-// test Cluster.
-func TestTheGrantsJobFitsAKubernetesLabel(t *testing.T) {
-	if _, err := devel.NewNames("url-shortener", "ci-4804826"); err == nil || !strings.Contains(err.Error(), "grants Job") {
+// 18 bytes), and in the lane's own Cluster (E2E_OWN_CLUSTER) it is the one that
+// bounds the lane: 2l+39 bytes, so a lane is 12 bytes at most there. The shared
+// test Cluster's name is short; its budget is the next test.
+func TestTheGrantsJobFitsAKubernetesLabelInAnOwnCluster(t *testing.T) {
+	if _, err := devel.NewOwnClusterNames("url-shortener", "ci-4804826"); err == nil || !strings.Contains(err.Error(), "grants Job") {
 		t.Fatalf("the product's full name as the component was accepted for a lane: %v", err)
 	}
 
 	const longest = 12
 
 	for _, lane := range []string{"ci-48048265", "ci-" + strings.Repeat("9", longest-3), "emp-" + strings.Repeat("s", longest-4)} {
-		n, err := devel.NewNames(devel.Component, lane)
+		n, err := devel.NewOwnClusterNames(devel.Component, lane)
 		if err != nil {
 			t.Fatalf("%s: %v", lane, err)
 		}
@@ -136,60 +180,86 @@ func TestTheGrantsJobFitsAKubernetesLabel(t *testing.T) {
 		}
 	}
 
-	if _, err := devel.NewNames(devel.Component, "emp-"+strings.Repeat("s", longest-3)); err == nil || !strings.Contains(err.Error(), "counters' database grants Job") {
+	if _, err := devel.NewOwnClusterNames(devel.Component, "emp-"+strings.Repeat("s", longest-3)); err == nil || !strings.Contains(err.Error(), "counters' database grants Job") {
 		t.Errorf("a lane whose counters' grants Job is over 63 bytes was accepted: %v", err)
 	}
 }
 
 // The names of a lane of gemaal's longest shapes (emp-<slug> with a 12-character
-// slug, ci-<run id> with 12 digits; 16 characters at most) in the shared test
-// Cluster, where the lanes are going: every name derived from the lane and the
+// slug, ci-<run id> with 13 digits: 16 characters each) in the shared test
+// Cluster, where the lanes live: every name derived from the lane and the
 // slot is held to its Kubernetes bound. A Helm release is 53 and an
 // installName 40; anything that becomes a label value is 63, the grants Job
-// first. The cnpg-database chart names the Job, the Secrets, the Certificates
-// and the database from the slot (component and lane), never from the release,
-// so the counters' release name adds nothing to them; this holds the numbers
-// for the token it is given.
+// first. The cnpg-database chart names the Job, the Secrets, the Certificates,
+// the Database and the DatabaseRoles from the slot (component and lane) and
+// the Cluster, never from the release, so the counters' release name adds
+// nothing to them; this holds the numbers for the token it is given. The names
+// are the real ones (NewNames refuses what does not fit), and they are spelled
+// out again here from the chart's grammar, so a change of either shows.
 func TestTheLongestLanesFitEveryDerivedNameInTheSharedCluster(t *testing.T) {
-	const cluster = "test-pg"
+	const cluster = devel.SharedClusterName
 
 	for _, lane := range []string{
-		"emp-" + strings.Repeat("s", 12), // gemaal's longest lane, 16
-		"ci-" + strings.Repeat("9", 12),  // a 12-digit run id, 15
+		"emp-" + strings.Repeat("s", 12), // gemaal's longest employee lane, 16
+		"ci-" + strings.Repeat("9", 13),  // a 13-digit run id, 16
 	} {
-		n := devel.Names{
-			Component: devel.Component, Lane: lane,
-			Release:       devel.Component + "-" + lane,
-			Cluster:       cluster,
-			Database:      strings.ReplaceAll(devel.Component+"_"+lane, "-", "_"),
-			AtoomDatabase: strings.ReplaceAll(devel.AtoomComponent+"_"+lane, "-", "_"),
-			AtoomDB:       devel.CountersDBRelease(devel.Component + "-" + lane),
+		if len(lane) != 16 {
+			t.Fatalf("%s is %d characters, the test is about 16", lane, len(lane))
 		}
-		c := devel.Config{Names: n}
+
+		n, err := devel.NewNames(devel.Component, lane)
+		if err != nil {
+			t.Fatalf("%s: %v", lane, err)
+		}
+
+		c := devel.Config{Names: n, Namespace: devel.SharedNamespace}
+		stem := func(component string) string { return cluster + "-" + component + "-" + lane }
 
 		for what, v := range map[string]struct {
 			name string
 			max  int
 		}{
+			// Helm releases: 53; installName: 40.
 			"installName":                    {n.Release, 40},
-			"application's database release": {n.Release + "-db", 53},
+			"application release":            {n.Release, 53},
+			"infrastructure release":         {n.Infra, 53},
+			"application's database release": {n.DB, 53},
 			"counters' database release":     {n.AtoomDB, 53},
-			"grants Job":                     {cluster + "-" + devel.Component + "-" + lane + "-grants", 63},
-			"counters' grants Job":           {cluster + "-" + devel.AtoomComponent + "-" + lane + "-grants", 63},
-			"owner role":                     {n.Database + "_owner", 63},
-			"counters' owner role":           {n.AtoomDatabase + "_owner", 63},
-			"counters' app role":             {n.AtoomDatabase + "_app", 63},
-			"counters' database":             {n.AtoomDatabase, 63},
-			"owner Secret":                   {c.RoleSecret("owner"), 63},
-			"app Secret":                     {c.RoleSecret("app"), 63},
-			"counters' owner Secret":         {c.AtoomRoleSecret("owner"), 63},
-			"counters' app Secret":           {c.AtoomRoleSecret("app"), 63},
-			"public host label":              {n.Release, 63},
-			"ledger execution id":            {lane, 63},
+			// Everything in test-pg: 63.
+			"grants Job":                    {stem(devel.Component) + "-grants", 63},
+			"counters' grants Job":          {stem(devel.AtoomComponent) + "-grants", 63},
+			"Database object":               {stem(devel.Component), 63},
+			"counters' Database object":     {stem(devel.AtoomComponent), 63},
+			"database":                      {n.Database, 63},
+			"owner role":                    {n.Database + "_owner", 63},
+			"app role":                      {n.Database + "_app", 63},
+			"counters' database":            {n.AtoomDatabase, 63},
+			"counters' owner role":          {n.AtoomDatabase + "_owner", 63},
+			"counters' app role":            {n.AtoomDatabase + "_app", 63},
+			"owner Secret and DatabaseRole": {c.RoleSecret("owner"), 63},
+			"app Secret and DatabaseRole":   {c.RoleSecret("app"), 63},
+			"counters' owner Secret":        {c.AtoomRoleSecret("owner"), 63},
+			"counters' app Secret":          {c.AtoomRoleSecret("app"), 63},
+			"public host label":             {n.HostLabel, 63},
+			"ledger execution id":           {lane, 63},
 		} {
 			if len(v.name) > v.max {
 				t.Errorf("%s: %s %q is %d bytes, over %d", lane, what, v.name, len(v.name), v.max)
 			}
+		}
+
+		// The chart's grammar, as the application is told it.
+		if want := stem(devel.Component) + "-grants"; n.GrantsJob != want {
+			t.Errorf("%s: grants Job %q, want %q", lane, n.GrantsJob, want)
+		}
+
+		if want := stem(devel.AtoomComponent) + "-grants"; n.AtoomGrantsJob != want {
+			t.Errorf("%s: counters' grants Job %q, want %q", lane, n.AtoomGrantsJob, want)
+		}
+
+		// The counters' grants Job is the longest name: l+34 bytes.
+		if len(n.AtoomGrantsJob) != len(lane)+34 {
+			t.Errorf("%s: the counters' grants Job is %d bytes, the budget says l+34 = %d", lane, len(n.AtoomGrantsJob), len(lane)+34)
 		}
 
 		// The counters' release is the counters' slot in the one grammar of a
@@ -197,6 +267,16 @@ func TestTheLongestLanesFitEveryDerivedNameInTheSharedCluster(t *testing.T) {
 		if want := devel.AtoomComponent + "-" + lane + "-db"; n.AtoomDB != want {
 			t.Errorf("%s: counters' database release %q, want %q", lane, n.AtoomDB, want)
 		}
+	}
+
+	// The room that is left, and where it ends: the counters' grants Job is
+	// l+34, so 29 bytes of lane fit and 30 do not.
+	if _, err := devel.NewNames(devel.Component, "emp-"+strings.Repeat("s", 25)); err != nil {
+		t.Errorf("a 29-character lane was refused: %v", err)
+	}
+
+	if _, err := devel.NewNames(devel.Component, "emp-"+strings.Repeat("s", 26)); err == nil || !strings.Contains(err.Error(), "counters' database grants Job") {
+		t.Errorf("a 30-character lane was accepted: %v", err)
 	}
 }
 
@@ -313,10 +393,25 @@ func TestALaneInCI(t *testing.T) {
 		}
 	}
 
-	// The shared per-installation namespace is configuration only.
-	lane, err := devel.ResolveLane(t.Context(), envOf(map[string]string{"GITHUB_RUN_ID": "7", "E2E_NAMESPACE": "shared-test"}), noCluster)
-	if err != nil || lane.Name != "ci-7" || lane.Namespace != "shared-test" {
+	// The namespace is the shared test one; E2E_NAMESPACE overrides it.
+	lane, err := devel.ResolveLane(t.Context(), envOf(map[string]string{"GITHUB_RUN_ID": "7"}), noCluster)
+	if err != nil || lane.Namespace != "shared-url-shortener-internal-test" || lane.OwnCluster {
 		t.Errorf("%+v %v", lane, err)
+	}
+
+	lane, err = devel.ResolveLane(t.Context(), envOf(map[string]string{"GITHUB_RUN_ID": "7", "E2E_NAMESPACE": "other-ns"}), noCluster)
+	if err != nil || lane.Name != "ci-7" || lane.Namespace != "other-ns" {
+		t.Errorf("%+v %v", lane, err)
+	}
+
+	// Own Cluster: this repository's former CI namespace.
+	lane, err = devel.ResolveLane(t.Context(), envOf(map[string]string{"GITHUB_RUN_ID": "7", "E2E_OWN_CLUSTER": "1"}), noCluster)
+	if err != nil || lane.Name != "ci-7" || lane.Namespace != devel.OwnClusterCINamespace || !lane.OwnCluster || !lane.CI {
+		t.Errorf("%+v %v", lane, err)
+	}
+
+	if _, err := devel.ResolveLane(t.Context(), envOf(map[string]string{"GITHUB_RUN_ID": "7", "E2E_OWN_CLUSTER": "maybe"}), noCluster); err == nil {
+		t.Error("a switch that is not a switch was accepted")
 	}
 
 	if _, err := devel.ResolveLane(t.Context(), envOf(map[string]string{"GITHUB_RUN_ID": "7; rm"}), noCluster); err == nil {
@@ -325,20 +420,21 @@ func TestALaneInCI(t *testing.T) {
 }
 
 func TestALaneForAPerson(t *testing.T) {
+	// The lane follows the person; the namespace is the shared test one.
 	lane, err := devel.ResolveLane(t.Context(), envOf(nil), whoami("system:authenticated", "network:devel", "emp:jsmit"))
-	if err != nil || lane.Name != "emp-jsmit" || lane.Namespace != "emp-jsmit" {
+	if err != nil || lane.Name != "emp-jsmit" || lane.Namespace != devel.SharedNamespace || lane.CI || lane.OwnCluster {
 		t.Errorf("%+v %v", lane, err)
 	}
 
 	// The namespace is configuration; the lane still follows the person.
-	lane, err = devel.ResolveLane(t.Context(), envOf(map[string]string{"E2E_NAMESPACE": "shared-test"}), whoami("emp:jsmit"))
-	if err != nil || lane.Name != "emp-jsmit" || lane.Namespace != "shared-test" {
+	lane, err = devel.ResolveLane(t.Context(), envOf(map[string]string{"E2E_NAMESPACE": "other-ns"}), whoami("emp:jsmit"))
+	if err != nil || lane.Name != "emp-jsmit" || lane.Namespace != "other-ns" {
 		t.Errorf("%+v %v", lane, err)
 	}
 
-	// A lane override keeps the person's own namespace.
-	lane, err = devel.ResolveLane(t.Context(), envOf(map[string]string{"E2E_LANE": "emp-jsmit-b"}), whoami("emp:jsmit"))
-	if err != nil || lane.Name != "emp-jsmit-b" || lane.Namespace != "emp-jsmit" {
+	// A lane override keeps the shared namespace, and the cluster is not asked.
+	lane, err = devel.ResolveLane(t.Context(), envOf(map[string]string{"E2E_LANE": "emp-jsmit-b"}), noCluster)
+	if err != nil || lane.Name != "emp-jsmit-b" || lane.Namespace != devel.SharedNamespace {
 		t.Errorf("%+v %v", lane, err)
 	}
 
@@ -346,6 +442,32 @@ func TestALaneForAPerson(t *testing.T) {
 	lane, err = devel.ResolveLane(t.Context(), envOf(map[string]string{"E2E_LANE": "emp-x", "E2E_NAMESPACE": "ns-x"}), noCluster)
 	if err != nil || lane.Name != "emp-x" || lane.Namespace != "ns-x" {
 		t.Errorf("%+v %v", lane, err)
+	}
+}
+
+// With E2E_OWN_CLUSTER a person's namespace is their own again.
+func TestALaneForAPersonWithAnOwnCluster(t *testing.T) {
+	lane, err := devel.ResolveLane(t.Context(), envOf(map[string]string{"E2E_OWN_CLUSTER": "1"}), whoami("emp:jsmit"))
+	if err != nil || lane.Name != "emp-jsmit" || lane.Namespace != "emp-jsmit" || !lane.OwnCluster {
+		t.Errorf("%+v %v", lane, err)
+	}
+
+	// A lane override keeps the person's own namespace.
+	lane, err = devel.ResolveLane(t.Context(), envOf(map[string]string{"E2E_OWN_CLUSTER": "true", "E2E_LANE": "emp-jsmit-b"}), whoami("emp:jsmit"))
+	if err != nil || lane.Name != "emp-jsmit-b" || lane.Namespace != "emp-jsmit" {
+		t.Errorf("%+v %v", lane, err)
+	}
+
+	lane, err = devel.ResolveLane(t.Context(), envOf(map[string]string{"E2E_OWN_CLUSTER": "on", "E2E_LANE": "emp-x", "E2E_NAMESPACE": "kind"}), noCluster)
+	if err != nil || lane.Namespace != "kind" || !lane.OwnCluster {
+		t.Errorf("%+v %v", lane, err)
+	}
+
+	for _, v := range []string{"", "0", "false", "off"} {
+		lane, err = devel.ResolveLane(t.Context(), envOf(map[string]string{"E2E_OWN_CLUSTER": v}), whoami("emp:jsmit"))
+		if err != nil || lane.OwnCluster || lane.Namespace != devel.SharedNamespace {
+			t.Errorf("E2E_OWN_CLUSTER=%q: %+v %v", v, lane, err)
+		}
 	}
 }
 

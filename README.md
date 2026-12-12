@@ -358,7 +358,8 @@ just charts       # the committed renders against the Kubernetes schemas (needs 
 ```
 
 The integration suite installs the two charts as a lane (`ci-<run id>` in CI,
-`emp-<slug>` for a person) on the devel cluster and calls it only through its
+`emp-<slug>` for a person) in the shared test namespace of the devel cluster
+(its databases in the namespace's one shared Cluster) and calls it only through its
 public host: see [docs/integration-testing.md](docs/integration-testing.md). It
 runs in `.github/workflows/integration.yaml` on pushes to `master`, on release
 tags and on manual dispatch, never on a pull request from a fork; a person with

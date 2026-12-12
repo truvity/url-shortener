@@ -127,7 +127,9 @@ func PlanRepair(listed []Listed, n Names, ci bool, now time.Time) RepairPlan {
 	}
 
 	if ci {
-		for _, name := range []string{n.Release, n.DB, n.AtoomDB, n.Infra} {
+		// The order of an uninstall (Names.Teardown): the databases last, but
+		// before the infrastructure when it holds the Cluster.
+		for _, name := range n.Teardown(n.DB, n.AtoomDB) {
 			if _, ok := status[name]; ok {
 				plan.Uninstall = append(plan.Uninstall, name)
 			}

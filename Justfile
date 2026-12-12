@@ -306,8 +306,10 @@ leak-canary:
 # group of your cluster token) or `ci-<GITHUB_RUN_ID>`. The lane names the
 # releases (us-<lane>, -infra, -db), the database, the public host and the
 # platform ledger's execution id; E2E_LANE overrides it and E2E_NAMESPACE
-# moves it to another namespace (by default: your own `emp-<slug>`, and this
-# repository's CI namespace in CI). Package e2e/devel says how.
+# moves it to another namespace (by default the shared test namespace, whose
+# one database Cluster the lanes' database releases fill). E2E_OWN_CLUSTER=1
+# gives the lane a Cluster of its own again (a laptop, a kind cluster). Package
+# e2e/devel says how.
 #
 # The two doors (package e2e/devel): the Kubernetes API, and the lane's public
 # host. A person runs exactly what the workflow runs, after `sluisctl login`

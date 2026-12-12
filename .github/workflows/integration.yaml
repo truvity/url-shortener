@@ -63,10 +63,14 @@ jobs:
       # call is refused.
       E2E_EXPECT_GATE: ${{ vars.E2E_EXPECT_GATE }}
       # The lane is ci-<run id>, with no attempt: a re-run reuses its lane
-      # (e2e/devel). The namespace is this repository's CI namespace unless
-      # the variable names another: the per-installation test namespace, when
-      # it exists, is a variable change and nothing else.
+      # (e2e/devel). The namespace is the shared test namespace unless the
+      # variable names another: leave the variable unset (or remove it). The
+      # lanes' databases are in that namespace's one shared Cluster.
       E2E_NAMESPACE: ${{ vars.E2E_NAMESPACE }}
+      # Set to 1 to give each lane a Cluster of its own, as before the shared
+      # test Cluster: the old CI namespace applies (set E2E_NAMESPACE to name
+      # another). Unset is the shared Cluster.
+      E2E_OWN_CLUSTER: ${{ vars.E2E_OWN_CLUSTER }}
       # How the lane is installed, read by BOTH the install and the suite (this
       # is job-level, so every step sees it): quota counting (off, admin or on)
       # and the front end's admin endpoints (on). All unset is off: the lane is

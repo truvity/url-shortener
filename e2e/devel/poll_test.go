@@ -340,7 +340,7 @@ func assertOnlyGets(t *testing.T, calls []string) {
 }
 
 func TestWaitDatabasePollsGetUntilReady(t *testing.T) {
-	c := laneConfig(t)
+	c := ownLaneConfig(t)
 	calls := pollKubectl(t,
 		[]string{
 			`{"status":{"phase":"Setting up primary"}}`,
@@ -361,7 +361,7 @@ func TestWaitDatabasePollsGetUntilReady(t *testing.T) {
 }
 
 func TestWaitDatabaseTimeoutNamesTheDatabaseAndItsPhase(t *testing.T) {
-	c := laneConfig(t)
+	c := ownLaneConfig(t)
 	pollKubectl(t, []string{`{"status":{"phase":"Setting up primary"}}`}, []string{`{"items":[]}`})
 
 	err := devel.WaitDatabase(context.Background(), c, 400*time.Millisecond, tick)
