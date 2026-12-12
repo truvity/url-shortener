@@ -18,7 +18,7 @@ require (
 	github.com/truvity/atoom/socket v0.17.0
 	github.com/truvity/atoom/store v0.17.0
 	github.com/truvity/atoom/store/postgres v0.17.0
-	github.com/truvity/cnpg/v2 v2.46.0
+	github.com/truvity/cnpg/v2 v2.51.0
 	github.com/truvity/policy v1.59.0
 	github.com/truvity/quota v0.2.0
 	go.opentelemetry.io/otel v1.47.0
