@@ -4,6 +4,31 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## v1.61.0
+
+### Added
+
+- **Under `availability: high`, a PodDisruptionBudget covers every replicated
+  component.** The chart used to render budgets for `redirect` and `stat` only.
+  It now renders one for each of `redirect`, `urls`, `web`, `stat` and `log`,
+  each selecting that component's own pods, with `disruption.maxUnavailable`
+  (default 1), so a node drain that would evict both replicas of any of them is
+  held back. The five components come from one shared list, so a component
+  sized for replicas is budgeted with it. The prober is not one of them: it is a
+  single replica.
+- **A budget renders only for a component that runs two or more replicas.** The
+  chart reads the replica count the Deployment gets, so an explicit
+  `replicas.<component>` of 1 (or 0) drops that component's budget along with
+  its second replica.
+
+### Changed
+
+- **`disruption.enabled: true` with `availability: single` no longer renders
+  budgets.** Every component then runs one replica, and a budget on one replica
+  can only wedge a node drain, so none is rendered. It used to render budgets
+  for `redirect` and `stat`. `availability: single` with no `disruption` value
+  renders unchanged, and `disruption.enabled: false` still drops every budget.
+
 ## v1.60.0
 
 ### Added
