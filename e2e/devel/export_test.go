@@ -20,6 +20,7 @@ func WaitFor(ctx context.Context, what string, timeout, interval time.Duration, 
 }
 
 var (
+	LaneOf       = laneOf
 	HelmArgs     = helmArgs
 	ListArgs     = listArgs
 	FromEnvIn    = fromEnv

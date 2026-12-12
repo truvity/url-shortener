@@ -272,7 +272,7 @@ func Uninstall(ctx context.Context, c Config) error {
 func uninstallRelease(ctx context.Context, c Config, release string) error {
 	var errs []error
 
-	for _, name := range []string{release, release + "-" + AtoomComponent + "-db", release + "-db", release + "-infra"} {
+	for _, name := range []string{release, CountersDBRelease(release), release + "-db", release + "-infra"} {
 		step("uninstalling %s", name)
 
 		out, err := output(helm(ctx, uninstallArgs(c, name)...))
@@ -400,11 +400,12 @@ func IsCILane(name string) bool {
 var legacyRun = regexp.MustCompile(`^us-r[0-9]+-a[0-9]+$`)
 
 // laneOf is the lane's application release a release row belongs to. The
-// counters' database release (<release>-atoom-db) is taken whole: trimming only
-// "-db" would name a lane that does not exist.
+// counters' database release (url-shortener-atom-<lane>-db) is read back to the lane's
+// application release: trimming only "-db" would name a release that is not
+// the lane's.
 func laneOf(name string) string {
-	if trimmed, ok := strings.CutSuffix(name, "-"+AtoomComponent+"-db"); ok {
-		return trimmed
+	if release, ok := applicationReleaseOf(name); ok {
+		return release
 	}
 
 	return strings.TrimSuffix(strings.TrimSuffix(name, "-infra"), "-db")

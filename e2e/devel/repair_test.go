@@ -61,7 +61,7 @@ func rowsAt(n devel.Names, updated time.Time, app, db, infra string) []devel.Lis
 }
 
 func TestACILaneWithAStuckReleaseIsRemovedWhole(t *testing.T) {
-	n := lane(t, "ci-48048265300")
+	n := lane(t, "ci-48048265")
 
 	// The cancelled attempt: infra deployed, db deployed, app mid-upgrade.
 	plan := devel.PlanRepair(rows(n, "pending-upgrade", "deployed", "deployed"), n, true, repairNow)
@@ -141,7 +141,7 @@ func TestAPersonsUninstallingDataReleaseIsNotFinished(t *testing.T) {
 		}
 	}
 
-	ci := lane(t, "ci-48048265300")
+	ci := lane(t, "ci-48048265")
 
 	plan := devel.PlanRepair(rows(ci, "deployed", "uninstalling", "deployed"), ci, true, repairNow)
 	if len(plan.Refuse) != 0 || len(plan.Uninstall) != 3 {
@@ -183,7 +183,7 @@ func TestAYoungHalfFinishedReleaseOfAPersonIsSomebodysWork(t *testing.T) {
 // serial (the `integration` concurrency group): a cancelled attempt is
 // re-run within seconds and its stuck release must be repaired at once.
 func TestACILaneIsRepairedAtOnceHoweverYoungTheRow(t *testing.T) {
-	n := lane(t, "ci-48048265300")
+	n := lane(t, "ci-48048265")
 
 	plan := devel.PlanRepair(rowsAt(n, repairNow.Add(-5*time.Second), "pending-install", "", "deployed"), n, true, repairNow)
 	if plan.Busy != nil || len(plan.Uninstall) != 2 {

@@ -270,7 +270,7 @@ func (c Config) ClientIssuer() string { return c.Cluster() + "-client" }
 // the counters' database.
 func (c Config) AtoomDBRelease() string { return c.Names.AtoomDB }
 
-// AtoomDatabaseName is the second slot's database, atoom_<lane> with "-" as "_".
+// AtoomDatabaseName is the second slot's database, url_shortener_atom_<lane> with "-" as "_".
 func (c Config) AtoomDatabaseName() string { return c.Names.AtoomDatabase }
 
 // AtoomRoleSecret is a role's (owner or app) client certificate Secret of the
@@ -280,7 +280,7 @@ func (c Config) AtoomRoleSecret(role string) string {
 }
 
 // AtoomDBSet is the values of the second database release: the same Cluster
-// as the first, another slot (component atoom, the lane's own), so the
+// as the first, another slot (component url-shortener-atom, the lane's own), so the
 // counters have a database, an owner and an app role of their own. The app
 // role's connection limit is the counters' pool (4) at one replica, with room
 // for the migration.
