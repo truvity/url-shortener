@@ -1,0 +1,34 @@
+# The product declares the quota counters' database itself: the second
+# cnpg-database instance renders it in slot mode, and postgres.extraDatabases.atoom
+# (what the application chart reads) says the same names. The primary database
+# is the platform's, on the shared cluster, so this chart renders no Cluster.
+#
+# The values an operator supplies, and that name nothing real here: the people
+# roles that may connect (grants.extraConnect), where the grants Job finds DNS
+# (grants.networkPolicy.dnsTo) and the read-write Service it dials (grants.host,
+# which has a default the cluster's domain would have to fill in).
+postgres:
+  runtimePasswordSecret: example-pg-runtime
+  host: primary-pg-rw.example
+  database: url_shortener_primary
+  ownerSecret: primary-pg-role-url-shortener-primary-owner
+  appSecret: primary-pg-role-url-shortener-primary-app
+  serverCASecret: primary-pg-server-ca
+  extraDatabases:
+    atoom:
+      host: primary-pg-rw.example
+      database: url_shortener_atom_primary
+      ownerSecret: primary-pg-role-url-shortener-atom-primary-owner
+      appSecret: primary-pg-role-url-shortener-atom-primary-app
+databases:
+  atom:
+    enabled: true
+cnpg-database-atom:
+  grants:
+    host: primary-pg-rw.example
+    extraConnect:
+      - example_people_read
+    networkPolicy:
+      dnsTo:
+        - ipBlock:
+            cidr: 10.0.0.0/16

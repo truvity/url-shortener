@@ -18,7 +18,19 @@ annotations:
 # the DatabaseRole too; `databaseRole: false` where this chart's own Cluster
 # declares it). values.yaml says what the platform hands it and
 # templates/guard.yaml what must agree with `postgres`.
+#
+# The same chart is a dependency twice. The unaliased instance renders the
+# runtime role's credential (above). The `cnpg-database-atom` instance renders
+# the quota counters' database, in slot mode, and only where
+# `databases.atom.enabled` is true: it needs cnpg-database 2.42.0 or later
+# (slot mode) and 2.48.0 or later (`grants.serviceAccount`). templates/guard.yaml
+# holds it to `postgres.extraDatabases.atoom`, which the application chart reads.
 dependencies:
   - name: cnpg-database
-    version: 2.31.0
+    version: 2.51.0
     repository: oci://ghcr.io/truvity/charts
+  - name: cnpg-database
+    alias: cnpg-database-atom
+    version: 2.51.0
+    repository: oci://ghcr.io/truvity/charts
+    condition: databases.atom.enabled

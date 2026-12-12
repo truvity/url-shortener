@@ -1,0 +1,11 @@
+# Laid over ../infra-atom.yaml. This chart declares only its own product's
+# databases; the names agree with the slot, and still the render is refused.
+postgres:
+  extraDatabases:
+    atoom:
+      database: other_atom_primary
+      ownerSecret: primary-pg-role-other-atom-primary-owner
+      appSecret: primary-pg-role-other-atom-primary-app
+cnpg-database-atom:
+  slot:
+    component: other-atom

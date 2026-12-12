@@ -1,0 +1,6 @@
+# Laid over ../infra-atom.yaml. The application would open a database the slot
+# does not create.
+postgres:
+  extraDatabases:
+    atoom:
+      database: atoom_primary
