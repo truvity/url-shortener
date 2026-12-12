@@ -3,19 +3,26 @@
 {{- $adminOn := and .Values.web.admin .Values.web.admin.enabled -}}
 {{- /*
 The admin endpoints are served only to a request that carries the route
-marker, and the marker means something only because the route below sets it
-on the admin rule and removes it on every other. With the switch on and no
-route rendered by this chart there is nothing here to set it or to strip it,
-so the render is refused rather than left to depend on a route this chart
-cannot vouch for.
+marker, and the marker means something only because (a) the route below sets
+it on the admin rule and removes it on every other, and (b) the web pods can be
+reached from the gateway alone (networkPolicy.web). With the switch on and
+either missing there is nothing here that makes the marker believable, so the
+render is refused rather than left to depend on something this chart cannot
+vouch for.
 */ -}}
 {{- if and $adminOn (not .Values.route.enabled) -}}
 {{- fail "web.admin.enabled requires route.enabled: the admin endpoints trust the route marker, and only the route rendered by this chart sets it on the admin rule and removes it from every other rule" -}}
 {{- end -}}
+{{- if and $adminOn (not (and .Values.networkPolicy.web .Values.networkPolicy.web.enabled .Values.networkPolicy.web.from)) -}}
+{{- fail "web.admin.enabled requires networkPolicy.web.enabled with a non-empty networkPolicy.web.from: the admin route marker is trustworthy only when the web pods are reachable from the gateway alone, because a pod that can call the web Service directly can write the marker itself and skip the gateway, the admin rule and its sign-in policy" -}}
+{{- end -}}
 {{- if .Values.route.enabled }}
-{{- /* Two rules of one name are one rule to a policy that attaches by name: refuse it. */ -}}
-{{- if and $adminOn (or (eq .Values.route.adminRuleName .Values.route.ruleName) (eq .Values.route.adminRuleName .Values.route.redirectRuleName) (and .Values.route.faro.enabled (eq .Values.route.adminRuleName .Values.route.faro.ruleName))) -}}
-{{- fail "route.adminRuleName must differ from route.ruleName, route.redirectRuleName and route.faro.ruleName: a policy attaches to a rule by name, and the admin rule must be the only one it finds" -}}
+{{- /* Two rules of one name are one rule to a policy that attaches by name: refuse it. The admin rule's name is compared only while that rule renders. */ -}}
+{{- $names := list .Values.route.ruleName .Values.route.redirectRuleName -}}
+{{- if .Values.route.faro.enabled }}{{ $names = append $names .Values.route.faro.ruleName }}{{ end -}}
+{{- if $adminOn }}{{ $names = append $names .Values.route.adminRuleName }}{{ end -}}
+{{- if ne (len $names) (len ($names | uniq)) -}}
+{{- fail "route.ruleName, route.redirectRuleName, route.faro.ruleName (when enabled) and route.adminRuleName (when web.admin.enabled) must all differ: a policy attaches to a rule by name, and must find exactly one" -}}
 {{- end }}
 {{/*
 The route. One route, a few rules, and each one matters.
@@ -36,20 +43,25 @@ THE ADMIN RULE AND THE MARKER
 The front end serves its admin endpoints (`/api/admin/` and the `/admin/`
 page) only to a request that carries the header `x-urlshortener-route` with
 the value `admin`. That header is a claim about where a request came from,
-and it can be believed only because of what this route does with it:
+and it can be believed only for two reasons together:
 
-  - the rule named by `route.adminRuleName` (default `admin`) matches
-    `/admin/` and `/api/admin/` and SETS the header, replacing any value the
-    client sent;
-  - EVERY other rule REMOVES the header, so a client cannot forge it through
-    the resolver, the telemetry rule or the site. That is done even while the
-    admin rule is not rendered: it costs nothing and closes the door before
-    anyone opens it.
+  (a) this route: the rule named by `route.adminRuleName` (default `admin`)
+      matches `/admin` and `/api/admin` and everything below them (the
+      Gateway API ignores a trailing slash in a PathPrefix, so `/admin/` also
+      matches `/admin`) and SETS the header, replacing any value the client
+      sent; EVERY other rule REMOVES it, so a client cannot forge it through
+      the resolver, the telemetry rule or the site. That is done even while the
+      admin rule is not rendered: it costs nothing and closes the door before
+      anyone opens it;
+  (b) the web ingress policy (`networkPolicy.web`, templates/networkpolicy.yaml)
+      admits only the gateway. A pod that could call the web Service directly
+      would write the header itself and skip the route, the admin rule and its
+      sign-in policy altogether.
 
-The admin rule renders exactly when `web.admin.enabled` is on, so the switch
-that makes the front end honour the marker cannot be on without the rule that
-sets it. With the switch on and `route.enabled` off the render is refused: no
-route of this chart would set or strip the marker.
+The admin rule renders exactly when `web.admin.enabled` is on, and that switch
+is refused unless the route is enabled and the web policy is enabled with a
+non-empty `from`. Any OTHER HTTPRoute to the web Service, created outside this
+chart, is not covered by (a) and is the platform's to forbid.
 
 A policy attaches to a rule BY NAME. The platform's stricter sign-in policy
 for the admin paths must name the admin rule, and a policy that names a rule
@@ -199,7 +211,8 @@ spec:
 
     Same backend as the site, because the front end serves them; a rule of
     their own, because a sign-in policy attaches by name and the site's must
-    not be the one that guards these. It SETS the marker the front end reads
+    not be the one that guards these. The prefixes carry a trailing slash, which
+    the Gateway API ignores: `/admin` and `/api/admin` match as well. It SETS the marker the front end reads
     (a client's own value is replaced) and its prefixes are longer than the
     site's `/`, so a request for them never reaches the rule below.
 

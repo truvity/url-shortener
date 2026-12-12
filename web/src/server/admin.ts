@@ -22,16 +22,17 @@
  *     {@link ROUTE_HEADER} with the value {@link ADMIN_ROUTE}.
  *
  * The marker is only worth anything because of what stands in front of this
- * server. The gateway must SET it on the route rule that matches `/admin/` and
- * `/api/admin/` (the rule the platform attaches its stricter sign-in to) and
- * REMOVE it, whatever the client sent, on every other rule of the route. A
- * request that reached this server through any other rule then cannot carry
- * it, and a request that carries it went through the admin rule and its
- * policy. That route rule belongs to the chart and is a later change; until it
- * is in front of this server the switch must stay off, and the header alone,
- * which any client can write, decides nothing: with the switch off it is
- * ignored, and with the switch on and no stripping rule it is an open door.
- * The switch is how an install says "the rule is there".
+ * server, and it is two things. (a) The gateway SETS it on the route rule that
+ * matches `/admin` and `/api/admin` (the rule the platform attaches its
+ * stricter sign-in to) and REMOVES it, whatever the client sent, on every other
+ * rule of the route; the chart renders both. (b) The web pods admit only the
+ * gateway on the network (the chart's `networkPolicy.web`): a pod that could
+ * call this server directly would write the header itself and skip the gateway
+ * and its policy. The chart refuses to switch `admin.enabled` on without the
+ * route and that policy. A request that carries the marker has then been
+ * through the admin rule and its policy. Any other HTTPRoute to this server,
+ * created outside the chart, is the platform's to forbid. The switch is how an
+ * install says "all of that is there": with it off the header is ignored.
  *
  * A refusal is a bare 403 that says nothing of which of the two failed; the
  * log says.

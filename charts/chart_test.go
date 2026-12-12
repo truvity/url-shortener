@@ -2030,8 +2030,7 @@ func TestAdminEndpointsAreOffByDefaultAndRenderOnlyWhenEnabled(t *testing.T) {
 		t.Errorf("a default render carries web.yaml admin = %+v", *web.Admin)
 	}
 
-	out, err = render(t, defaults("--set", "images.web.tag=dev", "--set", "web.admin.enabled=true",
-		"--set", "route.enabled=true", "--set", "route.parentRef.name=gw")...)
+	out, err = render(t, defaults(append([]string{"--set", "images.web.tag=dev"}, adminOnArgs...)...)...)
 	if err != nil {
 		t.Fatalf("the chart does not render: %v\n%s", err, out)
 	}
@@ -2110,6 +2109,15 @@ func requireStripsTheMarker(t *testing.T, r routeRule) {
 
 var routeOn = []string{"--set", "route.enabled=true", "--set", "route.parentRef.name=gw"}
 
+// The web policy the admin endpoints require: the gateway's data plane, as one
+// peer.
+var webPolicyOn = []string{"--set", "networkPolicy.web.enabled=true",
+	"--set", "networkPolicy.web.from[0].namespaceSelector.matchLabels.kubernetes\\.io/metadata\\.name=gateways",
+	"--set", "networkPolicy.web.from[0].podSelector.matchLabels.app\\.kubernetes\\.io/name=gateway-proxy"}
+
+// Everything the switch needs: the route, the web policy, the switch.
+var adminOnArgs = slices.Concat(routeOn, webPolicyOn, []string{"--set", "web.admin.enabled=true"})
+
 // By default there is no admin rule, and every rule that does exist removes
 // the marker already, so the door is closed before anyone opens it.
 func TestTheRouteHasNoAdminRuleByDefaultAndEveryRuleStripsTheMarker(t *testing.T) {
@@ -2159,7 +2167,7 @@ func TestTheRouteHasNoAdminRuleByDefaultAndEveryRuleStripsTheMarker(t *testing.T
 // With the switch on the route gains one more rule: both admin prefixes, the
 // marker SET, the same backend as the site. Every other rule still removes it.
 func TestTheAdminRuleSetsTheMarkerForBothAdminPrefixesOnly(t *testing.T) {
-	rules, err := routeRules(t, append(routeOn[:len(routeOn):len(routeOn)], "--set", "web.admin.enabled=true")...)
+	rules, err := routeRules(t, adminOnArgs...)
 	if err != nil {
 		t.Fatalf("the chart does not render: %v", err)
 	}
@@ -2218,8 +2226,7 @@ func TestTheAdminRuleSetsTheMarkerForBothAdminPrefixesOnly(t *testing.T) {
 // a value, and it may not collide with another rule: a name two rules share is
 // one the policy finds twice.
 func TestTheAdminRuleNameIsAValueAndIsNotShared(t *testing.T) {
-	rules, err := routeRules(t, append(routeOn[:len(routeOn):len(routeOn)],
-		"--set", "web.admin.enabled=true", "--set", "route.adminRuleName=operators")...)
+	rules, err := routeRules(t, append(adminOnArgs[:len(adminOnArgs):len(adminOnArgs)], "--set", "route.adminRuleName=operators")...)
 	if err != nil {
 		t.Fatalf("the chart does not render: %v", err)
 	}
@@ -2241,10 +2248,19 @@ func TestTheAdminRuleNameIsAValueAndIsNotShared(t *testing.T) {
 	}
 
 	for _, clash := range []string{"route.ruleName", "route.redirectRuleName"} {
-		args := slices.Concat(routeOn, []string{"--set", "web.admin.enabled=true", "--set", "route.adminRuleName=taken", "--set", clash + "=taken"})
+		args := slices.Concat(adminOnArgs, []string{"--set", "route.adminRuleName=taken", "--set", clash + "=taken"})
 		if _, err := routeRules(t, args...); err == nil {
 			t.Errorf("an admin rule named like %s rendered", clash)
 		}
+	}
+
+	// The other rules may not share a name either, whatever the admin switch.
+	if _, err := routeRules(t, slices.Concat(routeOn, []string{"--set", "route.redirectRuleName=app"})...); err == nil {
+		t.Errorf("the resolver and the site rendered under one rule name")
+	}
+	if _, err := routeRules(t, slices.Concat(routeOn, []string{"--set", "route.faro.enabled=true", "--set", "route.faro.backend.name=c",
+		"--set", "route.faro.backend.port=1", "--set", "route.faro.ruleName=app"})...); err == nil {
+		t.Errorf("the telemetry rule and the site rendered under one rule name")
 	}
 
 	// Off, the name is not used and so cannot clash.
@@ -2253,11 +2269,11 @@ func TestTheAdminRuleNameIsAValueAndIsNotShared(t *testing.T) {
 	}
 }
 
-// The switch cannot be on without the rule that makes it safe: with no route
-// of this chart there is nothing to set or strip the marker, so the render
-// is refused, and says why.
+// The switch cannot be on without what makes the marker believable: with no
+// route of this chart nothing sets or strips it, and with no web policy any pod
+// could write it. Both are refused, and say why.
 func TestTheAdminSwitchWithoutARouteIsRefused(t *testing.T) {
-	out, err := render(t, defaults("--set", "images.web.tag=dev", "--set", "web.admin.enabled=true")...)
+	out, err := render(t, defaults(append([]string{"--set", "images.web.tag=dev", "--set", "web.admin.enabled=true"}, webPolicyOn...)...)...)
 	if err == nil {
 		t.Fatalf("the admin endpoints were switched on with no route to guard them:\n%s", out)
 	}
@@ -2268,6 +2284,83 @@ func TestTheAdminSwitchWithoutARouteIsRefused(t *testing.T) {
 	// Off with no route is today's render and stays one.
 	if out, err := render(t, defaults("--set", "images.web.tag=dev")...); err != nil {
 		t.Fatalf("a default render fails: %v\n%s", err, out)
+	}
+}
+
+// A pod that can call the web Service directly writes the marker itself and
+// skips the gateway, the admin rule and its sign-in policy. The switch is
+// therefore refused unless the web ingress policy is on and names the gateway.
+func TestTheAdminSwitchWithoutTheWebPolicyIsRefused(t *testing.T) {
+	base := slices.Concat([]string{"--set", "images.web.tag=dev"}, routeOn, []string{"--set", "web.admin.enabled=true"})
+
+	for name, extra := range map[string][]string{
+		"no policy":                 nil,
+		"policy off, with peers":    {"--set", "networkPolicy.web.from[0].podSelector.matchLabels.app=gw"},
+		"policy on, no peers":       {"--set", "networkPolicy.web.enabled=true"},
+		"policy on, an empty peers": {"--set", "networkPolicy.web.enabled=true", "--set-json", "networkPolicy.web.from=[]"},
+	} {
+		out, err := render(t, defaults(slices.Concat(base, extra)...)...)
+		if err == nil {
+			t.Errorf("%s: the admin endpoints were switched on without a web policy:\n%s", name, out)
+			continue
+		}
+		if !strings.Contains(out, "reachable from the gateway alone") && !strings.Contains(out, "requires a non-empty networkPolicy.web.from") {
+			t.Errorf("%s: the refusal does not say why:\n%s", name, out)
+		}
+	}
+}
+
+// With the switch on and the policy given, the web pods, and only they, admit
+// the configured peers on the one port they serve.
+func TestTheWebPolicyAdmitsOnlyTheConfiguredPeers(t *testing.T) {
+	out, err := render(t, defaults(append([]string{"--set", "images.web.tag=dev"}, adminOnArgs...)...)...)
+	if err != nil {
+		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+
+	policies := policiesOf(t, out)
+	if len(policies) != 1 {
+		t.Fatalf("want exactly the web policy, got %d: %v", len(policies), policies)
+	}
+	pol, ok := policies["example-web"]
+	if !ok {
+		t.Fatalf("no policy named example-web: %v", policies)
+	}
+
+	spec, _ := pol["spec"].(map[string]any)
+	sel, _ := spec["podSelector"].(map[string]any)
+	labels, _ := sel["matchLabels"].(map[string]any)
+	if len(labels) != 2 || labels["app.kubernetes.io/component"] != "web" || labels["app.kubernetes.io/instance"] != "example" {
+		t.Errorf("the policy selects %v, want the web pods of the release and nothing else", labels)
+	}
+	if types, _ := spec["policyTypes"].([]any); len(types) != 1 || types[0] != "Ingress" {
+		t.Errorf("policyTypes = %v, want Ingress only", types)
+	}
+
+	peers, ports := peerSelectors(t, pol)
+	wantPeers := []string{"namespaceSelector[kubernetes.io/metadata.name=gateways] podSelector[app.kubernetes.io/name=gateway-proxy]"}
+	if !slices.Equal(peers, wantPeers) {
+		t.Errorf("peers = %v, want %v", peers, wantPeers)
+	}
+	if !slices.Equal(ports, []string{"TCP/8080"}) {
+		t.Errorf("ports = %v, want TCP/8080 only", ports)
+	}
+}
+
+// The policy is the platform's to turn on: by default there is none, and an
+// enabled one with no peers is refused whatever the admin switch says, because
+// a rule with no peers admits every source.
+func TestTheWebPolicyIsOffByDefaultAndNeverRendersWithoutPeers(t *testing.T) {
+	out, err := render(t, defaults("--set", "images.web.tag=dev")...)
+	if err != nil {
+		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "kind: NetworkPolicy") {
+		t.Errorf("a default render carries a NetworkPolicy")
+	}
+
+	if out, err := render(t, defaults("--set", "images.web.tag=dev", "--set", "networkPolicy.web.enabled=true")...); err == nil {
+		t.Errorf("an enabled web policy with no peers rendered:\n%s", out)
 	}
 }
 

@@ -678,7 +678,7 @@
         "adminRuleName": {
           "type": "string",
           "minLength": 1,
-          "description": "The rule for /admin/ and /api/admin/, rendered only while web.admin.enabled is true. It sets the route marker the front end requires; every other rule removes it. A policy attaches to a rule by name: attach the admin sign-in policy to this rule BEFORE turning web.admin.enabled on. Must differ from the other rule names."
+          "description": "The rule for /admin and /api/admin (a trailing slash in a PathPrefix is ignored by the Gateway API), rendered only while web.admin.enabled is true. It sets the route marker the front end requires; every other rule removes it. A policy attaches to a rule by name: attach the admin sign-in policy to this rule BEFORE turning web.admin.enabled on. Must differ from the other rule names."
         }
       }
     },
@@ -846,7 +846,7 @@
         "admin": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The admin endpoints of the front end. Off by default; switched on, the chart's route renders the admin rule (route.adminRuleName), which sets the route marker the front end requires, and a request is refused without it. Requires route.enabled.",
+          "description": "The admin endpoints of the front end. Off by default; switched on, the chart's route renders the admin rule (route.adminRuleName), which sets the route marker the front end requires, and a request is refused without it. Requires route.enabled and an enabled networkPolicy.web with a non-empty from.",
           "properties": {
             "enabled": { "type": "boolean" }
           }
@@ -912,6 +912,35 @@
             "extraFrom": {
               "type": "array",
               "description": "Callers from outside this release, as NetworkPolicy ingress peers.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "podSelector": {
+                    "type": "object",
+                    "description": "A label selector, passed to Kubernetes verbatim."
+                  },
+                  "namespaceSelector": {
+                    "type": "object",
+                    "description": "A label selector, passed to Kubernetes verbatim."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "web": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Ingress to the front end, on its serving port, from `from` only. Required (enabled, with a non-empty from) while web.admin.enabled is true: the admin route marker is trustworthy only when the gateway is the only thing that can reach the web pods.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "from": {
+              "type": "array",
+              "description": "The gateway's data plane, as NetworkPolicy ingress peers. Must not be empty when enabled: a rule with no peers admits every source.",
               "items": {
                 "type": "object",
                 "additionalProperties": false,
