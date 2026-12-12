@@ -55,12 +55,15 @@ An install belongs to a **lane**, and everything it makes is named from it:
 | infrastructure release | `us-ci-48048265300-infra` | `us-emp-jsmit-infra` |
 | database release | `us-ci-48048265300-db` | `us-emp-jsmit-db` |
 | database | `us_ci_48048265300` | `us_emp_jsmit` |
-| counters' database release | `us-ci-48048265300-atoom-db` | `us-emp-jsmit-atoom-db` |
-| counters' database | `atoom_ci_48048265300` | `atoom_emp_jsmit` |
+| counters' database release | `url-shortener-atom-ci-48048265300-db` | `url-shortener-atom-emp-jsmit-db` |
+| counters' database | `url_shortener_atom_ci_48048265300` | `url_shortener_atom_emp_jsmit` |
 | public host | `us-ci-48048265300.<installs domain>` | `us-emp-jsmit.<installs domain>` |
 | ledger label | `gemaal.io/execution-id=ci-48048265300` | `gemaal.io/execution-id=emp-jsmit` |
 
-(`48048265300` stands for a run id; `jsmit` for a person's slug.) The names are
+(`48048265300` stands for a run id; `jsmit` for a person's slug.) Every
+database release of a lane is `<slot>-<lane>-db`, which is the shape the
+platform's lane cleanup reads a lane's database release by: the counters'
+release is therefore `url-shortener-atom-<lane>-db`, not `us-<lane>-atoom-db`. The names are
 built in one place, `NewNames` in `e2e/devel/lane.go`, and pinned by tests.
 
 * **The slug** is the one `emp:{slug}` group of your own cluster token (`kubectl
@@ -79,9 +82,11 @@ built in one place, `NewNames` in `e2e/devel/lane.go`, and pinned by tests.
   product's full name (`c = 13`) leaves 9 bytes for the lane, and a CI lane
   (`ci-` and an 11-digit run id) is 14; `us` (`c = 2`) leaves 20. The lane's
   second database release, the one for the quota counters, has the component
-  `atoom` (`c = 5`) and a grants Job of its own, so it is the one that
-  decides: 18 bytes at most, which holds a 12-digit run id and a 14-character
-  slug. A lane that would not fit is refused,
+  `url-shortener-atom` (`c = 18`) and a grants Job of its own, so it is the one
+  that decides: in the lane's own Cluster it is `2l + 39` bytes, so a lane is
+  12 bytes at most (a 9-digit run id, an 8-character slug), and in the shared
+  test Cluster (`test-pg`) it is `l + 34`, which holds the platform's
+  longest lane (16 bytes). A lane that would not fit is refused,
   never cut, and tests hold the bound. The token is one constant
   (`Component` in `e2e/devel/lane.go`): when the lanes move to the shared test
   cluster, whose name is not per lane, the budget is another one and the
@@ -233,8 +238,9 @@ contract's `test` for a live lane is `e2e-test` here.
    of truvity/cnpg, slot mode, reclaim `delete`): the database `us_<lane>`, its
    `_owner` and `_app` roles, their client certificates and the database-level
    grants, as the platform does on the shared clusters;
-4. installs the same chart a second time as `<release>-atoom-db`, with the
-   slot component `atoom`: the database `atoom_<lane>` beside the first, in the
+4. installs the same chart a second time as `url-shortener-atom-<lane>-db`, with
+   the slot component `url-shortener-atom`: the database
+   `url_shortener_atom_<lane>` beside the first, in the
    same Cluster, with its own `_owner` and `_app` roles and certificates. It
    holds the quota counters (the platform provides the same, as `atoom_primary`);
 5. installs `url-shortener` with the explicit interface

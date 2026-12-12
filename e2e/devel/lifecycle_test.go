@@ -175,7 +175,7 @@ func TestParseReleases(t *testing.T) {
 func TestFromEnvResolvesTheLane(t *testing.T) {
 	env := map[string]string{
 		"E2E_INSTALLS_DOMAIN": "installs.example.test", "SLUIS_ISSUER": "https://issuer.example.test",
-		"E2E_ARCHIVE_BUCKET": "b", "E2E_ARCHIVE_REGION": "r", "GITHUB_RUN_ID": "48048265300",
+		"E2E_ARCHIVE_BUCKET": "b", "E2E_ARCHIVE_REGION": "r", "GITHUB_RUN_ID": "48048265",
 	}
 
 	c, err := devel.FromEnvIn(t.Context(), envOf(env), noCluster, true)
@@ -183,7 +183,7 @@ func TestFromEnvResolvesTheLane(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if c.Lane != "ci-48048265300" || c.Namespace != devel.DefaultNamespace || c.Release != "us-ci-48048265300" || c.Host() != "us-ci-48048265300.installs.example.test" {
+	if c.Lane != "ci-48048265" || c.Namespace != devel.DefaultNamespace || c.Release != "us-ci-48048265" || c.Host() != "us-ci-48048265.installs.example.test" {
 		t.Errorf("%+v", c)
 	}
 
@@ -191,7 +191,7 @@ func TestFromEnvResolvesTheLane(t *testing.T) {
 	env["E2E_NAMESPACE"] = "shared-test"
 
 	c, err = devel.FromEnvIn(t.Context(), envOf(env), noCluster, true)
-	if err != nil || c.Namespace != "shared-test" || c.Release != "us-ci-48048265300" {
+	if err != nil || c.Namespace != "shared-test" || c.Release != "us-ci-48048265" {
 		t.Errorf("%+v %v", c, err)
 	}
 

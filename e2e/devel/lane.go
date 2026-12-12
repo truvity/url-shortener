@@ -23,22 +23,33 @@ import (
 // <cluster>-<component>-<lane>-grants and must fit a 63-byte label. With c
 // the component's length and l the lane's, that name is 2c+2l+19 bytes, so
 // c+l <= 22: the product's full name (c=13) leaves 9 bytes for the lane,
-// less than a CI lane (14); `us` (c=2) leaves 20. The lane has a second
-// database release, for the quota counters, whose component is `atoom` (c=5):
-// its grants Job is 3 bytes longer, which is the bound that decides (a lane of
-// 18 bytes at most). It is a documented
-// exception to the platform's database naming (url_shortener_<lane>), see
-// docs/integration-testing.md. When the lanes move to the shared test
-// cluster, whose name is not per lane, the budget is no longer this one and
-// the exception goes: set Component to the product's full name, the one
-// line this change is.
+// less than a CI lane (14); `us` (c=2) leaves 20.
+//
+// The lane has a second database release, for the quota counters. It is a
+// database release like the first, so it is named <slot>-<lane>-db, the one
+// shape of a lane's database releases (gemaal's pkg/lane groups a lane by it),
+// with the slot component the platform gives the counters' database,
+// AtoomComponent: url-shortener-atom-<lane>-db, the database
+// url_shortener_atom_<lane>. Its component is long (c=18), and its grants Job
+// is the longest name of the lane. In the lane's own Cluster
+// (<component>-<lane>-infra-pg, l+12 bytes) that Job is 2l+39 bytes, so the
+// lane is 12 bytes at most; in the shared test Cluster (test-pg) it is l+34,
+// and gemaal's longest lane (16) fits with 13 bytes to spare. The short
+// application component is a documented exception to the platform's database
+// naming (url_shortener_<lane>), see docs/integration-testing.md. When the lanes
+// move to the shared test cluster, whose name is not per lane, the budget is no
+// longer this one and the exception goes: set Component to the product's full
+// name, the one line this change is.
 const (
 	// Component is the product's short token in every name of a lane.
 	Component = "us"
 
 	// AtoomComponent is the slot component of the second database release: the
-	// database of the quota counters, atoom_<lane>, with its own roles.
-	AtoomComponent = "atoom"
+	// database of the quota counters, url_shortener_atom_<lane>, with its own
+	// roles. It is also the release's name (<AtoomComponent>-<lane>-db), the
+	// platform's name for this database (the infra chart's cnpg-database-atom),
+	// so the one token names them all.
+	AtoomComponent = "url-shortener-atom"
 
 	// LedgerDomain prefixes gemaal's ledger labels (gemaal pkg/harness).
 	LedgerDomain = "gemaal.io"
@@ -82,9 +93,11 @@ type Names struct {
 	Component string
 	Lane      string
 
-	// Release is the application release, <component>-<lane>; Infra, DB and
-	// AtoomDB are its companions <release>-infra, <release>-db and
-	// <release>-atoom-db (the database release of the quota counters).
+	// Release is the application release, <component>-<lane>; Infra and DB
+	// are its companions <release>-infra and <release>-db. AtoomDB is the
+	// database release of the quota counters, url-shortener-atom-<lane>-db:
+	// like DB it is <slot>-<lane>-db, the shape gemaal reads a lane's database
+	// release by, with the slot component url-shortener-atom.
 	Release string
 	Infra   string
 	DB      string
@@ -97,7 +110,7 @@ type Names struct {
 	Database string
 
 	// AtoomDatabase is the second slot's database, the one that holds the
-	// quota counters: atoom_<lane> with "-" as "_". Its roles are
+	// quota counters: url_shortener_atom_<lane> with "-" as "_". Its roles are
 	// <AtoomDatabase>_owner and <AtoomDatabase>_app.
 	AtoomDatabase string
 
@@ -112,7 +125,8 @@ type Names struct {
 	GrantsJob string
 
 	// AtoomGrantsJob is the same for the second database release; with the
-	// component `atoom` it is the longer of the two, so it bounds the lane.
+	// component `url-shortener-atom` it is the longer of the two, so it bounds
+	// the lane.
 	AtoomGrantsJob string
 }
 
@@ -134,7 +148,7 @@ func NewNames(component, lane string) (Names, error) {
 	n.Release = component + "-" + lane
 	n.Infra = n.Release + "-infra"
 	n.DB = n.Release + "-db"
-	n.AtoomDB = n.Release + "-" + AtoomComponent + "-db"
+	n.AtoomDB = CountersDBRelease(n.Release)
 	n.Cluster = n.Infra + "-pg"
 	n.Database = strings.ReplaceAll(component+"_"+lane, "-", "_")
 	n.HostLabel = n.Release
@@ -167,6 +181,29 @@ func NewNames(component, lane string) (Names, error) {
 	return n, nil
 }
 
+// CountersDBRelease is the counters' database release of the lane whose
+// application release is given: url-shortener-atom-<lane>-db, where the application release
+// is <component>-<lane>.
+func CountersDBRelease(release string) string {
+	return AtoomComponent + "-" + strings.TrimPrefix(release, Component+"-") + "-db"
+}
+
+// applicationReleaseOf is the inverse of CountersDBRelease: the application
+// release of the lane a counters' database release belongs to.
+func applicationReleaseOf(countersDB string) (string, bool) {
+	lane, ok := strings.CutPrefix(countersDB, AtoomComponent+"-")
+	if !ok {
+		return "", false
+	}
+
+	lane, ok = strings.CutSuffix(lane, "-db")
+	if !ok || lane == "" {
+		return "", false
+	}
+
+	return Component + "-" + lane, true
+}
+
 // refuseCollidingLane refuses a lane whose derived names could be another
 // lane's. A lane ending in -db or -infra has an application release equal to
 // the database or infrastructure release of the lane without the suffix
@@ -180,13 +217,6 @@ func refuseCollidingLane(lane string) error {
 		if strings.HasSuffix(lane, suffix) {
 			return fmt.Errorf("lane %q must not end in %s: its application release would be the %s release of the lane without it; use another lane (E2E_LANE)", lane, suffix, strings.TrimPrefix(suffix, "-"))
 		}
-	}
-
-	// <release>-atoom-db is the counters' database release of the lane
-	// without the suffix, and the database release (<release>-db) of the lane
-	// that has it.
-	if strings.HasSuffix(lane, "-"+AtoomComponent) {
-		return fmt.Errorf("lane %q must not end in -%s: its database release would be the counters' database release of the lane without it; use another lane (E2E_LANE)", lane, AtoomComponent)
 	}
 
 	segments := strings.Split(lane, "-")
