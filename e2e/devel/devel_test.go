@@ -79,6 +79,11 @@ func TestTheSharedClusterNamesAreThePlatforms(t *testing.T) {
 	c := config()
 	c.Namespace = devel.SharedNamespace
 
+	// The broker's account is the namespace's, in the shared one too.
+	if set := strings.Join(c.InfraSet(), "\n"); !strings.Contains(set, "events.account=shared-url-shortener-internal-test\n") {
+		t.Errorf("the infra values do not name the namespace as the broker account: %s", set)
+	}
+
 	for got, want := range map[string]string{
 		devel.SharedNamespace:   "shared-url-shortener-internal-test",
 		devel.SharedClusterName: "test-pg",

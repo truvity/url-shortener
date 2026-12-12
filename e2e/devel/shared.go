@@ -2,6 +2,7 @@ package devel
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -31,6 +32,15 @@ const (
 	// repository's former CI namespace.
 	OwnClusterCINamespace = "ci-truvity-" + App
 )
+
+// SharedLaneShape is the lane grammar the shared test Cluster admits roles by:
+// emp-<slug> (a slug of 2 to 12 lower-case letters and digits, starting with a
+// letter) or ci-<run id> (1 to 12 digits), 16 characters at most. It mirrors
+// the platform's grammar and must move with it: the Cluster's approver policy
+// admits a role (<component>_<lane>_owner and _app, with "-" as "_") only by a
+// pattern built from it, so a lane outside it installs and then has its
+// certificates denied.
+var SharedLaneShape = regexp.MustCompile(`^(emp-[a-z][a-z0-9]{1,11}|ci-[0-9]{1,12})$`)
 
 // SharedIssuer is the ClusterIssuer of a shared cluster's client certificates:
 // cnpg-<namespace>-<cluster> (the cnpg-database chart's own default). The
