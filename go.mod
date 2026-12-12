@@ -14,10 +14,10 @@ require (
 	github.com/nats-io/nats.go v1.56.0
 	github.com/neilotoole/slogt/v2 v2.0.0
 	github.com/stretchr/testify v1.12.1
-	github.com/truvity/atoom/common v0.16.1
-	github.com/truvity/atoom/socket v0.16.1
-	github.com/truvity/atoom/store v0.16.1
-	github.com/truvity/atoom/store/postgres v0.16.1
+	github.com/truvity/atoom/common v0.17.0
+	github.com/truvity/atoom/socket v0.17.0
+	github.com/truvity/atoom/store v0.17.0
+	github.com/truvity/atoom/store/postgres v0.17.0
 	github.com/truvity/cnpg/v2 v2.46.0
 	github.com/truvity/policy v1.59.0
 	github.com/truvity/quota v0.2.0
@@ -82,9 +82,9 @@ require (
 	github.com/prometheus/procfs v0.21.1 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
 	github.com/tinylib/msgp v1.6.5 // indirect
-	github.com/truvity/atoom/driver v0.16.1 // indirect
-	github.com/truvity/atoom/key v0.16.1 // indirect
-	github.com/truvity/atoom/source v0.16.1 // indirect
+	github.com/truvity/atoom/driver v0.17.0 // indirect
+	github.com/truvity/atoom/key v0.17.0 // indirect
+	github.com/truvity/atoom/source v0.17.0 // indirect
 	github.com/truvity/ocictl v0.12.0 // indirect
 	github.com/urfave/cli/v3 v3.11.0 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
