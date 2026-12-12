@@ -12,6 +12,7 @@ import { createGrpcTransport } from "@connectrpc/connect-node";
 
 import type { Tls } from "./config.ts";
 import { type Report, tlsOptions } from "./tls.ts";
+import { LimitsService } from "../gen/urlshortener/v1/limits_pb.ts";
 import { UrlsService } from "../gen/urlshortener/v1/urls_pb.ts";
 
 /**
@@ -26,10 +27,29 @@ import { UrlsService } from "../gen/urlshortener/v1/urls_pb.ts";
  * platform's bundle (tls.ts); Node's own roots would never include it.
  */
 export function urlsClient(address: string, tls?: Tls, report?: Report): Client<typeof UrlsService> {
-  return createClient(
-    UrlsService,
-    createGrpcTransport({ baseUrl: address, interceptors: [tracing], nodeOptions: tlsOptions(tls, report) }),
-  );
+  return createClient(UrlsService, transport(address, tls, report));
+}
+
+/**
+ * The client for the customer's link limit, on the same service, address and
+ * transport as {@link urlsClient}: the same TLS identity, the same trace
+ * interceptor. It is a second client rather than a second connection kind
+ * because `urls` serves both on one listener.
+ *
+ * `urls` admits this service to the front end's account alone (its
+ * `limits.peers`), read from the certificate this client presents. Nothing
+ * here chooses the customer: the service has no field for one.
+ */
+export function limitsClient(address: string, tls?: Tls, report?: Report): Client<typeof LimitsService> {
+  return createClient(LimitsService, transport(address, tls, report));
+}
+
+function transport(address: string, tls?: Tls, report?: Report): ReturnType<typeof createGrpcTransport> {
+  return createGrpcTransport({
+    baseUrl: address,
+    interceptors: [tracing],
+    nodeOptions: tlsOptions(tls, report),
+  });
 }
 
 /**

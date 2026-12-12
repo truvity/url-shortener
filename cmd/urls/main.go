@@ -40,6 +40,7 @@ import (
 	"github.com/truvity/url-shortener/internal/business/urls"
 	"github.com/truvity/url-shortener/internal/config"
 	"github.com/truvity/url-shortener/internal/gen/urlshortener/v1/urlshortenerv1connect"
+	"github.com/truvity/url-shortener/internal/peerauth"
 	"github.com/truvity/url-shortener/internal/runtime"
 )
 
@@ -199,7 +200,13 @@ func run() error {
 	// reason for choosing this shape over a bare gRPC server: a browser and
 	// a Go client and a curl all reach the same methods, and a unary call is
 	// a plain POST with a JSON body that a person can type.
-	mux := newMux(log, handler, urls.NewLimits(log, admin, mode))
+	//
+	// LimitsService is the one narrower than the listener: only the accounts of
+	// `limits.peers` (the chart grants the release's own web, and nothing else),
+	// read from the certificate the TLS stack verified. With the transport off
+	// there is none, and the service refuses every call.
+	mux := newMux(log, handler, urls.NewLimits(log, admin, mode),
+		limitsAccess{trustDomain: cfg.TLS.TrustDomain, peers: cfg.Limits.Peers})
 
 	// HTTP/2 WITHOUT TLS, alongside HTTP/1.1. A gRPC client in the cluster
 	// needs HTTP/2, and with `tls.mode: off` there is no TLS to negotiate it
@@ -258,15 +265,30 @@ func run() error {
 	return group.Wait()
 }
 
+// limitsAccess is who may call LimitsService: the accounts in peers, as the
+// verified certificate names them in trustDomain.
+type limitsAccess struct {
+	trustDomain string
+	peers       []peerauth.Peer
+}
+
 // newMux mounts every service this binary serves, on one mux. LimitsService is
-// always there: with quota off its calls answer failed_precondition. It is
-// internal like the rest of the listener, which only the release's own
-// components reach over mutual TLS; no new listener, no new peer.
-func newMux(log *slog.Logger, handler *urls.Handler, limits *urls.LimitsHandler) *http.ServeMux {
+// always there: with quota off its calls answer failed_precondition to an
+// admitted caller. It is internal like the rest of the listener, which only the
+// release's own components reach over mutual TLS; no new listener, no new peer.
+//
+// UrlsService and MetaService are open to every peer of the listener, as they
+// were. LimitsService is open to the accounts of `access` alone: the peer is
+// read from the verified client certificate, never from a header, and the check
+// runs before anything of the service does, so a refused caller learns nothing
+// of whether quota is on.
+func newMux(log *slog.Logger, handler *urls.Handler, limits *urls.LimitsHandler, access limitsAccess) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle(urlshortenerv1connect.NewUrlsServiceHandler(handler, connectOptions(log)...))
 	mux.Handle(urlshortenerv1connect.NewMetaServiceHandler(handler, connectOptions(log)...))
-	mux.Handle(urlshortenerv1connect.NewLimitsServiceHandler(limits, connectOptions(log)...))
+	options := append(connectOptions(log), connect.WithInterceptors(peerauth.Interceptor(access.peers, log)))
+	path, limitsHandler := urlshortenerv1connect.NewLimitsServiceHandler(limits, options...)
+	mux.Handle(path, peerauth.Identify(access.trustDomain)(limitsHandler))
 	return mux
 }
 

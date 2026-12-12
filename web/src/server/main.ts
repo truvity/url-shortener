@@ -26,11 +26,13 @@ import { readFileSync, existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { ADMIN_PAGE, type AdminOptions, authorizeAdmin, handleAdmin } from "./admin.ts";
+import { readBody } from "./body.ts";
 import { read, type Web } from "./config.ts";
 import { header as cspHeader } from "./csp.ts";
 import { collectorOrigin, withTelemetryConfig } from "./page.ts";
 import { quotaFailure } from "./quota.ts";
-import { urlsClient } from "./urls.ts";
+import { limitsClient, urlsClient } from "./urls.ts";
 
 const LIVE = "/health/live";
 const READY = "/health/ready";
@@ -117,6 +119,20 @@ async function main(): Promise<void> {
     logLine("error", "the URL service's certificate was refused", { reason }),
   );
 
+  // The admin endpoints exist only when the configuration switches them on:
+  // with the switch off no client is even built, and every /api/admin/ request
+  // is refused (admin.ts says what else a request needs once it is on).
+  const admin: AdminOptions | undefined =
+    cfg.admin?.enabled === true
+      ? {
+          enabled: true,
+          limits: limitsClient(cfg.urls.address, cfg.tls, (reason) =>
+            logLine("error", "the URL service's certificate was refused", { reason }),
+          ),
+          log: logLine,
+        }
+      : undefined;
+
   const app = createServer((req, res) => {
     // The probe listener below is deliberately NOT traced: a readiness
     // check every few seconds is not a request anybody is debugging, and
@@ -130,7 +146,7 @@ async function main(): Promise<void> {
       // route that forgot it would be the one without a policy.
       res.setHeader(csp.name, csp.value);
     }
-    void traced(req, res, () => serve(req, res, cfg.assets.directory, urls, cfg.faro));
+    void traced(req, res, () => serve(req, res, cfg.assets.directory, urls, cfg.faro, admin));
   });
 
   // Probes on their OWN listener. The port that serves the page is the port
@@ -223,23 +239,6 @@ function present(
   };
 }
 
-// readBody collects a request body with a CEILING on it. Without one a
-// single request can make this process hold as much memory as somebody
-// cares to send it.
-async function readBody(req: IncomingMessage): Promise<string> {
-  const LIMIT = 64 * 1024;
-  let size = 0;
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > LIMIT) {
-      throw new Error("the request body is larger than this endpoint accepts");
-    }
-    chunks.push(chunk as Buffer);
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
-
 // The OpenTelemetry HTTP semantic convention's name for a server's request
 // duration, in seconds. A Prometheus-compatible store sees it as
 // http_server_request_duration_seconds_*.
@@ -322,10 +321,14 @@ export async function traced(
 }
 
 /** The low-cardinality name for a path. */
-function routeOf(req: IncomingMessage): string {
+export function routeOf(req: IncomingMessage): string {
   const path = new URL(req.url ?? "/", "http://localhost").pathname;
   if (path.startsWith("/api/urls/")) return "/api/urls/:key";
   if (path === "/api/urls" || path === "/api/url") return path;
+  // Named for the route, and the unknown ones under /api/admin/ share one name:
+  // a span name is a dimension, and a path someone made up is not a route.
+  if (path === "/api/admin/quota" || path === ADMIN_PAGE) return path;
+  if (path.startsWith("/api/admin/")) return "/api/admin/*";
   return path === "/" ? "/" : "/*";
 }
 
@@ -335,8 +338,17 @@ export async function serve(
   assets: string,
   urls: ReturnType<typeof urlsClient>,
   faro?: Web["faro"],
+  admin?: AdminOptions,
 ): Promise<void> {
   const url = new URL(req.url ?? "/", "http://localhost");
+
+  // The admin endpoints. EVERY path under /api/admin/ goes to the guard first,
+  // switch off included: with the switch off the answer is 403 for all of them,
+  // not a 404 that says which exist.
+  if (url.pathname === "/api/admin" || url.pathname.startsWith("/api/admin/")) {
+    await handleAdmin(req, res, url, admin, admin?.log ?? logLine);
+    return;
+  }
 
   // The one call this front end makes server-side. A browser could call the
   // same boundary directly through the gateway with a Connect transport;
@@ -415,8 +427,15 @@ export async function serve(
     return;
   }
 
-  // Static assets, and anything else is the single page.
-  const wanted = url.pathname === "/" ? "/index.html" : url.pathname;
+  // Static assets, and anything else is the single page. The one deep link is
+  // the admin page, which is the single page too (index.html) but only for a
+  // request the admin guard admits: to anyone else the path does not exist, and
+  // that is what they are told.
+  const adminPage =
+    url.pathname === ADMIN_PAGE &&
+    (req.method === "GET" || req.method === "HEAD") &&
+    authorizeAdmin(req, admin?.enabled === true) === undefined;
+  const wanted = url.pathname === "/" || adminPage ? "/index.html" : url.pathname;
   const file = join(assets, normalize(wanted).replace(/^(\.\.[/\\])+/, ""));
   if (existsSync(file)) {
     res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" });

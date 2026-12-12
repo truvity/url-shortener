@@ -146,6 +146,20 @@ type (
 		Customer string `json:"customer"`
 	}
 
+	// Limits is who may call LimitsService, the service that reads and sets
+	// the customer's link limit.
+	//
+	// It is narrower than `tls.peers` on purpose: that list admits every
+	// component that may reach the listener (web, stat, the prober), and only
+	// `web` may change a limit. The list is accounts, as `tls.peers` is, and it
+	// is matched against the identity in the caller's verified certificate.
+	// Absent or empty admits no one, so a release that was never granted the
+	// service exposes nothing; with the transport off there is no certificate
+	// to match, and the service refuses every call.
+	Limits struct {
+		Peers []transport.Peer `json:"peers"`
+	}
+
 	// Urls owns the URL tables and serves the RPC boundary over them.
 	//
 	// It carries no `events` block, which is the shape of the rule rather
@@ -163,6 +177,7 @@ type (
 		Drain      Drain  `json:"drain"`
 		TLS        TLS    `json:"tls"`
 		Quota      Quota  `json:"quota"`
+		Limits     Limits `json:"limits"`
 	}
 
 	// Redirect resolves short keys and says what happened.
