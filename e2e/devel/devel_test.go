@@ -25,23 +25,41 @@ func config() devel.Config {
 	}
 }
 
+// ownConfig is config() with a Cluster of the lane's own (E2E_OWN_CLUSTER).
+func ownConfig() devel.Config {
+	c := config()
+
+	names, err := devel.NewOwnClusterNames(devel.Component, c.Lane)
+	if err != nil {
+		panic(err)
+	}
+
+	c.Names = names
+
+	return c
+}
+
+// A lane's names on the shared test Cluster, spelled out: these are what the
+// platform's namespace and Cluster fix, so a change here is a change of the
+// platform's interface.
 func TestTheNamesDeriveFromTheRelease(t *testing.T) {
 	c := config()
 
 	for got, want := range map[string]string{
 		c.InfraRelease():           "us-ci-42-infra",
-		c.Cluster():                "us-ci-42-infra-pg",
+		c.Cluster():                "test-pg",
 		c.DBRelease():              "us-ci-42-db",
 		c.AtoomDBRelease():         "url-shortener-atom-ci-42-db",
 		c.AtoomDatabaseName():      "url_shortener_atom_ci_42",
-		c.AtoomRoleSecret("owner"): "us-ci-42-infra-pg-role-url-shortener-atom-ci-42-owner",
-		c.AtoomRoleSecret("app"):   "us-ci-42-infra-pg-role-url-shortener-atom-ci-42-app",
-		c.DatabaseHost():           "us-ci-42-infra-pg-rw.ci-example.svc." + "cluster.local",
+		c.AtoomRoleSecret("owner"): "test-pg-role-url-shortener-atom-ci-42-owner",
+		c.AtoomRoleSecret("app"):   "test-pg-role-url-shortener-atom-ci-42-app",
+		c.DatabaseHost():           "test-pg-rw.ci-example.svc." + "cluster.local",
 		c.DatabaseName():           "us_ci_42",
-		c.RoleSecret("owner"):      "us-ci-42-infra-pg-role-us-ci-42-owner",
-		c.RoleSecret("app"):        "us-ci-42-infra-pg-role-us-ci-42-app",
-		c.ServerCASecret():         "us-ci-42-infra-pg-ca",
-		c.ClientIssuer():           "us-ci-42-infra-pg-client",
+		c.RoleSecret("owner"):      "test-pg-role-us-ci-42-owner",
+		c.RoleSecret("app"):        "test-pg-role-us-ci-42-app",
+		c.ServerCASecret():         "test-pg-server-ca",
+		c.ClientIssuer():           "cnpg-ci-example-test-pg",
+		c.ClientIssuerKind():       "ClusterIssuer",
 		c.Host():                   "us-ci-42.installs.example.test",
 		c.BaseURL():                "https://us-ci-42.installs.example.test",
 		c.ArchivePrefix():          "ci-example/us-ci-42/url-shortener/requests",
@@ -49,6 +67,84 @@ func TestTheNamesDeriveFromTheRelease(t *testing.T) {
 		if got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
+	}
+
+	if c.OwnCluster() {
+		t.Error("the default is the shared Cluster")
+	}
+}
+
+// The names in the platform's own namespace, as the platform fixed them.
+func TestTheSharedClusterNamesAreThePlatforms(t *testing.T) {
+	c := config()
+	c.Namespace = devel.SharedNamespace
+
+	// The broker's account is the namespace's, in the shared one too.
+	if set := strings.Join(c.InfraSet(), "\n"); !strings.Contains(set, "events.account=shared-url-shortener-internal-test\n") {
+		t.Errorf("the infra values do not name the namespace as the broker account: %s", set)
+	}
+
+	for got, want := range map[string]string{
+		devel.SharedNamespace:   "shared-url-shortener-internal-test",
+		devel.SharedClusterName: "test-pg",
+		c.DatabaseHost():        "test-pg-rw.shared-url-shortener-internal-test.svc." + "cluster.local",
+		c.ClientIssuer():        "cnpg-shared-url-shortener-internal-test-test-pg",
+		c.ServerCASecret():      "test-pg-server-ca",
+	} {
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+// The old shape, a Cluster per lane, is still what E2E_OWN_CLUSTER gives.
+func TestTheOwnClusterNamesAreTheOldOnes(t *testing.T) {
+	c := ownConfig()
+
+	for got, want := range map[string]string{
+		c.Cluster():                "us-ci-42-infra-pg",
+		c.AtoomRoleSecret("owner"): "us-ci-42-infra-pg-role-url-shortener-atom-ci-42-owner",
+		c.AtoomRoleSecret("app"):   "us-ci-42-infra-pg-role-url-shortener-atom-ci-42-app",
+		c.DatabaseHost():           "us-ci-42-infra-pg-rw.ci-example.svc." + "cluster.local",
+		c.RoleSecret("owner"):      "us-ci-42-infra-pg-role-us-ci-42-owner",
+		c.RoleSecret("app"):        "us-ci-42-infra-pg-role-us-ci-42-app",
+		c.ServerCASecret():         "us-ci-42-infra-pg-ca",
+		c.ClientIssuer():           "us-ci-42-infra-pg-client",
+		c.ClientIssuerKind():       "Issuer",
+	} {
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+
+	if !c.OwnCluster() {
+		t.Error("an own-Cluster lane says it is shared")
+	}
+}
+
+// On the shared Cluster the infra release renders no Cluster: it is told where
+// the database is (postgres.host) and not to make a CA of its own. The own
+// Cluster mode is the other way round.
+func TestTheInfraReleaseRendersNoClusterOnTheSharedOne(t *testing.T) {
+	shared := strings.Join(config().InfraSet(), "\n")
+	if !strings.Contains(shared, "postgres.host=test-pg-rw.ci-example.svc."+"cluster.local") || strings.Contains(shared, "clientCA") {
+		t.Errorf("the shared Cluster's infra values: %s", shared)
+	}
+
+	own := strings.Join(ownConfig().InfraSet(), "\n")
+	if !strings.Contains(own, "postgres.clientCA=true") || strings.Contains(own, "postgres.host") {
+		t.Errorf("the own Cluster's infra values: %s", own)
+	}
+}
+
+// The test process is told the switch, so it derives what the install did.
+func TestTheEnvCarriesTheOwnClusterSwitchOnlyWhenOn(t *testing.T) {
+	if _, ok := devel.Env(config())[devel.OwnClusterVar]; ok {
+		t.Error("the shared default carries a switch")
+	}
+
+	if got := devel.Env(ownConfig())[devel.OwnClusterVar]; got != "1" {
+		t.Errorf("own-Cluster switch %q", got)
 	}
 }
 
@@ -272,11 +368,22 @@ func TestTheDatabaseReleaseAndTheApplicationNameTheSameSlot(t *testing.T) {
 		"slot.component=us",
 		"slot.lane=ci-42",
 		"reclaimPolicy=delete",
-		"clientCertificateIssuerRef.name=" + c.ClientIssuer(),
-		"clientCertificateIssuerRef.kind=Issuer",
+		"clientCertificateIssuerRef.name=cnpg-ci-example-test-pg",
+		"clientCertificateIssuerRef.kind=ClusterIssuer",
+		"clientCertificateIssuerRef.group=cert-manager.io",
+		"grants.serverCASecret=test-pg-server-ca",
 	} {
 		if !strings.Contains(db, want) {
 			t.Errorf("the database release values lack %q", want)
+		}
+	}
+
+	// Own Cluster: the namespaced Issuer of the infra release.
+	own := ownConfig()
+
+	for _, want := range []string{"clientCertificateIssuerRef.name=" + own.ClientIssuer(), "clientCertificateIssuerRef.kind=Issuer"} {
+		if got := strings.Join(own.DBSet(), "\n") + strings.Join(own.AtoomDBSet(), "\n"); !strings.Contains(got, want) {
+			t.Errorf("the own-Cluster database release values lack %q", want)
 		}
 	}
 
@@ -325,8 +432,8 @@ func TestTheCountersDatabaseReleaseAndTheApplicationNameTheSameSlot(t *testing.T
 	for _, want := range []string{
 		"postgres.extraDatabases.atoom.host=" + c.DatabaseHost(),
 		"postgres.extraDatabases.atoom.database=url_shortener_atom_ci_42",
-		"postgres.extraDatabases.atoom.ownerSecret=us-ci-42-infra-pg-role-url-shortener-atom-ci-42-owner",
-		"postgres.extraDatabases.atoom.appSecret=us-ci-42-infra-pg-role-url-shortener-atom-ci-42-app",
+		"postgres.extraDatabases.atoom.ownerSecret=test-pg-role-url-shortener-atom-ci-42-owner",
+		"postgres.extraDatabases.atoom.appSecret=test-pg-role-url-shortener-atom-ci-42-app",
 		"postgres.extraDatabases.atoom.serverCASecret=" + c.ServerCASecret(),
 	} {
 		if !strings.Contains(app, want) {
