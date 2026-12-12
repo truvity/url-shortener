@@ -614,6 +614,14 @@ networkPolicy:
   # `redirect`), so no peer of this release is added. An empty `from` is
   # refused when enabled: a rule with no peers admits every source.
   #
+  # An EMPTY selector means ALL: `namespaceSelector: {}` admits every pod of
+  # every namespace, `podSelector: {}` every pod of this namespace, and a
+  # namespaceSelector without a podSelector every pod of that namespace. While
+  # `web.admin.enabled` is true every peer must therefore carry BOTH selectors,
+  # each with at least one `matchLabels` or `matchExpressions` entry, so that it
+  # names the gateway proxy pods; an `ipBlock` cannot, and is refused. With the
+  # switch off the peers are passed through as given.
+  #
   #   from:
   #     - namespaceSelector:
   #         matchLabels:

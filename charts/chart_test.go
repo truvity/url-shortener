@@ -2310,6 +2310,55 @@ func TestTheAdminSwitchWithoutTheWebPolicyIsRefused(t *testing.T) {
 	}
 }
 
+// An empty selector means ALL. With the switch on, a peer that admits more
+// than the gateway proxy pods is refused: an empty namespaceSelector (every
+// namespace), a podSelector alone (this namespace), a namespaceSelector alone
+// (every pod of the gateway's namespace) and an ipBlock (which cannot name the
+// proxy). Both selectors, each labelled, is accepted.
+func TestTheAdminSwitchRefusesPeersThatAdmitMoreThanTheGateway(t *testing.T) {
+	base := slices.Concat([]string{"--set", "images.web.tag=dev"}, routeOn,
+		[]string{"--set", "web.admin.enabled=true", "--set", "networkPolicy.web.enabled=true"})
+
+	for name, peer := range map[string]string{
+		"an empty namespaceSelector":                     `[{"namespaceSelector":{}}]`,
+		"an empty selector pair":                         `[{"namespaceSelector":{},"podSelector":{}}]`,
+		"a podSelector only":                             `[{"podSelector":{"matchLabels":{"app":"gw"}}}]`,
+		"a namespaceSelector only":                       `[{"namespaceSelector":{"matchLabels":{"ns":"gw"}}}]`,
+		"an ipBlock":                                     `[{"ipBlock":{"cidr":"10.0.0.0/8"}}]`,
+		"a labelled pair and an empty second":            `[{"namespaceSelector":{"matchLabels":{"ns":"gw"}},"podSelector":{"matchLabels":{"app":"gw"}}},{"podSelector":{}}]`,
+		"an empty podSelector with a labelled namespace": `[{"namespaceSelector":{"matchLabels":{"ns":"gw"}},"podSelector":{}}]`,
+	} {
+		out, err := render(t, defaults(slices.Concat(base, []string{"--set-json", "networkPolicy.web.from=" + peer})...)...)
+		if err == nil {
+			t.Errorf("%s: rendered with the admin endpoints on:\n%s", name, out)
+			continue
+		}
+		// An ipBlock is refused by the values schema before the template runs;
+		// the others are refused by the template, which says why.
+		if name != "an ipBlock" && !strings.Contains(out, "name the gateway proxy pods") {
+			t.Errorf("%s: the refusal does not say why:\n%s", name, out)
+		}
+	}
+
+	// Both selectors, labelled by expression or by label, render.
+	for name, peer := range map[string]string{
+		"labels":      `[{"namespaceSelector":{"matchLabels":{"ns":"gw"}},"podSelector":{"matchLabels":{"app":"gw"}}}]`,
+		"expressions": `[{"namespaceSelector":{"matchExpressions":[{"key":"ns","operator":"In","values":["gw"]}]},"podSelector":{"matchLabels":{"app":"gw"}}}]`,
+	} {
+		out, err := render(t, defaults(slices.Concat(base, []string{"--set-json", "networkPolicy.web.from=" + peer})...)...)
+		if err != nil {
+			t.Errorf("%s: a narrow peer was refused: %v\n%s", name, err, out)
+		}
+	}
+
+	// With the switch off, the peers are passed through as they always were.
+	out, err := render(t, defaults("--set", "images.web.tag=dev", "--set", "networkPolicy.web.enabled=true",
+		"--set-json", `networkPolicy.web.from=[{"podSelector":{}}]`)...)
+	if err != nil {
+		t.Errorf("the peers were tightened without the admin switch: %v\n%s", err, out)
+	}
+}
+
 // With the switch on and the policy given, the web pods, and only they, admit
 // the configured peers on the one port they serve.
 func TestTheWebPolicyAdmitsOnlyTheConfiguredPeers(t *testing.T) {
