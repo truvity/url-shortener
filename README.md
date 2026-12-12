@@ -151,6 +151,18 @@ hold that). With the key present, the migration Job makes the schema whatever
 the mode is; `urls` opens the database only in `admin` and `on`, and refuses to
 start, and the chart to render, in those modes without it.
 
+The customer's link limit has an RPC, `LimitsService`
+(`proto/urlshortener/v1/limits.proto`): `GetLimit`, `SetLimit`, `DeleteLimit` and
+`GetUsage`, for the one meter `url-shortener.links.created`. It is **internal**:
+`urls` serves it on the listener it already has, which only the release's own
+components reach over mutual TLS, and it has no sign-in of its own. It names no
+customer: every call is for the installation's configured `quota.customer`.
+With `quota.mode: off` every call answers `failed_precondition` ("quota is
+off"); in `admin` and `on` a set or a delete is logged at INFO with the old and
+the new ceiling. The usage it reports is approximate, and in `admin` mode it is
+always 0 used. There is **no UI yet**: until there is, the RPC is called by
+hand over the same transport.
+
 ### The chart is held to the same schema
 
 `charts/url-shortener` renders one configuration file per binary, and
