@@ -837,6 +837,14 @@
             "environment": { "type": "string" },
             "sampleRate": { "type": "number", "minimum": 0, "maximum": 1 }
           }
+        },
+        "admin": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The admin endpoints of the front end. Off by default; switched on, a request is still refused without the route marker the platform's admin route rule sets.",
+          "properties": {
+            "enabled": { "type": "boolean" }
+          }
         }
       }
     },

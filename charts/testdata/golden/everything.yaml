@@ -275,6 +275,10 @@ data:
   urls.yaml: |
     drain:
       seconds: 33
+    limits:
+      peers:
+      - namespace: default
+        serviceAccount: example-web
     listen:
       address: :8080
     log:
@@ -792,7 +796,7 @@ spec:
         # Restart on a configuration change. Without this a `helm upgrade`
         # that only edits the ConfigMap changes nothing at all: the pods keep
         # the file they started with, and the deploy reads as successful.
-        checksum/config: 80dce0f15b50712b6683652c3a7329c1d9396f8099f00b55275a03ef9e9b7f32
+        checksum/config: cb80fc6fb22df1663b4c3b5fbcc74a22111fb93d71cef05f7f40b1961debb5cc
     spec:
       serviceAccountName: example-urls
       automountServiceAccountToken: false

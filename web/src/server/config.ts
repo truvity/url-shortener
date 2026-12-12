@@ -35,6 +35,14 @@ export interface Tls {
   peers?: { namespace: string; serviceAccount: string }[];
 }
 
+/**
+ * The admin endpoints (the customer's link limit). Off unless `enabled`; see
+ * admin.ts for what else a request needs.
+ */
+export interface Admin {
+  enabled?: boolean;
+}
+
 export interface Web {
   listen: { address: string };
   probes: { address: string };
@@ -45,6 +53,7 @@ export interface Web {
   assets: { directory: string };
   csp?: Csp;
   faro?: Faro;
+  admin?: Admin;
 }
 
 // Carried beside the code, so the binary validates against the schema it

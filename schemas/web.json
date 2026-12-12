@@ -71,6 +71,14 @@
         }
       }
     },
+    "admin": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The admin endpoints under /api/admin/ (the customer's link limit). OFF unless `enabled` is true, and then every request to them is refused. Switched on, a request is still refused unless it carries the route marker (header `x-urlshortener-route: admin`), which only the platform's admin route rule may set and every other rule must strip; see web/src/server/admin.ts. Turn it on only once that rule is in front of this service.",
+      "properties": {
+        "enabled": { "type": "boolean", "default": false }
+      }
+    },
     "assets": {
       "type": "object",
       "additionalProperties": false,

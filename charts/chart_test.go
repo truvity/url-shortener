@@ -2014,6 +2014,90 @@ func TestBrowserTelemetryIsOffByDefaultAndRendersWhenEnabled(t *testing.T) {
 	}
 }
 
+// The admin endpoints of the front end are off unless asked for: a default
+// render has no `admin` key at all, so nothing changes for anyone who does not
+// set it, and the front end reads the absence as off.
+func TestAdminEndpointsAreOffByDefaultAndRenderOnlyWhenEnabled(t *testing.T) {
+	out, err := render(t, defaults("--set", "images.web.tag=dev")...)
+	if err != nil {
+		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+	var web struct {
+		Admin *struct{ Enabled bool }
+	}
+	unmarshalYAML(t, conformance.ConfigMapData(t, []byte(out), "web.yaml"), &web)
+	if web.Admin != nil {
+		t.Errorf("a default render carries web.yaml admin = %+v", *web.Admin)
+	}
+
+	out, err = render(t, defaults("--set", "images.web.tag=dev", "--set", "web.admin.enabled=true")...)
+	if err != nil {
+		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+	web.Admin = nil
+	unmarshalYAML(t, conformance.ConfigMapData(t, []byte(out), "web.yaml"), &web)
+	if web.Admin == nil || !web.Admin.Enabled {
+		t.Errorf("web.yaml admin = %+v, want enabled", web.Admin)
+	}
+	conformance.ValidDocument(t, conformance.ConfigMapData(t, []byte(out), "web.yaml"), config.Read("web.json"))
+
+	if out, err := render(t, defaults("--set", "images.web.tag=dev", "--set", "web.admin.enabled=yes")...); err == nil {
+		t.Errorf("a switch that is not a boolean was accepted:\n%s", out)
+	}
+}
+
+// LimitsService is narrower than the listener. With the transport on, `urls`
+// is told that ONLY this release's web may call it: not stat, not the prober,
+// and not an account an operator added to `tls.peers.urls`, which widens the
+// listener and nothing else. With the transport off there is no identity to
+// name, and the key is absent.
+func TestLimitsAreGrantedToTheWebAloneAndOnlyWithTheTransportOn(t *testing.T) {
+	var cfg struct {
+		Limits *struct {
+			Peers []struct {
+				Namespace      string
+				ServiceAccount string `yaml:"serviceAccount"`
+			}
+		}
+		TLS struct {
+			Peers []struct {
+				Namespace      string
+				ServiceAccount string `yaml:"serviceAccount"`
+			}
+		} `yaml:"tls"`
+	}
+
+	out, err := render(t, defaults("--set", "images.web.tag=dev")...)
+	if err != nil {
+		t.Fatalf("render: %v\n%s", err, out)
+	}
+	unmarshalYAML(t, conformance.ConfigMapData(t, []byte(out), "urls.yaml"), &cfg)
+	if cfg.Limits != nil {
+		t.Errorf("urls.yaml with the transport off carries limits = %+v", *cfg.Limits)
+	}
+
+	out, err = render(t, defaults("--namespace", "shop", "--set", "images.web.tag=dev",
+		"--set", "tls.mode=permissive", "--set", "tls.components.urls.mode=strict",
+		"--set", "tls.trustDomain=example.internal", "--set", "prober.enabled=true",
+		"--set", "tls.peers.urls[0].namespace=other",
+		"--set", "tls.peers.urls[0].serviceAccount=reader")...)
+	if err != nil {
+		t.Fatalf("render: %v\n%s", err, out)
+	}
+	cfg.Limits = nil
+	unmarshalYAML(t, conformance.ConfigMapData(t, []byte(out), "urls.yaml"), &cfg)
+	conformance.ValidDocument(t, conformance.ConfigMapData(t, []byte(out), "urls.yaml"), config.Read("urls.json"))
+	if cfg.Limits == nil || len(cfg.Limits.Peers) != 1 ||
+		cfg.Limits.Peers[0].Namespace != "shop" || cfg.Limits.Peers[0].ServiceAccount != "example-web" {
+		t.Errorf("urls.yaml limits = %+v, want exactly shop/example-web", cfg.Limits)
+	}
+	// The listener itself still admits the others: the grant is narrower, not
+	// the listener's list shortened.
+	if len(cfg.TLS.Peers) < 3 {
+		t.Errorf("urls.yaml tls.peers = %+v, want web, stat and the added account at least", cfg.TLS.Peers)
+	}
+}
+
 func TestBrowserTelemetryDefaultsToTheSameOriginPathAndRefusesPlainHTTP(t *testing.T) {
 	out, err := render(t, defaults("--set", "images.web.tag=dev", "--set", "web.faro.enabled=true")...)
 	if err != nil {

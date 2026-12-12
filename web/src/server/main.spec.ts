@@ -12,7 +12,7 @@ import {
 } from "@opentelemetry/sdk-trace-node";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { REQUEST_DURATION, spanCorrelation, traced } from "./main.ts";
+import { REQUEST_DURATION, routeOf, spanCorrelation, traced } from "./main.ts";
 
 const exporter = new InMemorySpanExporter();
 const provider = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
@@ -126,5 +126,26 @@ describe("traced", () => {
         "url_shortener.component",
       ]);
     }
+  });
+});
+
+describe("routeOf", () => {
+  const route = (url: string) => routeOf({ url } as Parameters<typeof routeOf>[0]);
+
+  it("names the routes that were there as it did", () => {
+    expect(route("/")).toBe("/");
+    expect(route("/api/url?key=abc")).toBe("/api/url");
+    expect(route("/api/urls")).toBe("/api/urls");
+    expect(route("/api/urls/abc12345")).toBe("/api/urls/:key");
+    expect(route("/anything/else")).toBe("/*");
+  });
+
+  it("names the admin routes, and gathers the unknown ones under one name", () => {
+    expect(route("/api/admin/quota")).toBe("/api/admin/quota");
+    expect(route(`/api/admin/quota?meter=url-shortener.links.created`)).toBe("/api/admin/quota");
+    expect(route("/admin/quota")).toBe("/admin/quota");
+    expect(route("/api/admin/whatever-somebody-typed")).toBe("/api/admin/*");
+    // The page's other paths are not routes of their own.
+    expect(route("/admin/other")).toBe("/*");
   });
 });

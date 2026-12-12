@@ -270,7 +270,17 @@ its own account; `redirect` and `log` never call it, so they are not admitted.
 {{- end -}}
 {{- $peers = concat $peers ($v.tls.peers.urls | default list) -}}
 {{- $tls := include "url-shortener.servingTLS" (dict "root" $root "component" "urls" "peers" $peers) | fromJson -}}
-{{- if $tls -}}{{- $_ := set $cfg "tls" $tls -}}{{- end -}}
+{{- if $tls -}}
+{{- $_ := set $cfg "tls" $tls -}}
+{{- /* LimitsService, which changes how many links a customer may create, is
+narrower than the listener: `tls.peers` above admits `stat` and whoever an
+operator added, and none of them may call it. Only this release's own `web` is
+granted, by its account, and it is not configurable: an operator who adds a
+caller to `tls.peers.urls` does not thereby let it set a limit. With the
+transport off there is no certificate to match, so nothing is rendered and the
+service refuses every call. */ -}}
+{{- $_ := set $cfg "limits" (dict "peers" (list (dict "namespace" $root.Release.Namespace "serviceAccount" (include "url-shortener.componentServiceAccountName" (dict "root" $root "component" "web"))))) -}}
+{{- end -}}
 {{- /* Admission of link creation (truvity/quota). Rendered ONLY when the mode is admin or on: an off release has no `quota` key at all, which is what the binary reads as off. The values schema refuses any other mode. */ -}}
 {{- with $v.quota -}}
 {{- if and .mode (ne .mode "off") -}}
@@ -299,6 +309,10 @@ its own account; `redirect` and `log` never call it, so they are not admitted.
 {{- with .environment -}}{{- $_ := set $faro "environment" . -}}{{- end -}}
 {{- $_ := set $cfg "faro" $faro -}}
 {{- end -}}
+{{- end -}}
+{{- /* The admin endpoints: rendered only when switched on, so the default render has no `admin` key and the front end reads that as off. */ -}}
+{{- with $v.web.admin -}}
+{{- if .enabled -}}{{- $_ := set $cfg "admin" (dict "enabled" true) -}}{{- end -}}
 {{- end -}}
 {{- $tls := include "url-shortener.clientTLS" $root | fromJson -}}
 {{- if $tls -}}{{- $_ := set $cfg "tls" $tls -}}{{- end -}}

@@ -20,6 +20,35 @@
     "tls": {
       "$ref": "https://github.com/truvity/policy/schemas/fragments/tls.json"
     },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Who may call LimitsService, which reads and sets the customer's link limit. Narrower than `tls.peers`, which admits every component that may reach the listener: only the front end changes a limit. Each entry is an ACCOUNT, matched against the identity in the caller's verified certificate. Absent or empty admits no one; with the transport off there is no certificate and the service refuses every call.",
+      "properties": {
+        "peers": {
+          "type": "array",
+          "description": "The accounts admitted to LimitsService.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "namespace",
+              "serviceAccount"
+            ],
+            "properties": {
+              "namespace": {
+                "type": "string",
+                "minLength": 1
+              },
+              "serviceAccount": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
     "quota": {
       "type": "object",
       "additionalProperties": false,
