@@ -1,0 +1,10 @@
+# NOT laid over anything: the platform owns the database, and the unaliased
+# instance still renders no database from a slot.
+postgres:
+  platformOwned: true
+  runtimePasswordSecret: example-pg-runtime
+cnpg-database:
+  clusterName: example-pg
+  slot:
+    component: url-shortener
+    lane: primary

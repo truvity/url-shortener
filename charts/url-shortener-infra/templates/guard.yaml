@@ -27,22 +27,22 @@ nothing mounts. So the render refuses unless they agree. It renders nothing.
 */}}
 {{- $pg := .Values.postgres }}
 {{- $cnpg := index .Values "cnpg-database" | default dict }}
+{{- /* In every mode the unaliased instance renders the runtime role's credential
+and nothing else: cnpg-database 2.42.0 and later can also render a database
+from a slot or from `databases`, which this instance never does (2.31.0 refused
+`slot`). The counters' database is the SECOND instance's, below. */}}
+{{- $slotOf := $cnpg.slot | default dict }}
+{{- if or $slotOf.component $slotOf.lane }}
+{{- fail "cnpg-database.slot.component and cnpg-database.slot.lane must be empty: this instance renders the runtime role's credential and no database; the counters' database is cnpg-database-atom's (databases.atom.enabled)" }}
+{{- end }}
+{{- if $cnpg.databases }}
+{{- fail "cnpg-database.databases must be empty: this instance renders the runtime role's credential and no database" }}
+{{- end }}
 {{- if include "url-shortener-infra.pgShared" . }}
 {{- /* The shared cluster (truvity/arch D-1680): the platform's own database
 release owns every role, so this chart's cnpg-database renders none. */}}
 {{- if $cnpg.roles }}
 {{- fail "cnpg-database.roles must be empty while postgres.host is set: the platform's database release owns the roles on the shared cluster (truvity/arch SEC-67)" }}
-{{- end }}
-{{- /* The unaliased instance renders nothing of a database of its own here:
-cnpg-database 2.42.0 and later can (slot mode, `databases`, `databaseName`), and
-a database rendered here would be a second owner of what the platform's release
-declares. The counters' database is the SECOND instance's, below. */}}
-{{- $slotOf := $cnpg.slot | default dict }}
-{{- if or $slotOf.component $slotOf.lane }}
-{{- fail "cnpg-database.slot.component and cnpg-database.slot.lane must be empty while postgres.host is set: the platform's database release owns the databases on the shared cluster; the counters' database is cnpg-database-atom's (databases.atom.enabled)" }}
-{{- end }}
-{{- if $cnpg.databases }}
-{{- fail "cnpg-database.databases must be empty while postgres.host is set: the platform's database release owns the databases on the shared cluster" }}
 {{- end }}
 {{- if $cnpg.databaseName }}
 {{- fail "cnpg-database.databaseName must be empty while postgres.host is set: the platform's database release owns the databases on the shared cluster" }}
@@ -215,5 +215,39 @@ the operator says; neither has a default that names an environment. */}}
 {{- end }}
 {{- if not (($grants.networkPolicy | default dict).dnsTo) }}
 {{- fail "cnpg-database-atom.grants.networkPolicy.dnsTo is empty: name the cluster DNS peers (NetworkPolicy peers, for example an ipBlock of the network's CIDR) the grants Job reaches DNS at" }}
+{{- end }}
+{{- /* Each peer must name somewhere: a non-empty selector, or an ipBlock that
+is not the whole network. An empty selector, and 0.0.0.0/0 or ::/0, admit DNS
+at any destination, which is the default this requirement exists to replace. */}}
+{{- range $i, $peer := $grants.networkPolicy.dnsTo }}
+{{- $named := false }}
+{{- if kindIs "map" $peer }}
+{{- range $k := list "namespaceSelector" "podSelector" }}
+{{- $sel := get $peer $k }}
+{{- if and (kindIs "map" $sel) (or $sel.matchLabels $sel.matchExpressions) }}{{ $named = true }}{{ end }}
+{{- end }}
+{{- $cidr := ($peer.ipBlock | default dict).cidr | default "" }}
+{{- if and $cidr (not (has $cidr (list "0.0.0.0/0" "::/0"))) }}{{ $named = true }}{{ end }}
+{{- end }}
+{{- if not $named }}
+{{- fail (printf "cnpg-database-atom.grants.networkPolicy.dnsTo[%d] names nowhere: give it a non-empty namespaceSelector or podSelector, or an ipBlock.cidr that is not 0.0.0.0/0 or ::/0" $i) }}
+{{- end }}
+{{- end }}
+{{- /* The Job signs in as the counters' database's owner with that role's key,
+so it runs the image the chart ships and no other (cnpg-database 2.51.0's
+default). */}}
+{{- $imageRepo := ($grants.image | default dict).repository | default "ghcr.io/truvity/cnpg/cnpgctl" }}
+{{- if ne $imageRepo "ghcr.io/truvity/cnpg/cnpgctl" }}
+{{- fail (printf "cnpg-database-atom.grants.image.repository must be left at the chart's default \"ghcr.io/truvity/cnpg/cnpgctl\" (got %q): the grants Job runs with the database owner's client key" $imageRepo) }}
+{{- end }}
+{{- /* Without the Job, CONNECT and TEMPORARY stay granted to PUBLIC on the new
+database, and every login role of the cluster can open it. */}}
+{{- if not $grants.enabled }}
+{{- fail "cnpg-database-atom.grants.enabled must be true: the grants Job revokes CONNECT and TEMPORARY from PUBLIC on the counters' database, and without it every login role of the cluster can open it" }}
+{{- end }}
+{{- /* A client certificate issuer is the cluster's own: cnpg-<namespace>-<clusterName>. */}}
+{{- $issuer := ($atom.clientCertificateIssuerRef | default dict).name | default "" }}
+{{- if and $issuer (ne $issuer (printf "cnpg-%s-%s" .Release.Namespace $cluster)) }}
+{{- fail (printf "cnpg-database-atom.clientCertificateIssuerRef.name must be left unset or be %q, the cluster's own issuer (got %q)" (printf "cnpg-%s-%s" .Release.Namespace $cluster) $issuer) }}
 {{- end }}
 {{- end }}

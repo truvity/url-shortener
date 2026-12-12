@@ -1,0 +1,5 @@
+# Laid over ../infra-atom.yaml. Without the grants Job, CONNECT stays granted to
+# PUBLIC on the new database.
+cnpg-database-atom:
+  grants:
+    enabled: false

@@ -1,0 +1,6 @@
+# Laid over ../infra-atom.yaml. The grants Job runs with the database owner's key,
+# so it runs the chart's own image.
+cnpg-database-atom:
+  grants:
+    image:
+      repository: registry.example/grants
