@@ -32,10 +32,10 @@ func TestTheNamesDeriveFromTheRelease(t *testing.T) {
 		c.InfraRelease():           "us-ci-42-infra",
 		c.Cluster():                "us-ci-42-infra-pg",
 		c.DBRelease():              "us-ci-42-db",
-		c.AtoomDBRelease():         "us-ci-42-atoom-db",
-		c.AtoomDatabaseName():      "atoom_ci_42",
-		c.AtoomRoleSecret("owner"): "us-ci-42-infra-pg-role-atoom-ci-42-owner",
-		c.AtoomRoleSecret("app"):   "us-ci-42-infra-pg-role-atoom-ci-42-app",
+		c.AtoomDBRelease():         "url-shortener-atom-ci-42-db",
+		c.AtoomDatabaseName():      "url_shortener_atom_ci_42",
+		c.AtoomRoleSecret("owner"): "us-ci-42-infra-pg-role-url-shortener-atom-ci-42-owner",
+		c.AtoomRoleSecret("app"):   "us-ci-42-infra-pg-role-url-shortener-atom-ci-42-app",
 		c.DatabaseHost():           "us-ci-42-infra-pg-rw.ci-example.svc." + "cluster.local",
 		c.DatabaseName():           "us_ci_42",
 		c.RoleSecret("owner"):      "us-ci-42-infra-pg-role-us-ci-42-owner",
@@ -135,7 +135,7 @@ func TestStaleReleases(t *testing.T) {
 		{Name: "us-ci-1", Updated: old},
 		{Name: "us-ci-1-infra", Updated: old},
 		{Name: "us-ci-1-db", Updated: old},
-		{Name: "us-ci-1-atoom-db", Updated: old},
+		{Name: "url-shortener-atom-ci-1-db", Updated: old},
 		{Name: "us-ci-2-infra", Updated: old}, // its application release is already gone
 		{Name: "us-ci-3", Updated: fresh},     // a run in progress
 		{Name: "us-ci-4", Updated: old},       // this lane
@@ -147,14 +147,14 @@ func TestStaleReleases(t *testing.T) {
 		// database release is fresh, so the lane is in use as well.
 		{Name: "us-ci-7", Updated: old},
 		{Name: "us-ci-7-db", Updated: fresh},
-		// The counters' database release belongs to its lane (not to a lane
-		// named us-ci-8-atoom), and a fresh one keeps the lane.
+		// The counters' database release (url-shortener-atom-<lane>-db) belongs to its
+		// lane, and a fresh one keeps the lane.
 		{Name: "us-ci-8", Updated: old},
-		{Name: "us-ci-8-atoom-db", Updated: fresh},
-		{Name: "us-ci-9-atoom-db", Updated: old}, // its application release is already gone
-		{Name: "us-r5-a1", Updated: old},         // the scheme before lanes
-		{Name: "us-registry", Updated: old},      // not that scheme's shape
-		{Name: "us-emp-jane", Updated: old},      // a person's, never swept
+		{Name: "url-shortener-atom-ci-8-db", Updated: fresh},
+		{Name: "url-shortener-atom-ci-9-db", Updated: old}, // its application release is already gone
+		{Name: "us-r5-a1", Updated: old},                   // the scheme before lanes
+		{Name: "us-registry", Updated: old},                // not that scheme's shape
+		{Name: "us-emp-jane", Updated: old},                // a person's, never swept
 		{Name: "us-emp-jane-db", Updated: old},
 		{Name: "something-else", Updated: old}, // not ours
 	}, "us-ci-4", 3*time.Hour, now)
@@ -302,7 +302,7 @@ func TestTheDatabaseReleaseAndTheApplicationNameTheSameSlot(t *testing.T) {
 }
 
 // The second database release fills the same Cluster with the counters' slot
-// (component atoom, the lane's own), and the application is handed that slot's
+// (component url-shortener-atom, the lane's own), and the application is handed that slot's
 // names under postgres.extraDatabases.atoom, the shape the platform delivers.
 func TestTheCountersDatabaseReleaseAndTheApplicationNameTheSameSlot(t *testing.T) {
 	c := config()
@@ -311,7 +311,7 @@ func TestTheCountersDatabaseReleaseAndTheApplicationNameTheSameSlot(t *testing.T
 
 	for _, want := range []string{
 		"clusterName=" + c.Cluster(),
-		"slot.component=atoom",
+		"slot.component=url-shortener-atom",
 		"slot.lane=ci-42",
 		"reclaimPolicy=delete",
 		"clientCertificateIssuerRef.name=" + c.ClientIssuer(),
@@ -324,9 +324,9 @@ func TestTheCountersDatabaseReleaseAndTheApplicationNameTheSameSlot(t *testing.T
 
 	for _, want := range []string{
 		"postgres.extraDatabases.atoom.host=" + c.DatabaseHost(),
-		"postgres.extraDatabases.atoom.database=atoom_ci_42",
-		"postgres.extraDatabases.atoom.ownerSecret=us-ci-42-infra-pg-role-atoom-ci-42-owner",
-		"postgres.extraDatabases.atoom.appSecret=us-ci-42-infra-pg-role-atoom-ci-42-app",
+		"postgres.extraDatabases.atoom.database=url_shortener_atom_ci_42",
+		"postgres.extraDatabases.atoom.ownerSecret=us-ci-42-infra-pg-role-url-shortener-atom-ci-42-owner",
+		"postgres.extraDatabases.atoom.appSecret=us-ci-42-infra-pg-role-url-shortener-atom-ci-42-app",
 		"postgres.extraDatabases.atoom.serverCASecret=" + c.ServerCASecret(),
 	} {
 		if !strings.Contains(app, want) {
