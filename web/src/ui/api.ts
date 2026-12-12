@@ -48,3 +48,87 @@ export async function deleteUrl(key: string): Promise<void> {
   const response = await fetch(`/api/urls/${encodeURIComponent(key)}`, { method: "DELETE" });
   if (!response.ok) await refusal(response);
 }
+
+/** The one meter there is today; the server answers for it when none is named. */
+export const DEFAULT_METER = "url-shortener.links.created";
+
+/** What the admin endpoint says about the customer's limit on one meter. */
+export interface QuotaInfo {
+  meter: string;
+  period: string;
+  /** APPROXIMATE, always: a counter serves admission, not billing. */
+  used: number;
+  ceiling: number;
+  source: "default" | "stored" | "unknown";
+  /** `admin` (nothing is counted, so `used` is 0) or `on`. */
+  mode: string;
+  resetsAt: string | null;
+  approximate: boolean;
+  limit: StoredLimit | null;
+}
+
+export interface StoredLimit {
+  ceiling: number;
+  validFrom: string | null;
+  updatedAt: string | null;
+}
+
+/**
+ * The refusal of an admin call. The server's own words for a 403 are a bare
+ * "forbidden" and for a 404 "limits are not enabled"; a person needs to be
+ * told what to do about each, so those two are put plainly and every other
+ * refusal is the server's text, as for the links.
+ */
+async function quotaRefusal(response: Response): Promise<never> {
+  if (response.status === 403) throw new Error("not authorised for admin");
+  let message = "";
+  try {
+    message = ((await response.clone().json()) as { error?: string }).error ?? "";
+  } catch {
+    // Not JSON: the generic path below says the status.
+  }
+  if (response.status === 404 && message === "limits are not enabled") {
+    throw new Error("limits are not enabled: quota is off for this installation");
+  }
+  return refusal(response);
+}
+
+export async function getQuota(meter?: string, signal?: AbortSignal): Promise<QuotaInfo> {
+  const query = meter === undefined ? "" : `?meter=${encodeURIComponent(meter)}`;
+  const response = await fetch(`/api/admin/quota${query}`, { signal });
+  if (!response.ok) return quotaRefusal(response);
+  return (await response.json()) as QuotaInfo;
+}
+
+/** `validFrom` is an ISO 8601 timestamp with a zone, or omitted for "now". */
+export async function setQuota(
+  meter: string,
+  ceiling: number,
+  validFrom?: string,
+): Promise<StoredLimit | null> {
+  const response = await fetch("/api/admin/quota", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(validFrom === undefined ? { meter, ceiling } : { meter, ceiling, validFrom }),
+  });
+  if (!response.ok) return quotaRefusal(response);
+  return ((await response.json()) as { limit: StoredLimit | null }).limit;
+}
+
+export async function deleteQuota(meter: string): Promise<void> {
+  const response = await fetch(`/api/admin/quota?meter=${encodeURIComponent(meter)}`, {
+    method: "DELETE",
+  });
+  if (!response.ok) await quotaRefusal(response);
+}
+
+/**
+ * The value of a `datetime-local` input (local wall time, no zone) as an ISO
+ * 8601 UTC instant, which is what the endpoint accepts; undefined for empty
+ * or unreadable input.
+ */
+export function localToIsoUtc(local: string): string | undefined {
+  if (local === "") return undefined;
+  const at = new Date(local);
+  return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
+}

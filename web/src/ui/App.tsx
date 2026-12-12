@@ -2,7 +2,11 @@ import Box from "@mui/material/Box";
 import Container from "@mui/material/Container";
 import CssBaseline from "@mui/material/CssBaseline";
 import Typography from "@mui/material/Typography";
+import { QuotaView } from "./QuotaView.tsx";
 import { UrlsView } from "./UrlsView.tsx";
+
+/** The one admin page. The server serves it only to a request its guard admits. */
+const ADMIN_QUOTA_PATH = "/admin/quota";
 
 /**
  * The shell: a heading, the view, and nothing else.
@@ -13,6 +17,13 @@ import { UrlsView } from "./UrlsView.tsx";
  * be claiming to know an answer it is not told. An install with no gateway
  * in front serves the same page to whoever asks, which is the correct
  * behaviour for an example and a deliberate one for a deployment.
+ *
+ * Two views, so a switch on the path rather than a router. `/admin/quota`
+ * is the customer's link limit; anything else is the links. The main page
+ * does not link to it: it is customer-facing, and the admin page is for
+ * whoever is sent its address. Whether a request may SEE it is the
+ * server's decision (it serves the page only to a request its admin guard
+ * admits), and the calls it makes are guarded again.
  */
 export function App(): React.JSX.Element {
   return (
@@ -26,7 +37,7 @@ export function App(): React.JSX.Element {
             🔗 URL Shortener
           </Typography>
         </Box>
-        <UrlsView />
+        {window.location.pathname === ADMIN_QUOTA_PATH ? <QuotaView /> : <UrlsView />}
       </Container>
     </>
   );
