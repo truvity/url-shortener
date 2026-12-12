@@ -1,0 +1,117 @@
+// The link limit of the installation's customer, read and set over RPC.
+//
+// An INTERNAL service. `urls` serves it on the same listener as UrlsService, and
+// the only callers that reach that listener are the components of the same
+// release, over mutual TLS. It has no sign-in of its own: who may change a limit
+// is decided by whoever is allowed to call it (the `web` component, behind the
+// platform's route rules), not here.
+//
+// Nothing here names a customer. The customer is always the one the installation
+// is configured with (`quota.customer`), and no request can choose another: there
+// is no field for it, and a test holds that. The `meter` is a field so that a
+// second meter can come without changing the wire; today the only one is
+// `url-shortener.links.created`, and any other is refused with invalid_argument.
+//
+// When `quota.mode` is `off`, every call answers failed_precondition ("quota is
+// off"): nothing is opened, so there is nothing to read or change.
+syntax = "proto3";
+
+package urlshortener.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/truvity/url-shortener/internal/gen/urlshortener/v1;urlshortenerv1";
+
+// A limit stored for the customer: the ceiling a period admits, in place of the
+// plan's default.
+message Limit {
+  // The most links a period admits. 0 admits none, which is how a customer is
+  // blocked. From 0 to 2^53-1.
+  int64 ceiling = 1;
+  // When the limit takes effect. Unset means it was in force at once. Before it
+  // the plan's default applies.
+  google.protobuf.Timestamp valid_from = 2;
+  // When it was written.
+  google.protobuf.Timestamp updated_at = 3;
+}
+
+message GetLimitRequest {
+  // The meter, for example `url-shortener.links.created`. Required.
+  string meter = 1;
+}
+message GetLimitResponse {
+  // The stored limit, whether or not it is in force yet. Unset when none is
+  // stored, and then the plan's default applies.
+  Limit limit = 1;
+}
+
+message SetLimitRequest {
+  // The meter. Required.
+  string meter = 1;
+  // The ceiling, from 0 to 2^53-1. It replaces the stored limit whole: the last
+  // write wins.
+  int64 ceiling = 2;
+  // OPTIONAL. When the limit takes effect; unset means at once.
+  google.protobuf.Timestamp valid_from = 3;
+}
+message SetLimitResponse {
+  // The limit as stored.
+  Limit limit = 1;
+}
+
+message DeleteLimitRequest {
+  // The meter. Required.
+  string meter = 1;
+}
+// Deleting a limit that is not stored is not an error: the plan's default
+// applies either way.
+message DeleteLimitResponse {}
+
+message GetUsageRequest {
+  // The meter. Required.
+  string meter = 1;
+}
+
+// Where the ceiling in force came from.
+enum LimitSource {
+  LIMIT_SOURCE_UNSPECIFIED = 0;
+  // The plan's own ceiling: no stored limit is in force.
+  LIMIT_SOURCE_DEFAULT = 1;
+  // The stored limit.
+  LIMIT_SOURCE_STORED = 2;
+}
+
+message GetUsageResponse {
+  string meter = 1;
+  // The period the counter covers, for example `2026-12`.
+  string period = 2;
+  // How many links the counter says were created in the period. APPROXIMATE:
+  // a counter serves admission, not billing, and may be dropped and started
+  // again. In `quota.mode: admin` nothing is counted, so this is 0.
+  int64 used = 3;
+  // The ceiling in force: the stored limit if one is in force, else the plan's
+  // default.
+  int64 ceiling = 4;
+  LimitSource source = 5;
+  // `quota.mode` of this installation: `admin` (nothing is counted) or `on`.
+  string mode = 6;
+  // When the period ends and the counter starts again from 0.
+  google.protobuf.Timestamp resets_at = 7;
+  // Always true. Said in the message so that no one shows `used` as exact.
+  bool approximate = 8;
+}
+
+// LimitsService reads and sets the installation's customer's link limit. See
+// the file's comment: internal, one customer, no customer field.
+service LimitsService {
+  // GetLimit returns the stored limit of the meter, if there is one.
+  rpc GetLimit(GetLimitRequest) returns (GetLimitResponse);
+  // SetLimit stores the ceiling, replacing what was stored. It is logged.
+  rpc SetLimit(SetLimitRequest) returns (SetLimitResponse);
+  // DeleteLimit removes the stored limit, so the plan's default applies again.
+  // It is logged.
+  rpc DeleteLimit(DeleteLimitRequest) returns (DeleteLimitResponse);
+  // GetUsage returns the standing of the meter: used (approximate), the ceiling
+  // in force, where it came from, and the mode.
+  rpc GetUsage(GetUsageRequest) returns (GetUsageResponse);
+}

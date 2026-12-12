@@ -164,6 +164,10 @@ func run() error {
 	// Create runs as it always did. `admin` opens the counters and admits
 	// everything; `on` counts.
 	var handlerOptions []urls.Option
+	// The admin path of the same block, for LimitsService. admission.Off()
+	// stands in when quota is off, so the service is mounted in every mode and
+	// answers failed_precondition ("quota is off") rather than not existing.
+	admin := admission.Off()
 	if mode != admission.ModeOff {
 		// The counters are in the additional database, behind a pool of their
 		// own; the customers' limits are product data and are read from the
@@ -180,6 +184,7 @@ func run() error {
 		}
 		defer admitter.Close()
 		handlerOptions = append(handlerOptions, urls.WithAdmission(admitter))
+		admin = admitter
 		log.InfoContext(ctx, "admission is open",
 			slog.String("mode", string(mode)), slog.String("meter", admission.MeterLinksCreated))
 	}
@@ -194,9 +199,7 @@ func run() error {
 	// reason for choosing this shape over a bare gRPC server: a browser and
 	// a Go client and a curl all reach the same methods, and a unary call is
 	// a plain POST with a JSON body that a person can type.
-	mux := http.NewServeMux()
-	mux.Handle(urlshortenerv1connect.NewUrlsServiceHandler(handler, connectOptions(log)...))
-	mux.Handle(urlshortenerv1connect.NewMetaServiceHandler(handler, connectOptions(log)...))
+	mux := newMux(log, handler, urls.NewLimits(log, admin, mode))
 
 	// HTTP/2 WITHOUT TLS, alongside HTTP/1.1. A gRPC client in the cluster
 	// needs HTTP/2, and with `tls.mode: off` there is no TLS to negotiate it
@@ -253,6 +256,18 @@ func run() error {
 		})
 	}
 	return group.Wait()
+}
+
+// newMux mounts every service this binary serves, on one mux. LimitsService is
+// always there: with quota off its calls answer failed_precondition. It is
+// internal like the rest of the listener, which only the release's own
+// components reach over mutual TLS; no new listener, no new peer.
+func newMux(log *slog.Logger, handler *urls.Handler, limits *urls.LimitsHandler) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle(urlshortenerv1connect.NewUrlsServiceHandler(handler, connectOptions(log)...))
+	mux.Handle(urlshortenerv1connect.NewMetaServiceHandler(handler, connectOptions(log)...))
+	mux.Handle(urlshortenerv1connect.NewLimitsServiceHandler(limits, connectOptions(log)...))
+	return mux
 }
 
 // connectOptions are the same for every handler this binary serves, which is
