@@ -40,6 +40,11 @@ var shared struct {
 	base      string
 	namespace string
 	release   string
+	// quotaMode and admin are how the lane was installed (E2E_QUOTA_MODE and
+	// E2E_ADMIN, read from the same environment the install read): the tests
+	// that need either skip without it.
+	quotaMode string
+	admin     bool
 	tokens    *devel.TokenSource
 }
 
@@ -59,6 +64,8 @@ func TestMain(m *testing.M) {
 	shared.base = base
 	shared.namespace = cfg.Namespace
 	shared.release = cfg.Release
+	shared.quotaMode = cfg.QuotaMode
+	shared.admin = cfg.Admin
 	shared.tokens = devel.NewTokenSource(cfg.Issuer)
 
 	// The pre-flight gate: helm --wait returns before the gateway serves the

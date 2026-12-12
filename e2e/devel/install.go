@@ -210,7 +210,7 @@ func helmArgs(c Config, release, chart, version string, set []string) []string {
 	}
 
 	for _, s := range set {
-		args = append(args, "--set", s)
+		args = append(args, setFlag(s), s)
 	}
 
 	return args
