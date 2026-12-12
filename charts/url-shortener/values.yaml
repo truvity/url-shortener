@@ -532,11 +532,15 @@ web:
   # limit), OFF by default, and then every request to them is refused.
   #
   # Switching it on is not enough by itself: a request is still refused unless
-  # it carries the route marker (the header `x-urlshortener-route: admin`),
-  # which the platform's admin route rule must set and every other rule must
-  # strip. That rule is not in this chart yet; leave this off until it is, and
-  # until the route in front of this service sets the marker for `/admin/` and
-  # `/api/admin/` only. Rendered into the front end's configuration only when
+  # it carries the route marker (the header `x-urlshortener-route: admin`).
+  # The chart's route sets it on a rule of its own (`route.adminRuleName`,
+  # rendered exactly when this is true) for `/admin/` and `/api/admin/` only,
+  # and removes it on every other rule. So this needs `route.enabled`: with the
+  # route off the render is refused.
+  #
+  # Before turning this on, attach the platform's stricter sign-in policy to
+  # the admin rule BY NAME: a policy naming a rule that does not exist
+  # protects nothing. Rendered into the front end's configuration only when
   # true, so an install that never sets it renders exactly as before.
   admin:
     enabled: false
@@ -673,6 +677,17 @@ route:
   # resolves is not a short link. Naming it separately is what lets a
   # policy protect the site without locking the resolver.
   redirectRuleName: redirect
+  # The rule that serves `/admin/` and `/api/admin/`, rendered ONLY while
+  # `web.admin.enabled` is true (nothing changes for an install that leaves it
+  # off). It sets the route marker (the header `x-urlshortener-route: admin`)
+  # that the front end requires for those paths; every OTHER rule of this route
+  # removes the header, whether or not this rule is rendered.
+  #
+  # A policy attaches to a rule BY NAME, and a policy naming a rule that does
+  # not exist protects nothing. The platform's stricter sign-in policy for the
+  # admin paths must name this rule and must be attached BEFORE
+  # `web.admin.enabled` is turned on. It must differ from the other rule names.
+  adminRuleName: admin
   parentRef:
     name: ""
     # The parent's kind and group. Empty means the API's own defaults --

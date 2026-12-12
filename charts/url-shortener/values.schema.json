@@ -674,6 +674,11 @@
           "type": "string",
           "minLength": 1,
           "description": "The rule that resolves short links. Separate from ruleName so a policy can protect the site without locking the public resolver."
+        },
+        "adminRuleName": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The rule for /admin/ and /api/admin/, rendered only while web.admin.enabled is true. It sets the route marker the front end requires; every other rule removes it. A policy attaches to a rule by name: attach the admin sign-in policy to this rule BEFORE turning web.admin.enabled on. Must differ from the other rule names."
         }
       }
     },
@@ -841,7 +846,7 @@
         "admin": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The admin endpoints of the front end. Off by default; switched on, a request is still refused without the route marker the platform's admin route rule sets.",
+          "description": "The admin endpoints of the front end. Off by default; switched on, the chart's route renders the admin rule (route.adminRuleName), which sets the route marker the front end requires, and a request is refused without it. Requires route.enabled.",
           "properties": {
             "enabled": { "type": "boolean" }
           }

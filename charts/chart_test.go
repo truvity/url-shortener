@@ -2030,7 +2030,8 @@ func TestAdminEndpointsAreOffByDefaultAndRenderOnlyWhenEnabled(t *testing.T) {
 		t.Errorf("a default render carries web.yaml admin = %+v", *web.Admin)
 	}
 
-	out, err = render(t, defaults("--set", "images.web.tag=dev", "--set", "web.admin.enabled=true")...)
+	out, err = render(t, defaults("--set", "images.web.tag=dev", "--set", "web.admin.enabled=true",
+		"--set", "route.enabled=true", "--set", "route.parentRef.name=gw")...)
 	if err != nil {
 		t.Fatalf("the chart does not render: %v\n%s", err, out)
 	}
@@ -2043,6 +2044,230 @@ func TestAdminEndpointsAreOffByDefaultAndRenderOnlyWhenEnabled(t *testing.T) {
 
 	if out, err := render(t, defaults("--set", "images.web.tag=dev", "--set", "web.admin.enabled=yes")...); err == nil {
 		t.Errorf("a switch that is not a boolean was accepted:\n%s", out)
+	}
+}
+
+// One rule of the HTTPRoute, as far as the admin marker is concerned.
+type routeRule struct {
+	Name    string `yaml:"name"`
+	Matches []struct {
+		Path struct{ Type, Value string }
+	} `yaml:"matches"`
+	Filters []struct {
+		Type                  string `yaml:"type"`
+		RequestHeaderModifier struct {
+			Set    []struct{ Name, Value string }
+			Remove []string
+		} `yaml:"requestHeaderModifier"`
+	} `yaml:"filters"`
+	BackendRefs []struct{ Name string } `yaml:"backendRefs"`
+}
+
+// The rules of the release's one HTTPRoute, by name.
+func routeRules(t *testing.T, args ...string) ([]routeRule, error) {
+	t.Helper()
+
+	out, err := render(t, defaults(append([]string{"--set", "images.web.tag=dev"}, args...)...)...)
+	if err != nil {
+		return nil, fmt.Errorf("%w\n%s", err, out)
+	}
+
+	for _, doc := range strings.Split(out, "\n---\n") {
+		if !strings.Contains(doc, "kind: HTTPRoute") {
+			continue
+		}
+
+		var route struct {
+			Spec struct {
+				Rules []routeRule `yaml:"rules"`
+			} `yaml:"spec"`
+		}
+		unmarshalYAML(t, []byte(doc), &route)
+
+		return route.Spec.Rules, nil
+	}
+
+	t.Fatalf("no HTTPRoute rendered:\n%s", out)
+
+	return nil, nil
+}
+
+// The marker is only believable if the route sets it on one rule and removes
+// it from every other: a client's own copy must not survive any path that is
+// not the admin one. True even while the admin rule is not rendered.
+func requireStripsTheMarker(t *testing.T, r routeRule) {
+	t.Helper()
+
+	for _, f := range r.Filters {
+		if f.Type == "RequestHeaderModifier" && slices.Equal(f.RequestHeaderModifier.Remove, []string{"x-urlshortener-route"}) &&
+			len(f.RequestHeaderModifier.Set) == 0 {
+			return
+		}
+	}
+
+	t.Errorf("rule %q does not remove x-urlshortener-route: a client could forge the admin marker through it", r.Name)
+}
+
+var routeOn = []string{"--set", "route.enabled=true", "--set", "route.parentRef.name=gw"}
+
+// By default there is no admin rule, and every rule that does exist removes
+// the marker already, so the door is closed before anyone opens it.
+func TestTheRouteHasNoAdminRuleByDefaultAndEveryRuleStripsTheMarker(t *testing.T) {
+	rules, err := routeRules(t, append(routeOn[:len(routeOn):len(routeOn)],
+		"--set", "route.faro.enabled=true", "--set", "route.faro.backend.name=collector",
+		"--set", "route.faro.backend.port=12347", "--set", "route.faro.rewritePath=/collect")...)
+	if err != nil {
+		t.Fatalf("the chart does not render: %v", err)
+	}
+
+	var names []string
+	for _, r := range rules {
+		names = append(names, r.Name)
+		if r.Name == "admin" {
+			t.Errorf("a default render carries the admin rule")
+		}
+		for _, m := range r.Matches {
+			if strings.Contains(m.Path.Value, "admin") {
+				t.Errorf("rule %q matches %q by default", r.Name, m.Path.Value)
+			}
+		}
+		requireStripsTheMarker(t, r)
+	}
+
+	if want := []string{"redirect", "faro", "app"}; !slices.Equal(names, want) {
+		t.Errorf("the rules are %v, want %v", names, want)
+	}
+
+	// The telemetry rule keeps its rewrite next to the strip: two filters of
+	// two types, neither dropped.
+	for _, r := range rules {
+		if r.Name != "faro" {
+			continue
+		}
+
+		var types []string
+		for _, f := range r.Filters {
+			types = append(types, f.Type)
+		}
+
+		if !slices.Equal(types, []string{"RequestHeaderModifier", "URLRewrite"}) {
+			t.Errorf("the telemetry rule's filters are %v", types)
+		}
+	}
+}
+
+// With the switch on the route gains one more rule: both admin prefixes, the
+// marker SET, the same backend as the site. Every other rule still removes it.
+func TestTheAdminRuleSetsTheMarkerForBothAdminPrefixesOnly(t *testing.T) {
+	rules, err := routeRules(t, append(routeOn[:len(routeOn):len(routeOn)], "--set", "web.admin.enabled=true")...)
+	if err != nil {
+		t.Fatalf("the chart does not render: %v", err)
+	}
+
+	var admin, app *routeRule
+	for i := range rules {
+		switch rules[i].Name {
+		case "admin":
+			admin = &rules[i]
+		case "app":
+			app = &rules[i]
+		default:
+			requireStripsTheMarker(t, rules[i])
+		}
+	}
+
+	if admin == nil || app == nil {
+		t.Fatalf("want an admin rule and the site's: %+v", rules)
+	}
+	requireStripsTheMarker(t, *app)
+
+	var prefixes []string
+	for _, m := range admin.Matches {
+		if m.Path.Type != "PathPrefix" {
+			t.Errorf("the admin rule matches a path of type %q", m.Path.Type)
+		}
+		prefixes = append(prefixes, m.Path.Value)
+	}
+	if !slices.Equal(prefixes, []string{"/admin/", "/api/admin/"}) {
+		t.Errorf("the admin rule matches %v", prefixes)
+	}
+
+	if len(admin.Filters) != 1 || admin.Filters[0].Type != "RequestHeaderModifier" {
+		t.Fatalf("the admin rule's filters are %+v", admin.Filters)
+	}
+	mod := admin.Filters[0].RequestHeaderModifier
+	if len(mod.Set) != 1 || mod.Set[0].Name != "x-urlshortener-route" || mod.Set[0].Value != "admin" || len(mod.Remove) != 0 {
+		t.Errorf("the admin rule's marker is %+v", mod)
+	}
+
+	if len(admin.BackendRefs) != 1 || len(app.BackendRefs) != 1 || admin.BackendRefs[0].Name != app.BackendRefs[0].Name {
+		t.Errorf("the admin rule's backend %+v is not the site's %+v", admin.BackendRefs, app.BackendRefs)
+	}
+	if !strings.HasSuffix(admin.BackendRefs[0].Name, "-web") {
+		t.Errorf("the admin rule does not reach the web service: %q", admin.BackendRefs[0].Name)
+	}
+
+	// The site's own rule never matches the admin prefixes by name: the
+	// longer prefix wins in the API, so the site's `/` is not shadowed.
+	if len(app.Matches) != 1 || app.Matches[0].Path.Value != "/" {
+		t.Errorf("the site's rule matches %+v", app.Matches)
+	}
+}
+
+// The name of the admin rule is the interface a policy attaches to, so it is
+// a value, and it may not collide with another rule: a name two rules share is
+// one the policy finds twice.
+func TestTheAdminRuleNameIsAValueAndIsNotShared(t *testing.T) {
+	rules, err := routeRules(t, append(routeOn[:len(routeOn):len(routeOn)],
+		"--set", "web.admin.enabled=true", "--set", "route.adminRuleName=operators")...)
+	if err != nil {
+		t.Fatalf("the chart does not render: %v", err)
+	}
+
+	var found bool
+	for _, r := range rules {
+		if r.Name == "admin" {
+			t.Errorf("the default name survives an override")
+		}
+		if r.Name == "operators" {
+			found = true
+			if len(r.Matches) != 2 {
+				t.Errorf("the renamed rule matches %+v", r.Matches)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("no rule named operators: %+v", rules)
+	}
+
+	for _, clash := range []string{"route.ruleName", "route.redirectRuleName"} {
+		args := slices.Concat(routeOn, []string{"--set", "web.admin.enabled=true", "--set", "route.adminRuleName=taken", "--set", clash + "=taken"})
+		if _, err := routeRules(t, args...); err == nil {
+			t.Errorf("an admin rule named like %s rendered", clash)
+		}
+	}
+
+	// Off, the name is not used and so cannot clash.
+	if _, err := routeRules(t, append(routeOn[:len(routeOn):len(routeOn)], "--set", "route.adminRuleName=app")...); err != nil {
+		t.Errorf("an unused admin rule name was refused: %v", err)
+	}
+}
+
+// The switch cannot be on without the rule that makes it safe: with no route
+// of this chart there is nothing to set or strip the marker, so the render
+// is refused, and says why.
+func TestTheAdminSwitchWithoutARouteIsRefused(t *testing.T) {
+	out, err := render(t, defaults("--set", "images.web.tag=dev", "--set", "web.admin.enabled=true")...)
+	if err == nil {
+		t.Fatalf("the admin endpoints were switched on with no route to guard them:\n%s", out)
+	}
+	if !strings.Contains(out, "web.admin.enabled requires route.enabled") {
+		t.Errorf("the refusal does not say what to do:\n%s", out)
+	}
+
+	// Off with no route is today's render and stays one.
+	if out, err := render(t, defaults("--set", "images.web.tag=dev")...); err != nil {
+		t.Fatalf("a default render fails: %v\n%s", err, out)
 	}
 }
 
