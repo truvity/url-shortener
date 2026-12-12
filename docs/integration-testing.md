@@ -66,6 +66,14 @@ platform's lane cleanup reads a lane's database release by: the counters'
 release is therefore `url-shortener-atom-<lane>-db`, not `us-<lane>-atoom-db`. The names are
 built in one place, `NewNames` in `e2e/devel/lane.go`, and pinned by tests.
 
+* **The lane grammar.** The shared test Cluster admits a lane's database roles
+  only by the platform's lane grammar, `emp-<slug>` with a slug of 2 to 12
+  lower-case letters and digits starting with a letter, or `ci-<run id>` with 1
+  to 12 digits (`SharedLaneShape` in `e2e/devel/shared.go`). A lane outside it
+  (a slug with a hyphen or a leading digit, a 13-digit run id, an `E2E_LANE`
+  of another shape) is refused up front, with the grammar in the message,
+  rather than installed and then denied its certificates. With
+  `E2E_OWN_CLUSTER=1` the wider shapes stay.
 * **The slug** is the one `emp:{slug}` group of your own cluster token (`kubectl
   auth whoami`), the way gemaal's harness reads it. `E2E_LANE` names the lane
   yourself.
@@ -88,8 +96,8 @@ built in one place, `NewNames` in `e2e/devel/lane.go`, and pinned by tests.
   `url-shortener-atom` (`c = 18`) and a grants Job of its own, which decides:
   `2l + 39` bytes there, so a lane is 12 bytes at most. In the shared test
   Cluster (`test-pg`) the same Job is `l + 34`: gemaal's longest lanes (`emp-`
-  with a 12-character slug, `ci-` with a 13-digit run id, 16 bytes each) fit
-  with 13 to spare, and the longest lane is 29 bytes. Every derived name in
+  with a 12-character slug, 16 bytes, and `ci-` with a 12-digit run id, 15)
+  fit with 13 to spare, and a lane of 29 bytes would still fit the names. Every derived name in
   `test-pg` is held to 63 bytes and every Helm release to 53 (an
   `installName` to 40); a lane that would not fit is refused, never cut, and
   tests hold the bound for both shapes. The token is one constant

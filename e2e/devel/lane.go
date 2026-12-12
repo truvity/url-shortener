@@ -311,6 +311,23 @@ type Lane struct {
 // namespaces apply: OwnClusterCINamespace in CI, the person's own emp-<slug>
 // otherwise.
 func ResolveLane(ctx context.Context, env func(string) string, whoami func(context.Context) ([]byte, error)) (Lane, error) {
+	lane, err := resolveLane(ctx, env, whoami)
+	if err != nil {
+		return Lane{}, err
+	}
+
+	// The shared test Cluster admits a lane's roles by the lane grammar and
+	// nothing wider: a lane outside it would install, and its certificates
+	// would be refused late. Say so before anything is installed.
+	if !lane.OwnCluster && !SharedLaneShape.MatchString(lane.Name) {
+		return Lane{}, fmt.Errorf("lane %q does not fit the shared test Cluster's lane grammar %s (emp-<slug> with a slug of 2 to 12 lower-case letters and digits, starting with a letter, or ci-<run id> with 1 to 12 digits); "+
+			"set E2E_LANE to a lane that does, or E2E_OWN_CLUSTER=1 for a Cluster of your own", lane.Name, SharedLaneShape)
+	}
+
+	return lane, nil
+}
+
+func resolveLane(ctx context.Context, env func(string) string, whoami func(context.Context) ([]byte, error)) (Lane, error) {
 	own, err := ownClusterFromEnv(env)
 	if err != nil {
 		return Lane{}, err
