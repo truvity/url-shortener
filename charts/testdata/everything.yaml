@@ -125,6 +125,15 @@ disruption:
   maxUnavailable: 2
 
 networkPolicy:
+  web:
+    enabled: true
+    from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: example-gateway-system
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: example-gateway-proxy
   urls:
     enabled: true
     extraFrom:

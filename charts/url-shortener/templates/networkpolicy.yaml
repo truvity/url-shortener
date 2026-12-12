@@ -60,4 +60,61 @@ spec:
         - protocol: TCP
           port: {{ .Values.tls.port }}
 {{- end }}
+{{- with .Values.networkPolicy.web }}
+{{- if .enabled }}
+---
+{{/*
+Who may reach the front end, on the network.
+
+The admin endpoints trust a header, `x-urlshortener-route`, that the gateway's
+route sets on its admin rule and removes on every other (templates/route.yaml).
+That is worth something only if the gateway is the ONLY way to reach the web
+pods: a pod that could connect to the web Service directly would write the
+header itself and skip the route, its admin rule and the sign-in policy
+attached to it. This object is the second half of that: ingress to the web
+pods on their serving port from `networkPolicy.web.from` and from nothing else.
+
+  - The peers are the gateway's data plane, named by the platform
+    (`from` is the same peer shape as `networkPolicy.urls.extraFrom`). The
+    chart cannot derive them: where the gateway runs is the platform's.
+  - No component of this release calls `web`: the prober calls `urls` and
+    `redirect`, and the end-to-end journey comes in through the public host,
+    that is, through the gateway. So no peer of this release is added.
+  - `from` may not be empty. An ingress rule with no peers admits EVERY source,
+    so an enabled policy with an empty list would be the opposite of what it
+    says; the render is refused instead.
+  - The probes listener is not here, for the reason given for `urls` above.
+  - Ingress only; peers are never selected by app.kubernetes.io/version.
+
+A NetworkPolicy ADDS to the policies already selecting the pod. A namespace
+baseline that admits the whole namespace to these pods keeps doing so, and then
+this object does not make the web pods reachable from the gateway alone: that
+baseline is the platform's to narrow. The same goes for any other HTTPRoute to
+the web Service created outside this chart: it is the platform's to forbid.
+*/}}
+{{- if not .from }}
+{{- fail "networkPolicy.web.enabled requires a non-empty networkPolicy.web.from: an ingress rule with no peers admits every source" }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "url-shortener.name" $ }}-web
+  labels:
+    {{- include "url-shortener.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: web
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app.kubernetes.io/component: web
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- toYaml .from | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}
+{{- end }}
 {{- end }}

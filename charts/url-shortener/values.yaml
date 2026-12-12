@@ -534,9 +534,14 @@ web:
   # Switching it on is not enough by itself: a request is still refused unless
   # it carries the route marker (the header `x-urlshortener-route: admin`).
   # The chart's route sets it on a rule of its own (`route.adminRuleName`,
-  # rendered exactly when this is true) for `/admin/` and `/api/admin/` only,
-  # and removes it on every other rule. So this needs `route.enabled`: with the
-  # route off the render is refused.
+  # rendered exactly when this is true) for `/admin` and `/api/admin` (and
+  # below them) only, and removes it on every other rule. The marker is
+  # trustworthy because (a) the gateway strips it on every non-admin rule and
+  # (b) the web ingress policy (`networkPolicy.web`) admits only the gateway.
+  # So this needs `route.enabled`, `networkPolicy.web.enabled` and a non-empty
+  # `networkPolicy.web.from`: without any of them the render is refused. Any
+  # other HTTPRoute to the web Service outside this chart is the platform's to
+  # forbid.
   #
   # Before turning this on, attach the platform's stricter sign-in policy to
   # the admin rule BY NAME: a policy naming a rule that does not exist
@@ -598,6 +603,27 @@ networkPolicy:
     #         matchLabels:
     #           app.kubernetes.io/name: example-caller
     extraFrom: []
+  # The front end. Ingress only, on the port it serves (8080), from
+  # `from` and from nothing else. Off by default, and REQUIRED (enabled, with
+  # a non-empty `from`) while `web.admin.enabled` is true: the admin route
+  # marker is trustworthy only because the gateway is the one thing that can
+  # reach the web pods (see templates/route.yaml). `from` is the gateway's data
+  # plane, as NetworkPolicy peers in the same shape as `urls.extraFrom`; the
+  # chart cannot derive it, because where the gateway runs is the platform's.
+  # No component of this release calls `web` (the prober calls `urls` and
+  # `redirect`), so no peer of this release is added. An empty `from` is
+  # refused when enabled: a rule with no peers admits every source.
+  #
+  #   from:
+  #     - namespaceSelector:
+  #         matchLabels:
+  #           kubernetes.io/metadata.name: example-gateway-system
+  #       podSelector:
+  #         matchLabels:
+  #           app.kubernetes.io/name: example-gateway-proxy
+  web:
+    enabled: false
+    from: []
 
 resources:
   # Every component is limited in memory: with no limit a leak or a spike takes
@@ -677,7 +703,9 @@ route:
   # resolves is not a short link. Naming it separately is what lets a
   # policy protect the site without locking the resolver.
   redirectRuleName: redirect
-  # The rule that serves `/admin/` and `/api/admin/`, rendered ONLY while
+  # The rule that serves `/admin` and `/api/admin` (Gateway API ignores a
+  # trailing slash in a PathPrefix, so the prefixes below also match without
+  # it), rendered ONLY while
   # `web.admin.enabled` is true (nothing changes for an install that leaves it
   # off). It sets the route marker (the header `x-urlshortener-route: admin`)
   # that the front end requires for those paths; every OTHER rule of this route
