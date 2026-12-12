@@ -1,0 +1,12 @@
+# NOT laid over anything: ../infra-atom.yaml without postgres.extraDatabases.
+# The database is rendered and the application is told nothing about it.
+postgres:
+  runtimePasswordSecret: example-pg-runtime
+  host: primary-pg-rw.example
+  database: url_shortener_primary
+  ownerSecret: primary-pg-role-url-shortener-primary-owner
+  appSecret: primary-pg-role-url-shortener-primary-app
+  serverCASecret: primary-pg-server-ca
+databases:
+  atom:
+    enabled: true

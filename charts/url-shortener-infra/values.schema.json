@@ -216,6 +216,27 @@
       "type": "object",
       "description": "The values of the cnpg-database chart, which renders the runtime role's credential (and the role itself where the platform owns the database). Defaults to no role. Validated by that chart's own schema; templates/guard.yaml holds clusterName, the role, its instance label and its Secret to `postgres`."
     },
+    "databases": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The product's further databases, declared by this chart. Each is off by default.",
+      "properties": {
+        "atom": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The quota counters' database, rendered by the cnpg-database-atom instance in slot mode. On, postgres.extraDatabases.atoom must be set and agree with it (templates/guard.yaml).",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "cnpg-database-atom": {
+      "type": "object",
+      "description": "The values of the second cnpg-database instance, which renders the counters' database in slot mode. Read only while databases.atom.enabled; validated by that chart's own schema. templates/guard.yaml holds its slot to postgres.extraDatabases.atoom."
+    },
     "events": {
       "type": "object",
       "additionalProperties": false,

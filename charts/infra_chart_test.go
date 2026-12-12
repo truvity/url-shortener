@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,7 +41,7 @@ func renderInfra(t *testing.T, args ...string) (string, error) {
 //
 // Regenerate with `just golden` after reading the diff, never before.
 func TestWhatTheInfraChartRenders(t *testing.T) {
-	for _, name := range []string{"infra-minimal", "infra-everything", "infra-platform-owned", "infra-generated-password"} {
+	for _, name := range []string{"infra-minimal", "infra-everything", "infra-platform-owned", "infra-generated-password", "infra-atom"} {
 		t.Run(name, func(t *testing.T) {
 			out, err := renderInfra(t, "-f", filepath.Join("testdata", name+".yaml"))
 			if err != nil {
@@ -807,5 +808,314 @@ func TestTheInfraAccountFollowsTheAssociationOnAPrimaryInstall(t *testing.T) {
 	}
 	if out, err := renderInfra(t, infraDefaults("--set", "cloud.serviceAccountManaged=true")...); err == nil {
 		t.Errorf("cloud.serviceAccountManaged is accepted; the convention has no switch:\n%s", out)
+	}
+}
+
+// ---- The counters' database, declared by this chart.
+
+// renderInfraAtom renders the infrastructure chart in the namespace
+// "example", with the values files of testdata laid over each other.
+func renderInfraAtom(t *testing.T, files ...string) (string, error) {
+	t.Helper()
+	args := []string{"--namespace", "example"}
+	for _, f := range files {
+		args = append(args, "-f", filepath.Join("testdata", f))
+	}
+	return renderInfra(t, args...)
+}
+
+// docsOfKind returns every rendered document of a kind, by metadata.name.
+func docsOfKind(t *testing.T, out, kind string) map[string]map[string]any {
+	t.Helper()
+	got := map[string]map[string]any{}
+	for _, m := range documents(t, out) {
+		if m["kind"] != kind {
+			continue
+		}
+		meta, _ := m["metadata"].(map[string]any)
+		name, _ := meta["name"].(string)
+		got[name] = m
+	}
+	return got
+}
+
+// specOf is a document's spec.
+func specOf(doc map[string]any) map[string]any {
+	spec, _ := doc["spec"].(map[string]any)
+	return spec
+}
+
+// What the second cnpg-database instance renders in slot mode, by name. These
+// are the names the application chart derives its own from, so they are
+// asserted whole rather than by shape.
+const (
+	atomDatabase    = "url_shortener_atom_primary"
+	atomOwnerRole   = "url_shortener_atom_primary_owner"
+	atomAppRole     = "url_shortener_atom_primary_app"
+	atomOwnerSecret = "primary-pg-role-url-shortener-atom-primary-owner"
+	atomAppSecret   = "primary-pg-role-url-shortener-atom-primary-app"
+	atomIssuer      = "cnpg-example-primary-pg"
+)
+
+// With `databases.atom.enabled` the chart renders the counters' database: the
+// Database, the two roles, a client certificate for each (its CN the role
+// name, issued by the cluster's ClusterIssuer) and the grants Job that closes
+// the database to everyone else.
+func TestTheInfraChartDeclaresTheCountersDatabase(t *testing.T) {
+	out, err := renderInfraAtom(t, "infra-atom.yaml")
+	if err != nil {
+		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+
+	databases := docsOfKind(t, out, "Database")
+	if len(databases) != 1 {
+		t.Fatalf("want exactly one Database, got %d:\n%s", len(databases), out)
+	}
+	db := databases["primary-pg-url-shortener-atom-primary"]
+	if db == nil {
+		t.Fatalf("the Database is not named for the slot; got %v", databases)
+	}
+	spec := specOf(db)
+	if spec["name"] != atomDatabase || spec["owner"] != atomOwnerRole {
+		t.Errorf("the Database is %v owned by %v, want %s owned by %s", spec["name"], spec["owner"], atomDatabase, atomOwnerRole)
+	}
+	if got := spec["cluster"].(map[string]any)["name"]; got != "primary-pg" {
+		t.Errorf("the Database is in cluster %v, want primary-pg", got)
+	}
+	if spec["databaseReclaimPolicy"] != "retain" {
+		t.Errorf("databaseReclaimPolicy = %v, want retain: the counters outlive a deployment", spec["databaseReclaimPolicy"])
+	}
+	if spec["connectionLimit"] != 30 {
+		t.Errorf("connectionLimit = %v, want 30", spec["connectionLimit"])
+	}
+
+	roles := docsOfKind(t, out, "DatabaseRole")
+	if len(roles) != 2 {
+		t.Fatalf("want exactly the two slot roles, got %d: %v", len(roles), roles)
+	}
+	for name, want := range map[string]struct {
+		role  string
+		limit int
+	}{
+		atomOwnerSecret: {atomOwnerRole, -1},
+		atomAppSecret:   {atomAppRole, 20},
+	} {
+		role := roles[name]
+		if role == nil {
+			t.Errorf("no DatabaseRole %s; got %v", name, roles)
+			continue
+		}
+		spec := specOf(role)
+		if spec["name"] != want.role || spec["login"] != true || spec["connectionLimit"] != want.limit {
+			t.Errorf("DatabaseRole %s is %v (login %v, limit %v), want %s with limit %d", name, spec["name"], spec["login"], spec["connectionLimit"], want.role, want.limit)
+		}
+		if spec["databaseRoleReclaimPolicy"] != "retain" {
+			t.Errorf("DatabaseRole %s reclaim policy = %v, want retain", name, spec["databaseRoleReclaimPolicy"])
+		}
+	}
+
+	certs := docsOfKind(t, out, "Certificate")
+	if len(certs) != 2 {
+		t.Fatalf("want exactly the two client certificates, got %d: %v", len(certs), certs)
+	}
+	for secret, cn := range map[string]string{atomOwnerSecret: atomOwnerRole, atomAppSecret: atomAppRole} {
+		cert := certs[secret]
+		if cert == nil {
+			t.Errorf("no Certificate %s; got %v", secret, certs)
+			continue
+		}
+		spec := specOf(cert)
+		if spec["secretName"] != secret || spec["commonName"] != cn {
+			t.Errorf("Certificate %s writes %v with CN %v, want %s with CN %s", secret, spec["secretName"], spec["commonName"], secret, cn)
+		}
+		issuer := spec["issuerRef"].(map[string]any)
+		if issuer["name"] != atomIssuer || issuer["kind"] != "ClusterIssuer" {
+			t.Errorf("Certificate %s is issued by %v %v, want ClusterIssuer %s", secret, issuer["kind"], issuer["name"], atomIssuer)
+		}
+	}
+
+	jobs := docsOfKind(t, out, "Job")
+	job := jobs["primary-pg-url-shortener-atom-primary-grants"]
+	if len(jobs) != 1 || job == nil {
+		t.Fatalf("want exactly the grants Job, got %v", jobs)
+	}
+	meta := job["metadata"].(map[string]any)
+	if got := meta["annotations"].(map[string]any)["helm.sh/hook"]; got != "post-install,post-upgrade" {
+		t.Errorf("the grants Job is hook %v, want post-install,post-upgrade", got)
+	}
+	jobYAML, _ := yaml.Marshal(job)
+	for _, want := range []string{
+		"--database=" + atomDatabase,
+		"--connect=" + atomOwnerRole,
+		"--connect=" + atomAppRole,
+		"--connect=example_people_read",
+		"value: " + atomOwnerRole,
+		"value: primary-pg-rw.example",
+		"secretName: " + atomOwnerSecret,
+		"secretName: primary-pg-server-ca",
+	} {
+		if !strings.Contains(string(jobYAML), want) {
+			t.Errorf("the grants Job lacks %q:\n%s", want, jobYAML)
+		}
+	}
+
+	// The operator's DNS peer is the NetworkPolicy's, and nothing names it
+	// until the operator says so.
+	policy := docsOfKind(t, out, "NetworkPolicy")["primary-pg-url-shortener-atom-primary-grants"]
+	if policy == nil {
+		t.Fatalf("no NetworkPolicy for the grants Job:\n%s", out)
+	}
+	policyYAML, _ := yaml.Marshal(policy)
+	if !strings.Contains(string(policyYAML), "cidr: 10.0.0.0/16") {
+		t.Errorf("the grants Job's DNS egress does not carry grants.networkPolicy.dnsTo:\n%s", policyYAML)
+	}
+
+	// The unaliased instance still renders nothing of its own here: the
+	// platform owns the runtime role on the shared cluster.
+	for _, kind := range []string{"Password", "ExternalSecret"} {
+		if strings.Contains(out, "kind: "+kind+"\n") {
+			t.Errorf("a %s was rendered; the runtime role is the platform's here", kind)
+		}
+	}
+}
+
+// Off by default. With no `databases.atom.enabled` nothing of the counters'
+// database is rendered, whatever the second instance's values say.
+func TestTheCountersDatabaseIsOffByDefault(t *testing.T) {
+	out, err := renderInfra(t, infraDefaults()...)
+	if err != nil {
+		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+	for _, kind := range []string{"Database", "DatabaseRole", "Certificate", "Job", "NetworkPolicy"} {
+		if strings.Contains(out, "kind: "+kind+"\n") {
+			t.Errorf("a %s was rendered although databases.atom is not enabled:\n%s", kind, out)
+		}
+	}
+	if strings.Contains(out, "cnpg-database-atom") {
+		t.Errorf("the second instance rendered although databases.atom is not enabled:\n%s", out)
+	}
+}
+
+// The application chart is handed `postgres.extraDatabases.atoom` and mounts
+// from it. Render the infrastructure chart, take the names IT created, hand
+// them to the application chart as the platform would, and check each name the
+// application opens or mounts is one the infrastructure chart renders.
+func TestTheApplicationChartMountsWhatTheInfraChartCreates(t *testing.T) {
+	infra, err := renderInfraAtom(t, "infra-atom.yaml")
+	if err != nil {
+		t.Fatalf("the infrastructure chart does not render: %v\n%s", err, infra)
+	}
+	db := specOf(docsOfKind(t, infra, "Database")["primary-pg-url-shortener-atom-primary"])
+	roleOf := func(secret string) string {
+		return specOf(docsOfKind(t, infra, "DatabaseRole")[secret])["name"].(string)
+	}
+	secretOf := func(secret string) string {
+		return specOf(docsOfKind(t, infra, "Certificate")[secret])["secretName"].(string)
+	}
+
+	// The platform's extraDatabases.atoom is the infra fixture's own, and the
+	// rest is the application's quota fixture.
+	raw, err := os.ReadFile(filepath.Join("testdata", "infra-atom.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var infraValues map[string]any
+	unmarshalYAML(t, raw, &infraValues)
+	atoom := infraValues["postgres"].(map[string]any)["extraDatabases"].(map[string]any)["atoom"]
+
+	raw, err = os.ReadFile(filepath.Join("testdata", "quota-admin-with-atom.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var appValues map[string]any
+	unmarshalYAML(t, raw, &appValues)
+	appValues["postgres"].(map[string]any)["extraDatabases"] = map[string]any{"atoom": atoom}
+	merged, err := yaml.Marshal(appValues)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "app.yaml")
+	if err := os.WriteFile(f, merged, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app, err := render(t, "-f", f)
+	if err != nil {
+		t.Fatalf("the application chart does not render: %v\n%s", err, app)
+	}
+
+	workloads := workloadsOf(t, app)
+	for _, tc := range []struct {
+		workload, secret string
+	}{
+		{"example-migrate", atomOwnerSecret},
+		{"example-urls", atomAppSecret},
+	} {
+		doc := workloads[tc.workload]
+		env := telemetryEnvOf(t, doc)
+		if env["ATOOM_PGDATABASE"] != db["name"] {
+			t.Errorf("%s opens %q, the infrastructure chart creates %q", tc.workload, env["ATOOM_PGDATABASE"], db["name"])
+		}
+		if want := roleOf(tc.secret); env["ATOOM_PGUSER"] != want {
+			t.Errorf("%s signs in as %q, the infrastructure chart creates the role %q", tc.workload, env["ATOOM_PGUSER"], want)
+		}
+		if want := secretOf(tc.secret); !slices.Contains(secretNamesOf(doc), want) {
+			t.Errorf("%s does not mount %q, which the infrastructure chart's Certificate writes: %v", tc.workload, want, secretNamesOf(doc))
+		}
+		// The role it signs in as is the one that Secret's certificate is for.
+		if got := specOf(docsOfKind(t, infra, "Certificate")[tc.secret])["commonName"]; got != env["ATOOM_PGUSER"] {
+			t.Errorf("%s signs in as %q with a certificate whose CN is %v", tc.workload, env["ATOOM_PGUSER"], got)
+		}
+	}
+	if got := telemetryEnvOf(t, workloads["example-urls"])["ATOOM_PGHOST"]; got != atoom.(map[string]any)["host"] {
+		t.Errorf("urls dials %q, want the extraDatabases.atoom host", got)
+	}
+}
+
+// The counters' database is stated twice, under `cnpg-database-atom` and under
+// `postgres.extraDatabases.atoom`, because the application chart reads only
+// the second. The render refuses when they disagree, and says which value to
+// change.
+func TestTheInfraChartRefusesTwoAccountsOfTheCountersDatabase(t *testing.T) {
+	for _, tc := range []struct {
+		file string
+		want string
+	}{
+		{"atom-database-mismatch.yaml", `postgres.extraDatabases.atoom.database must be "url_shortener_atom_primary"`},
+		{"atom-owner-secret-mismatch.yaml", `postgres.extraDatabases.atoom.ownerSecret must be "` + atomOwnerSecret + `"`},
+		{"atom-app-secret-mismatch.yaml", `postgres.extraDatabases.atoom.appSecret must be "` + atomAppSecret + `"`},
+		{"atom-without-extra-database.yaml", "postgres.extraDatabases.atoom is not set"},
+		{"atom-without-host.yaml", "postgres.extraDatabases.atoom.host must be set"},
+		{"atom-component-outside-the-product.yaml", `cnpg-database-atom.slot.component must start with "url-shortener-"`},
+		{"atom-password-auth.yaml", `cnpg-database-atom.slot.auth must be "certificate"`},
+		{"atom-without-slot.yaml", "cnpg-database-atom.slot.component and cnpg-database-atom.slot.lane are not both set"},
+	} {
+		t.Run(strings.TrimSuffix(tc.file, ".yaml"), func(t *testing.T) {
+			files := []string{"infra-atom.yaml", filepath.Join("invalid-infra", tc.file)}
+			if tc.file == "atom-without-extra-database.yaml" {
+				// A key cannot be removed by a later file, so this one stands alone.
+				files = files[1:]
+			}
+			out, err := renderInfraAtom(t, files...)
+			if err == nil {
+				t.Fatalf("the chart rendered although the two accounts of the database disagree:\n%s", out)
+			}
+			if !strings.Contains(out, tc.want) {
+				t.Errorf("the refusal does not say %q:\n%s", tc.want, out)
+			}
+		})
+	}
+}
+
+// The ban on roles of the unaliased instance is untouched by the second one:
+// on the shared cluster the platform's database release owns the runtime role,
+// atom enabled or not.
+func TestTheCountersDatabaseDoesNotLiftTheBanOnRoles(t *testing.T) {
+	out, err := renderInfra(t, "-f", filepath.Join("testdata", "infra-atom.yaml"),
+		"--set", "cnpg-database.roles[0].name=url_shortener_app")
+	if err == nil {
+		t.Fatalf("the chart rendered a role on the unaliased instance beside the shared cluster:\n%s", out)
+	}
+	if !strings.Contains(out, "cnpg-database.roles must be empty while postgres.host is set") {
+		t.Errorf("the refusal does not say why:\n%s", out)
 	}
 }

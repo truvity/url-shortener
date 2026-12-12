@@ -1,0 +1,8 @@
+# Laid over ../infra-atom.yaml. Nothing to derive the database from (the grants
+# Job is off so that this chart's own refusal is the one that speaks; with it
+# on, cnpg-database refuses the render first).
+cnpg-database-atom:
+  slot:
+    component: ""
+  grants:
+    enabled: false

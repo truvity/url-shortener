@@ -1,0 +1,5 @@
+# Laid over ../infra-atom.yaml. The application has no Service to dial.
+postgres:
+  extraDatabases:
+    atoom:
+      host: ""

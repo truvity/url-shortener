@@ -110,3 +110,53 @@ the generated password. */}}
 {{- else if $cnpg.roles }}
 {{- fail "cnpg-database.roles is set while postgres.runtimePassword.generate is false and the platform does not own the database: nothing for it to render" }}
 {{- end }}
+{{- /*
+The counters' database, rendered by the SECOND instance of cnpg-database
+(`cnpg-database-atom`, enabled by `databases.atom.enabled`) in slot mode.
+
+The application chart does not read that instance. It reads
+`postgres.extraDatabases.atoom` (host, database, ownerSecret, appSecret), and
+derives the two roles from the database name. So the same fact is stated twice
+again, here under `postgres.extraDatabases.atoom` and under
+`cnpg-database-atom.slot`, and the way it drifts is a Database nothing opens
+or a Secret nothing mounts. The render refuses unless they agree. The unaliased
+instance's ban on roles (above) is unchanged: this instance renders the
+counters' database and its two slot roles, which the unaliased one never does.
+*/}}
+{{- if (dig "atom" "enabled" false (.Values.databases | default dict)) }}
+{{- $atom := index .Values "cnpg-database-atom" | default dict }}
+{{- $slot := $atom.slot | default dict }}
+{{- $component := $slot.component | default "" }}
+{{- $lane := $slot.lane | default "" }}
+{{- if or (not $component) (not $lane) }}
+{{- fail "databases.atom.enabled is true but cnpg-database-atom.slot.component and cnpg-database-atom.slot.lane are not both set: the counters' database is derived from them" }}
+{{- end }}
+{{- if not (hasPrefix "url-shortener-" $component) }}
+{{- fail (printf "cnpg-database-atom.slot.component must start with \"url-shortener-\" (got %q): this chart declares only its own product's databases" $component) }}
+{{- end }}
+{{- if ne ($slot.auth | default "certificate") "certificate" }}
+{{- fail (printf "cnpg-database-atom.slot.auth must be \"certificate\" (got %q): the application chart mounts each role's client certificate and signs in without a password" $slot.auth) }}
+{{- end }}
+{{- $cluster := $atom.clusterName | default "" }}
+{{- if not $cluster }}
+{{- fail "databases.atom.enabled is true but cnpg-database-atom.clusterName is not set: the counters' database lives in the cluster the platform gave this product" }}
+{{- end }}
+{{- $db := printf "%s_%s" $component $lane | replace "-" "_" }}
+{{- $secretStem := printf "%s-role-%s" $cluster ($db | replace "_" "-") }}
+{{- $extra := dig "extraDatabases" "atoom" dict ($pg | default dict) }}
+{{- if not $extra }}
+{{- fail (printf "databases.atom.enabled is true but postgres.extraDatabases.atoom is not set: the application chart reads the counters' database from it, so it must name %q, %q and %q and the host" $db (printf "%s-owner" $secretStem) (printf "%s-app" $secretStem)) }}
+{{- end }}
+{{- if not ($extra.host | default "") }}
+{{- fail "postgres.extraDatabases.atoom.host must be set: the read-write Service of the cluster the counters' database lives in" }}
+{{- end }}
+{{- if ne ($extra.database | default "") $db }}
+{{- fail (printf "postgres.extraDatabases.atoom.database must be %q, the database cnpg-database-atom.slot derives from component %q and lane %q (got %q)" $db $component $lane ($extra.database | default "")) }}
+{{- end }}
+{{- if ne ($extra.ownerSecret | default "") (printf "%s-owner" $secretStem) }}
+{{- fail (printf "postgres.extraDatabases.atoom.ownerSecret must be %q, the owner role's client certificate Secret that cnpg-database-atom derives (got %q)" (printf "%s-owner" $secretStem) ($extra.ownerSecret | default "")) }}
+{{- end }}
+{{- if ne ($extra.appSecret | default "") (printf "%s-app" $secretStem) }}
+{{- fail (printf "postgres.extraDatabases.atoom.appSecret must be %q, the app role's client certificate Secret that cnpg-database-atom derives (got %q)" (printf "%s-app" $secretStem) ($extra.appSecret | default "")) }}
+{{- end }}
+{{- end }}

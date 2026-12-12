@@ -1,0 +1,237 @@
+---
+# Source: url-shortener-infra/charts/cnpg-database-atom/templates/grants.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: primary-pg-url-shortener-atom-primary-grants
+  namespace: default
+  labels:
+    app.kubernetes.io/name: cnpg-database-grants
+    app.kubernetes.io/instance: example
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cnpg-database-grants
+      app.kubernetes.io/instance: example
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: "primary-pg"
+      ports:
+        - protocol: TCP
+          port: 5432
+    -
+      to:
+        - ipBlock:
+            cidr: 10.0.0.0/16
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+
+---
+# Source: url-shortener-infra/charts/cnpg-database-atom/templates/roles.yaml
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: primary-pg-role-url-shortener-atom-primary-owner
+  namespace: default
+spec:
+  secretName: primary-pg-role-url-shortener-atom-primary-owner
+  commonName: url_shortener_atom_primary_owner
+  usages:
+    - client auth
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  secretTemplate:
+    labels:
+      cnpg.io/reload: "true"
+  issuerRef:
+    name: cnpg-default-primary-pg
+    kind: ClusterIssuer
+    group: cert-manager.io
+
+---
+# Source: url-shortener-infra/charts/cnpg-database-atom/templates/roles.yaml
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: primary-pg-role-url-shortener-atom-primary-app
+  namespace: default
+spec:
+  secretName: primary-pg-role-url-shortener-atom-primary-app
+  commonName: url_shortener_atom_primary_app
+  usages:
+    - client auth
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  secretTemplate:
+    labels:
+      cnpg.io/reload: "true"
+  issuerRef:
+    name: cnpg-default-primary-pg
+    kind: ClusterIssuer
+    group: cert-manager.io
+
+---
+# Source: url-shortener-infra/charts/cnpg-database-atom/templates/database.yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: primary-pg-url-shortener-atom-primary
+  namespace: default
+spec:
+  name: url_shortener_atom_primary
+  owner: url_shortener_atom_primary_owner
+  cluster:
+    name: primary-pg
+  databaseReclaimPolicy: retain
+  connectionLimit: 30
+
+---
+# Source: url-shortener-infra/charts/cnpg-database-atom/templates/roles.yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: primary-pg-role-url-shortener-atom-primary-owner
+  namespace: default
+spec:
+  cluster:
+    name: primary-pg
+  name: url_shortener_atom_primary_owner
+  ensure: present
+  login: true
+  inherit: true
+  connectionLimit: -1
+  databaseRoleReclaimPolicy: retain
+
+---
+# Source: url-shortener-infra/charts/cnpg-database-atom/templates/roles.yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: primary-pg-role-url-shortener-atom-primary-app
+  namespace: default
+spec:
+  cluster:
+    name: primary-pg
+  name: url_shortener_atom_primary_app
+  ensure: present
+  login: true
+  inherit: true
+  connectionLimit: 20
+  databaseRoleReclaimPolicy: retain
+
+---
+# Source: url-shortener-infra/templates/infra.yaml
+apiVersion: jetstream.nats.io/v1beta2
+kind: Stream
+metadata:
+  name: example-events
+  labels:
+    app.kubernetes.io/name: url-shortener-infra
+    app.kubernetes.io/instance: example
+spec:
+  name: default-example-events
+  subjects:
+    - "default-example.redirect"
+    - "default-example.log"
+  storage: memory
+  replicas: 1
+  servers:
+    - nats://nats.nats.svc:4222
+---
+# Source: url-shortener-infra/charts/cnpg-database-atom/templates/grants.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: primary-pg-url-shortener-atom-primary-grants
+  namespace: default
+  labels:
+    app.kubernetes.io/name: cnpg-database-grants
+    app.kubernetes.io/instance: example
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cnpg-database-grants
+        app.kubernetes.io/instance: example
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: grants
+          image: ghcr.io/truvity/cnpg/cnpgctl:2.51.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - grants
+            - --database=url_shortener_atom_primary
+            - --connect=url_shortener_atom_primary_owner
+            - --connect=url_shortener_atom_primary_app
+            - --connect=example_people_read
+            - --timeout=10m
+          env:
+            - name: PGHOST
+              value: "primary-pg-rw.example"
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: "url_shortener_atom_primary"
+            - name: PGUSER
+              value: "url_shortener_atom_primary_owner"
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGSSLROOTCERT
+              value: /etc/cnpg-database/server-ca/ca.crt
+            - name: PGSSLCERT
+              value: /etc/cnpg-database/owner/tls.crt
+            - name: PGSSLKEY
+              value: /etc/cnpg-database/owner/tls.key
+          terminationMessagePolicy: FallbackToLogsOnError
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            limits:
+              memory: 64Mi
+            requests:
+              cpu: 10m
+              memory: 32Mi
+          volumeMounts:
+            - name: server-ca
+              mountPath: /etc/cnpg-database/server-ca
+              readOnly: true
+            - name: owner
+              mountPath: /etc/cnpg-database/owner
+              readOnly: true
+      volumes:
+        - name: server-ca
+          secret:
+            secretName: primary-pg-server-ca
+        - name: owner
+          secret:
+            secretName: primary-pg-role-url-shortener-atom-primary-owner
+            defaultMode: 0400
+

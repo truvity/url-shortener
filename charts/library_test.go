@@ -168,33 +168,44 @@ func TestTheApplicationChartResolvesTheLibraryFromItsLock(t *testing.T) {
 	}
 }
 
-// The infrastructure chart renders its platform-owned runtime role through
-// the cnpg-database chart, pinned to one version in Chart.yaml and in the
-// committed Chart.lock, unconditionally: it renders the runtime role's credential in
-// both modes, and nothing at all without a `roles` entry. The pin
-// is exact: a range would let a release of that chart move what a live
+// The infrastructure chart renders through the cnpg-database chart, pinned to
+// one version in Chart.yaml and in the committed Chart.lock, as two instances of
+// it: the unaliased one renders the runtime role's credential (in both modes;
+// nothing at all without a `roles` entry), and `cnpg-database-atom` renders the
+// counters' database, only while `databases.atom.enabled`. The second needs
+// slot mode (2.42.0 or later) and `grants.serviceAccount` (2.48.0 or later).
+// The pin is exact: a range would let a release of that chart move what a live
 // DatabaseRole renders without a change here.
 func TestTheInfraChartPinsCnpgDatabase(t *testing.T) {
 	var meta struct {
-		Dependencies []struct{ Name, Version, Repository, Condition string } `yaml:"dependencies"`
+		Dependencies []struct{ Name, Alias, Version, Repository, Condition string } `yaml:"dependencies"`
 	}
 	raw, err := charts.Files.ReadFile("url-shortener-infra/Chart.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	unmarshalYAML(t, raw, &meta)
-	if len(meta.Dependencies) != 1 || meta.Dependencies[0].Name != "cnpg-database" ||
-		meta.Dependencies[0].Version != "2.31.0" ||
-		meta.Dependencies[0].Repository != "oci://ghcr.io/truvity/charts" ||
-		meta.Dependencies[0].Condition != "" {
-		t.Errorf("the infrastructure chart depends on %+v, want cnpg-database 2.31.0 from oci://ghcr.io/truvity/charts, unconditionally", meta.Dependencies)
+
+	const version = "2.51.0"
+	type dep struct{ Name, Alias, Version, Repository, Condition string }
+	want := []dep{
+		{"cnpg-database", "", version, "oci://ghcr.io/truvity/charts", ""},
+		{"cnpg-database", "cnpg-database-atom", version, "oci://ghcr.io/truvity/charts", "databases.atom.enabled"},
 	}
+	var got []dep
+	for _, d := range meta.Dependencies {
+		got = append(got, dep(d))
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the infrastructure chart depends on %+v, want %+v: the runtime role's instance unconditionally, the counters' database's only while databases.atom.enabled", got, want)
+	}
+
 	lock, err := charts.Files.ReadFile("url-shortener-infra/Chart.lock")
 	if err != nil {
 		t.Fatal("url-shortener-infra has no committed Chart.lock: run `helm dependency update` in it")
 	}
-	if !strings.Contains(string(lock), "version: 2.31.0") {
-		t.Errorf("url-shortener-infra's Chart.lock does not pin cnpg-database 2.31.0:\n%s", lock)
+	if n := strings.Count(string(lock), "version: "+version); n != 2 || strings.Count(string(lock), "name: cnpg-database") != 2 {
+		t.Errorf("url-shortener-infra's Chart.lock does not pin cnpg-database %s twice:\n%s", version, lock)
 	}
 }
 
