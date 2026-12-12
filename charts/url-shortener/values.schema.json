@@ -940,7 +940,7 @@
             },
             "from": {
               "type": "array",
-              "description": "The gateway's data plane, as NetworkPolicy ingress peers. Must not be empty when enabled: a rule with no peers admits every source.",
+              "description": "The gateway's data plane, as NetworkPolicy ingress peers. Must not be empty when enabled: a rule with no peers admits every source. An empty selector means ALL: while web.admin.enabled is true every peer must have both a namespaceSelector and a podSelector, each with at least one label or expression, so that it names the gateway proxy pods.",
               "items": {
                 "type": "object",
                 "additionalProperties": false,

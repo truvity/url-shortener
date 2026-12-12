@@ -16,6 +16,24 @@ vouch for.
 {{- if and $adminOn (not (and .Values.networkPolicy.web .Values.networkPolicy.web.enabled .Values.networkPolicy.web.from)) -}}
 {{- fail "web.admin.enabled requires networkPolicy.web.enabled with a non-empty networkPolicy.web.from: the admin route marker is trustworthy only when the web pods are reachable from the gateway alone, because a pod that can call the web Service directly can write the marker itself and skip the gateway, the admin rule and its sign-in policy" -}}
 {{- end -}}
+{{- /*
+Narrow peers. An empty selector means ALL: `namespaceSelector: {}` admits every
+pod of every namespace, `podSelector: {}` every pod of the release's namespace,
+and a namespaceSelector alone every pod of the gateway's namespace. None of
+those is "the gateway proxy", and an ipBlock cannot name it. So while the admin
+endpoints are on, EVERY peer must carry both selectors, each with at least one
+label or expression. With the switch off the peers are passed through as they
+always were.
+*/ -}}
+{{- if $adminOn -}}
+{{- range $i, $peer := .Values.networkPolicy.web.from -}}
+{{- $ns := $peer.namespaceSelector -}}
+{{- $pod := $peer.podSelector -}}
+{{- if not (and $ns $pod (or $ns.matchLabels $ns.matchExpressions) (or $pod.matchLabels $pod.matchExpressions)) -}}
+{{- fail (printf "web.admin.enabled requires every networkPolicy.web.from peer to name the gateway proxy pods: a namespaceSelector and a podSelector, each with labels (matchLabels or matchExpressions), and nothing else; peer %d does not (an empty selector means all, and an ipBlock cannot name the proxy)" $i) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if .Values.route.enabled }}
 {{- /* Two rules of one name are one rule to a policy that attaches by name: refuse it. The admin rule's name is compared only while that rule renders. */ -}}
 {{- $names := list .Values.route.ruleName .Values.route.redirectRuleName -}}
