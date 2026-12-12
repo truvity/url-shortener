@@ -110,6 +110,15 @@ type Config struct {
 	// the migration makes its schema. Admin and on count against the lane's
 	// OWN customer (see AppSet), never the installation's.
 	QuotaMode string
+	// Admin installs the lane with the front end's admin endpoints and what
+	// they need (E2E_ADMIN=on; see adminSet): the URL service's transport
+	// strict, the web ingress policy admitting only the gateway's proxy, and
+	// the gateway's admin rule. TLSTrustDomain, GatewayNamespaceLabels and
+	// GatewayPodLabels come from the environment, never from this repository.
+	Admin                  bool
+	TLSTrustDomain         string
+	GatewayNamespaceLabels []Label
+	GatewayPodLabels       []Label
 	// SleepHold is how long `sleep` holds the lane against the platform's
 	// TTL sweep (E2E_SLEEP_HOLD, default 7d); WakeHold is the grace `wake`
 	// leaves a woken lane (E2E_WAKE_HOLD, default 14h). See Sleep.
@@ -161,6 +170,10 @@ func fromEnv(ctx context.Context, env func(string) string, whoami func(context.C
 	case "", "off", "admin", "on":
 	default:
 		return Config{}, fmt.Errorf("E2E_QUOTA_MODE %q is not one of off, admin, on", c.QuotaMode)
+	}
+
+	if err := adminFromEnv(env, &c, strict); err != nil {
+		return Config{}, err
 	}
 
 	if c.TTL != "" {
@@ -405,6 +418,8 @@ func (c Config) AppSet() []string {
 	if c.QuotaMode != "" && c.QuotaMode != "off" {
 		set = append(set, "quota.mode="+c.QuotaMode, "quota.customer="+c.Lane)
 	}
+
+	set = append(set, c.adminSet()...)
 
 	return set
 }

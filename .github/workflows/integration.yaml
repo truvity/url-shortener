@@ -67,6 +67,20 @@ jobs:
       # the variable names another: the per-installation test namespace, when
       # it exists, is a variable change and nothing else.
       E2E_NAMESPACE: ${{ vars.E2E_NAMESPACE }}
+      # How the lane is installed, read by BOTH the install and the suite (this
+      # is job-level, so every step sees it): quota counting (off, admin or on)
+      # and the front end's admin endpoints (on). All unset is off: the lane is
+      # as it was, and the test of the customer's limit skips. The admin
+      # endpoints also need the transport identity's trust domain and the labels
+      # of the gateway's proxy namespace and pods (k=v,k=v), which the web
+      # ingress policy admits and nothing else; they are the platform's, so
+      # they are variables, and the install fails fast when E2E_ADMIN=on and
+      # one is missing. See docs/integration-testing.md.
+      E2E_QUOTA_MODE: ${{ vars.E2E_QUOTA_MODE }}
+      E2E_ADMIN: ${{ vars.E2E_ADMIN }}
+      E2E_TLS_TRUST_DOMAIN: ${{ vars.E2E_TLS_TRUST_DOMAIN }}
+      E2E_GATEWAY_NAMESPACE_LABELS: ${{ vars.E2E_GATEWAY_NAMESPACE_LABELS }}
+      E2E_GATEWAY_POD_LABELS: ${{ vars.E2E_GATEWAY_POD_LABELS }}
     steps:
       - uses: truvity/ci-actions/public-runners@3152a8b146886d783af7d999cd1b594c4d89d228 # v3.15.0
         with:

@@ -246,7 +246,8 @@ contract's `test` for a live lane is `e2e-test` here.
    services sign in as `_app`, by certificate, with no password. Quota itself is
    off unless `E2E_QUOTA_MODE` is `admin` or `on`; then the lane counts against
    its own customer (`quota.customer` is the lane's name), never the
-   installation's `internal`.
+   installation's `internal`. The front end's admin endpoints are off unless
+   `E2E_ADMIN` is `on`, which adds the values in "The customer's limit" below.
 
 `e2ectl uninstall` (`just down`) removes the four releases in the reverse
 order: the application, the counters' database release and the database release
@@ -257,6 +258,80 @@ The images are built on the runner (`hack/snapshot.sh`: GoReleaser, exactly as a
 release) and pushed to the repository's ghcr.io packages as `ci-<sha>`; the
 charts are packaged by `helmctl` from what was pushed and installed from the
 file, never pushed.
+
+## The customer's limit
+
+`TestSettingAndClearingTheCustomersLimit` (`e2e/suite/limits_test.go`) sets the
+lane's customer's ceiling through the front end's admin endpoint, shows that
+the next create meets it, and shows that deleting it restores the plan's
+default. It runs only in a lane installed for it, and skips everywhere else,
+which is every lane until the repository variables below are set.
+
+| Variable | Read by | Meaning | Default |
+| --- | --- | --- | --- |
+| `E2E_QUOTA_MODE` | install and suite | `off`, `admin` or `on`; the test needs `on` | unset (off) |
+| `E2E_ADMIN` | install and suite | `on` installs the admin endpoints; the test needs `on` | unset (off) |
+| `E2E_TLS_TRUST_DOMAIN` | install | the trust domain of the transport identity (`tls.trustDomain`) | none; required with `E2E_ADMIN=on` |
+| `E2E_GATEWAY_NAMESPACE_LABELS` | install | labels of the namespace the gateway's proxy pods run in, as `k=v,k=v` | none; required with `E2E_ADMIN=on` |
+| `E2E_GATEWAY_POD_LABELS` | install | labels of the gateway's proxy pods, as `k=v,k=v` | none; required with `E2E_ADMIN=on` |
+
+The workflow passes all five from repository variables (`vars.*`) in its
+job-level `env`, so the install step and the suite step read the same values.
+With `E2E_ADMIN=on` and any of the last three missing, the install (and the
+suite, which reads the same configuration) fails at once and names what is
+missing; a lane verb that only reads or removes (`status`, `logs`, `down`) does
+not need them.
+
+With `E2E_ADMIN=on` the lane is installed with:
+
+* `tls.components.urls.mode=strict` and `tls.trustDomain`. `LimitsService` knows
+  its caller only by the verified certificate of its peer (it admits the
+  release's own front end and nothing else) and refuses a call over cleartext,
+  so the URL service's transport has to be on. Only `urls` is made strict:
+  the redirect is fronted by a gateway that forwards cleartext, and the chart
+  refuses a strict redirect. `web` and `stat` present an identity whenever
+  `urls` authenticates, with no setting of their own. The identity's other
+  settings (`tls.csiDriver`, `tls.grantRequest`) stay the chart's defaults; a
+  cluster that needs others is a change to this list, not a hidden assumption.
+* `web.admin.enabled=true`. The route is on in every lane, which the chart
+  requires, and it then renders the `admin` rule that sets the route marker on
+  `/admin` and `/api/admin` and removes it on every other rule.
+* `networkPolicy.web.enabled=true` with ONE `from` peer: a namespace selector
+  and a pod selector, built from the two label variables. The chart refuses an
+  admin install whose peers do not each carry both selectors with labels,
+  because an empty selector means every pod, and the marker is trustworthy only
+  while the gateway is the one thing that can reach the front end's pods.
+
+The gateway's selectors come from the environment because where the gateway
+runs and how its pods are labelled is the platform's, not this repository's,
+and the repository is public: the leak canary would refuse the names, and a
+guess in the code would be a selector that admits the wrong pods (or none). The
+values reach helm as strings (`--set-string`), so a label value such as `true`
+is not turned into a boolean.
+
+The journeys (`journey.GetLimitViaWeb`, `SetLimitViaWeb`, `DeleteLimitViaWeb`)
+call the endpoint through the PUBLIC host, like every other journey, and never
+write the route marker: the gateway's admin rule sets it, and a test that wrote
+it would pass whether or not the rule exists. The test:
+
+1. reads the standing (it must start on the plan's default) and sets the ceiling
+   to one more than what the lane has used, which is 1 on a fresh lane (the
+   other tests of the run create links against the same customer, so "1" would
+   be below the counter);
+2. creates a link (succeeds), then another new one (402 with a `Retry-After` in
+   the future);
+3. deletes the limit (the standing is the default again with room) and creates
+   again (succeeds);
+4. deletes the limit in `t.Cleanup` in any case.
+
+The negative test, `TestAdminEndpointsAreRefusedWhenTheAdminRuleIsNotInFront`,
+runs in a lane installed WITHOUT `E2E_ADMIN=on` (so in every lane that does not
+ask for it) and asserts that `GET /api/admin/quota`, with the route marker
+written by the caller, is refused with 403. What a forged marker does on a lane
+that has the admin rule cannot be told apart from the real one without knowing
+the platform's gateway (the rule overwrites it either way), so the test does
+not try; it asserts the other half: without the rule in front, the endpoint
+does not answer, whatever the caller writes.
 
 ## Housekeeping
 
@@ -274,7 +349,8 @@ The cluster's API endpoint and certificate authority, the access issuer, the
 installs domain and the shared test bucket therefore arrive as repository
 variables (`DEVEL_API_SERVER`, `DEVEL_API_CA`, `SLUIS_ISSUER`,
 `E2E_INSTALLS_DOMAIN`, `E2E_ARCHIVE_BUCKET`, `E2E_ARCHIVE_REGION`; optionally
-`E2E_NAMESPACE`, `E2E_LANE`, `E2E_TTL`), and `hack/kubeconfig.sh` writes the
+`E2E_NAMESPACE`, `E2E_LANE`, `E2E_TTL`, and the variables of "The customer's
+limit"), and `hack/kubeconfig.sh` writes the
 kubeconfig at run time.
 
 ## Who can start it

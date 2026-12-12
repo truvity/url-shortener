@@ -28,6 +28,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -171,9 +172,7 @@ func CreateViaWeb(ctx context.Context, httpClient *http.Client, webBase, longURL
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusCreated {
-		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-
-		return "", fmt.Errorf("the front end answered %d to a create, wanted %d: %s", resp.StatusCode, http.StatusCreated, detail)
+		return "", refusal(resp, "a create", http.StatusCreated)
 	}
 
 	var created struct {
@@ -220,4 +219,157 @@ func ClickCountViaWeb(ctx context.Context, httpClient *http.Client, webBase, key
 	}
 
 	return got.Clicks, nil
+}
+
+// StatusError is a front-end answer that was not the one a journey wanted:
+// the status, what the front end said about it and, for a refusal that asks
+// the caller to wait (a create over the customer's limit answers 402), when.
+// A caller that needs the status, such as a test of the limit, finds it with
+// errors.As; everybody else reads the message, which is what these journeys
+// said before the type existed.
+type StatusError struct {
+	// What is the call, in the message's words: "a create", "a lookup".
+	What string
+	// Status is the answer's status and Want the one the journey wanted.
+	Status, Want int
+	// RetryAfter is the answer's Retry-After header, empty when it has none.
+	RetryAfter string
+	// Detail is the start of the answer's body.
+	Detail string
+}
+
+func (e *StatusError) Error() string {
+	msg := fmt.Sprintf("the front end answered %d to %s, wanted %d", e.Status, e.What, e.Want)
+	if e.Detail != "" {
+		msg += ": " + e.Detail
+	}
+
+	return msg
+}
+
+// refusal reads resp's start into a StatusError.
+func refusal(resp *http.Response, what string, want int) *StatusError {
+	detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+
+	return &StatusError{
+		What: what, Status: resp.StatusCode, Want: want,
+		RetryAfter: resp.Header.Get("Retry-After"), Detail: string(bytes.TrimSpace(detail)),
+	}
+}
+
+// MeterLinksCreated is the one meter the url-shortener counts: the creation
+// of a new link. It is the meter the limits endpoints are asked about; a test
+// holds it equal to the service's own constant.
+const MeterLinksCreated = "url-shortener.links.created"
+
+// AdminQuotaPath is the front end's admin endpoint for the customer's limit.
+// The gateway's admin rule matches it and marks the request; see
+// SetLimitViaWeb for why nothing here does.
+const AdminQuotaPath = "/api/admin/quota"
+
+// Standing is what GET /api/admin/quota says about one meter of the
+// installation's customer: the ceiling in force and where it comes from, and
+// what has been used so far (approximate, by the service's own contract).
+type Standing struct {
+	Meter string `json:"meter"`
+	// Used is how many the counters hold; Ceiling the one in force.
+	Used    int64 `json:"used"`
+	Ceiling int64 `json:"ceiling"`
+	// Source is "default" (the plan's own ceiling) or "stored" (a limit was set).
+	Source string `json:"source"`
+	// Stored is the stored limit, nil when there is none.
+	Stored *struct {
+		Ceiling int64 `json:"ceiling"`
+	} `json:"limit"`
+}
+
+// GetLimitViaWeb reads the customer's standing for meter through the front
+// end's GET /api/admin/quota.
+//
+// THE ADMIN CALLS GO THROUGH THE PUBLIC HOST AND SET NO ROUTE MARKER. The
+// front end serves them only to a request that carries the marker header, and
+// the marker is the gateway's to set: its admin rule sets it on these paths
+// and every other rule removes it. A journey that wrote the header itself
+// would pass whether or not the gateway's rule exists, which is the one thing
+// it is here to find out.
+func GetLimitViaWeb(ctx context.Context, httpClient *http.Client, webBase, meter string) (Standing, error) {
+	resp, err := adminCall(ctx, httpClient, http.MethodGet, webBase+AdminQuotaPath+"?meter="+url.QueryEscape(meter), nil)
+	if err != nil {
+		return Standing{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		return Standing{}, refusal(resp, "a limit lookup", http.StatusOK)
+	}
+
+	var got Standing
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		return Standing{}, fmt.Errorf("decode the limit lookup: %w", err)
+	}
+
+	return got, nil
+}
+
+// SetLimitViaWeb stores ceiling as the customer's limit for meter, through
+// PUT /api/admin/quota. 0 blocks every create until the limit is deleted or
+// raised.
+func SetLimitViaWeb(ctx context.Context, httpClient *http.Client, webBase, meter string, ceiling int64) error {
+	body, err := json.Marshal(map[string]any{"meter": meter, "ceiling": ceiling})
+	if err != nil {
+		return err
+	}
+
+	resp, err := adminCall(ctx, httpClient, http.MethodPut, webBase+AdminQuotaPath, body)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		return refusal(resp, "a limit change", http.StatusOK)
+	}
+
+	return nil
+}
+
+// DeleteLimitViaWeb removes the customer's stored limit for meter, through
+// DELETE /api/admin/quota: the plan's default is in force again. The store
+// deletes by key, so a cleanup may call this whether or not a limit is there.
+func DeleteLimitViaWeb(ctx context.Context, httpClient *http.Client, webBase, meter string) error {
+	resp, err := adminCall(ctx, httpClient, http.MethodDelete, webBase+AdminQuotaPath+"?meter="+url.QueryEscape(meter), nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusNoContent {
+		return refusal(resp, "a limit removal", http.StatusNoContent)
+	}
+
+	return nil
+}
+
+func adminCall(ctx context.Context, httpClient *http.Client, method, target string, body []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("build the %s %s request: %w", method, AdminQuotaPath, err)
+	}
+
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	return httpClient.Do(req)
+}
+
+// IsStatus reports whether err is a front-end answer with this status, and
+// returns it.
+func IsStatus(err error, status int) (*StatusError, bool) {
+	var se *StatusError
+	if errors.As(err, &se) && se.Status == status {
+		return se, true
+	}
+
+	return nil, false
 }
