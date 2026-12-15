@@ -15,8 +15,10 @@ import (
 // re-run reuses its lane), `emp-<slug>` for a person (the slug is the one in
 // the `emp:{slug}` group of the person's cluster token, as gemaal's harness
 // reads it). The lane is the same in every release name, the database's
-// name, the public host's label and the gemaal ledger's execution id, so
-// that one string finds everything that belongs to it.
+// name, the public host's label (on the shared test Cluster the host is
+// exactly the lane under the installs domain, see HostLabelOf) and the gemaal
+// ledger's execution id, so that one string finds everything that belongs to
+// it.
 //
 // The component is the product's short token, in ONE place: this constant.
 // The grants Job of the platform's database release is named
@@ -119,7 +121,12 @@ type Names struct {
 	// <AtoomDatabase>_owner and <AtoomDatabase>_app.
 	AtoomDatabase string
 
-	// HostLabel is the one label under the installs wildcard.
+	// HostLabel is the one label under the installs wildcard. On the shared
+	// test Cluster it is the lane itself: the shared test namespace's
+	// admission rule accepts a route host only when it is exactly a lane label
+	// under the installs domain (ci-<run id> or emp-<slug>), with no prefix and
+	// no further label. With a Cluster of the lane's own it is the application
+	// release, <component>-<lane>, as it always was.
 	HostLabel string
 
 	// ExecutionID is the gemaal ledger's execution id: the lane.
@@ -171,7 +178,7 @@ func newNames(component, lane string, own bool) (Names, error) {
 	}
 
 	n.Database = strings.ReplaceAll(component+"_"+lane, "-", "_")
-	n.HostLabel = n.Release
+	n.HostLabel = HostLabelOf(component, lane, own)
 	n.ExecutionID = lane
 	n.AtoomDatabase = strings.ReplaceAll(AtoomComponent+"_"+lane, "-", "_")
 	n.GrantsJob = n.Cluster + "-" + component + "-" + lane + "-grants"
@@ -199,6 +206,24 @@ func newNames(component, lane string, own bool) (Names, error) {
 	}
 
 	return n, nil
+}
+
+// HostLabelOf is the one label a lane's public host has under the installs
+// domain. The shared test namespace admits a route only when each of its hosts
+// is exactly the lane label under the installs domain, so on the shared test
+// Cluster the label is the lane (ci-<run id>, emp-<slug>), with no component
+// in front and nothing after it; every rule of the lane's one route is served
+// from that single host. With a Cluster of the lane's own (E2E_OWN_CLUSTER)
+// the namespace is the lane's and carries no such rule, so the label stays the
+// application release, <component>-<lane>. Every place that builds the lane's
+// host or URL (the install's route, the readiness wait, the test process's E2E_URL,
+// the lane report) goes through Config.Host, which reads this.
+func HostLabelOf(component, lane string, own bool) string {
+	if own {
+		return component + "-" + lane
+	}
+
+	return lane
 }
 
 // CountersDBRelease is the counters' database release of the lane whose

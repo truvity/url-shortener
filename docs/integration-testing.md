@@ -57,7 +57,7 @@ An install belongs to a **lane**, and everything it makes is named from it:
 | database | `us_ci_48048265300` | `us_emp_jsmit` |
 | counters' database release | `url-shortener-atom-ci-48048265300-db` | `url-shortener-atom-emp-jsmit-db` |
 | counters' database | `url_shortener_atom_ci_48048265300` | `url_shortener_atom_emp_jsmit` |
-| public host | `us-ci-48048265300.<installs domain>` | `us-emp-jsmit.<installs domain>` |
+| public host | `ci-48048265300.<installs domain>` | `emp-jsmit.<installs domain>` |
 | ledger label | `gemaal.io/execution-id=ci-48048265300` | `gemaal.io/execution-id=emp-jsmit` |
 
 (`48048265300` stands for a run id; `jsmit` for a person's slug.) Every
@@ -65,6 +65,16 @@ database release of a lane is `<slot>-<lane>-db`, which is the shape the
 platform's lane cleanup reads a lane's database release by: the counters'
 release is therefore `url-shortener-atom-<lane>-db`, not `us-<lane>-atoom-db`. The names are
 built in one place, `NewNames` in `e2e/devel/lane.go`, and pinned by tests.
+
+The public host is exactly the lane under the installs domain, with no
+component in front. The shared test namespace admits an HTTPRoute only when
+every one of its hosts is a lane label (`emp-<slug>` or `ci-<run id>`) one label
+under the installs domain, and at least one; any other name, a prefixed label
+or a sub-label included, is refused at admission. The lane's one route is
+therefore served from that single host, and its rules are told apart by path,
+as the chart already does. With a Cluster of the lane's own (`E2E_OWN_CLUSTER=1`)
+the host is `us-<lane>.<installs domain>`, as before. `Config.Host` is the one
+place a host is built: the route, the readiness wait and `E2E_URL` all read it.
 
 * **The lane grammar.** The shared test Cluster admits a lane's database roles
   only by the platform's lane grammar, `emp-<slug>` with a slug of 2 to 12

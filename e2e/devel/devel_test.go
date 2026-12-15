@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,8 +62,8 @@ func TestTheNamesDeriveFromTheRelease(t *testing.T) {
 		c.ServerCASecret():         "test-pg-server-ca",
 		c.ClientIssuer():           "cnpg-ci-example-test-pg",
 		c.ClientIssuerKind():       "ClusterIssuer",
-		c.Host():                   "us-ci-42.installs.example.test",
-		c.BaseURL():                "https://us-ci-42.installs.example.test",
+		c.Host():                   "ci-42.installs.example.test",
+		c.BaseURL():                "https://ci-42.installs.example.test",
 		c.ArchivePrefix():          "ci-example/us-ci-42/url-shortener/requests",
 	} {
 		if got != want {
@@ -111,6 +113,8 @@ func TestTheOwnClusterNamesAreTheOldOnes(t *testing.T) {
 		c.ServerCASecret():         "us-ci-42-infra-pg-ca",
 		c.ClientIssuer():           "us-ci-42-infra-pg-client",
 		c.ClientIssuerKind():       "Issuer",
+		c.Host():                   "us-ci-42.installs.example.test",
+		c.BaseURL():                "https://us-ci-42.installs.example.test",
 	} {
 		if got != want {
 			t.Errorf("got %q, want %q", got, want)
@@ -150,13 +154,82 @@ func TestTheEnvCarriesTheOwnClusterSwitchOnlyWhenOn(t *testing.T) {
 
 // The public host is ONE label under the installs wildcard: a name with a dot
 // in the release would be two labels, which the wildcard's certificate does
-// not cover.
+// not cover. In the shared test namespace that label is the lane itself.
 func TestTheHostIsOneLabel(t *testing.T) {
 	c := config()
 
-	label, _, _ := strings.Cut(c.Host(), ".")
-	if label != c.Release || strings.Contains(c.Release, ".") {
-		t.Errorf("host %q is not release.domain", c.Host())
+	label, rest, _ := strings.Cut(c.Host(), ".")
+	if label != c.Lane || rest != c.InstallsDomain || strings.Contains(c.Lane, ".") {
+		t.Errorf("host %q is not lane.domain", c.Host())
+	}
+}
+
+// The shared test namespace admits a route only when every host is exactly a
+// lane label (an employee's emp-<slug> or a CI run's ci-<run id>) one label
+// under the installs domain. Both kinds of lane, the longest of each, must
+// pass that rule, from the host the install's route is given and the URL the
+// test process is told; the own-Cluster mode keeps the host it always had.
+func TestTheSharedHostIsTheLaneLabelUnderTheInstallsDomain(t *testing.T) {
+	const domain = "installs.example.test"
+
+	admitted := regexp.MustCompile(`^(emp-[a-z][a-z0-9]{1,11}|ci-[0-9]{1,12})\.` + regexp.QuoteMeta(domain) + `$`)
+
+	for _, lane := range []string{
+		"ci-1", "ci-49553949861", "ci-" + strings.Repeat("9", 12),
+		"emp-jsmit", "emp-js", "emp-j" + strings.Repeat("z", 11),
+	} {
+		names, err := devel.NewNames(devel.Component, lane)
+		if err != nil {
+			t.Fatalf("%s: %v", lane, err)
+		}
+
+		c := devel.Config{Lane: lane, Names: names, Release: names.Release, InstallsDomain: domain}
+
+		if !admitted.MatchString(c.Host()) {
+			t.Errorf("%s: host %q would be refused by the shared test namespace", lane, c.Host())
+		}
+
+		if c.Host() != lane+"."+domain || c.BaseURL() != "https://"+lane+"."+domain {
+			t.Errorf("%s: host %q, URL %q", lane, c.Host(), c.BaseURL())
+		}
+
+		// The route is told that host,
+		// one host for every rule of the lane's one route.
+		if !slices.Contains(c.AppSet(), "route.hostname="+c.Host()) {
+			t.Errorf("%s: the route is not given the host %q", lane, c.Host())
+		}
+
+		// The test process and the readiness wait are told the same URL.
+		if got := devel.Env(c)["E2E_URL"]; got != c.BaseURL() {
+			t.Errorf("%s: E2E_URL %q, want %q", lane, got, c.BaseURL())
+		}
+
+		if strings.Contains(c.Host(), devel.Component+"-") {
+			t.Errorf("%s: host %q still carries the component prefix", lane, c.Host())
+		}
+
+		// A lane the shared test Cluster admits is a lane the namespace admits.
+		if !devel.SharedLaneShape.MatchString(lane) {
+			t.Errorf("%s is not a lane of the grammar the test lists", lane)
+		}
+	}
+}
+
+// In a Cluster of the lane's own (E2E_OWN_CLUSTER) the namespace carries no
+// such rule and the host is what it was: <component>-<lane>.
+func TestTheOwnClusterHostKeepsTheComponentPrefix(t *testing.T) {
+	c := ownConfig()
+
+	if c.Host() != "us-ci-42.installs.example.test" || c.BaseURL() != "https://us-ci-42.installs.example.test" {
+		t.Errorf("own-Cluster host %q, URL %q", c.Host(), c.BaseURL())
+	}
+
+	if got := devel.HostLabelOf(devel.Component, "emp-jsmit", true); got != "us-emp-jsmit" {
+		t.Errorf("own-Cluster host label %q", got)
+	}
+
+	if got := devel.HostLabelOf(devel.Component, "emp-jsmit", false); got != "emp-jsmit" {
+		t.Errorf("shared host label %q", got)
 	}
 }
 

@@ -145,7 +145,7 @@ func TestTestFailsClearlyWithoutAnInstall(t *testing.T) {
 func TestStatusIsReadable(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	r := devel.StatusReport{
-		Lane: "emp-jsmit", Namespace: "emp-jsmit", Host: "us-emp-jsmit.installs.example.test", Now: now,
+		Lane: "emp-jsmit", Namespace: "emp-jsmit", Host: "emp-jsmit.installs.example.test", Now: now,
 		Releases:  []devel.Listed{{Name: "us-emp-jsmit", Status: "deployed", Chart: "url-shortener-0.1.0", Revision: "3", Updated: now.Add(-90 * time.Minute)}},
 		Workloads: []devel.Workload{{Kind: "deployment", Name: "us-emp-jsmit-web", Replicas: 0, Saved: "2"}},
 		Database:  devel.DatabaseState{Exists: true, Hibernated: true, Created: now.Add(-50 * time.Hour)},
@@ -154,7 +154,7 @@ func TestStatusIsReadable(t *testing.T) {
 	}
 
 	out := r.Render()
-	for _, want := range []string{"lane       emp-jsmit", "namespace  emp-jsmit", "https://us-emp-jsmit.installs.example.test", "asleep (run `just wake`)", "TTL sweep until 20261215T123005Z", "deployed", "updated 1h30m ago", "0/0 ready  (asleep, was 2)", "hibernated (data kept), created 2d2h ago"} {
+	for _, want := range []string{"lane       emp-jsmit", "namespace  emp-jsmit", "https://emp-jsmit.installs.example.test", "asleep (run `just wake`)", "TTL sweep until 20261215T123005Z", "deployed", "updated 1h30m ago", "0/0 ready  (asleep, was 2)", "hibernated (data kept), created 2d2h ago"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
 		}
@@ -183,7 +183,7 @@ func TestFromEnvResolvesTheLane(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if c.Lane != "ci-48048265" || c.Namespace != devel.DefaultNamespace || c.Release != "us-ci-48048265" || c.Host() != "us-ci-48048265.installs.example.test" {
+	if c.Lane != "ci-48048265" || c.Namespace != devel.DefaultNamespace || c.Release != "us-ci-48048265" || c.Host() != "ci-48048265.installs.example.test" {
 		t.Errorf("%+v", c)
 	}
 

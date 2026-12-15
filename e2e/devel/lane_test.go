@@ -28,7 +28,7 @@ func TestNamesAreCarvedInStone(t *testing.T) {
 				AtoomDB:     "url-shortener-atom-ci-48048265-db",
 				Cluster:     "test-pg",
 				Database:    "us_ci_48048265",
-				HostLabel:   "us-ci-48048265",
+				HostLabel:   "ci-48048265",
 				ExecutionID: "ci-48048265",
 				GrantsJob:   "test-pg-us-ci-48048265-grants",
 
@@ -46,7 +46,7 @@ func TestNamesAreCarvedInStone(t *testing.T) {
 				AtoomDB:     "url-shortener-atom-emp-jsmit-db",
 				Cluster:     "test-pg",
 				Database:    "us_emp_jsmit",
-				HostLabel:   "us-emp-jsmit",
+				HostLabel:   "emp-jsmit",
 				ExecutionID: "emp-jsmit",
 				GrantsJob:   "test-pg-us-emp-jsmit-grants",
 
@@ -182,6 +182,37 @@ func TestTheGrantsJobFitsAKubernetesLabelInAnOwnCluster(t *testing.T) {
 
 	if _, err := devel.NewOwnClusterNames(devel.Component, "emp-"+strings.Repeat("s", longest-3)); err == nil || !strings.Contains(err.Error(), "counters' database grants Job") {
 		t.Errorf("a lane whose counters' grants Job is over 63 bytes was accepted: %v", err)
+	}
+}
+
+// The failure the own-Cluster shape had on a CI run: the counters' grants Job,
+// <cluster>-url-shortener-atom-<lane>-grants, was 67 characters for an 11-digit
+// run id. On the shared test Cluster the Cluster's name is short, so the longest
+// CI lane (ci- and 12 digits) and the longest employee lane stay within the
+// 63-character bound with the run ids CI really has; in a Cluster of the lane's
+// own a run id of 10 digits or more is refused up front, with the bound named.
+func TestTheGrantsJobsStayWithin63ForTheLongestSharedLanes(t *testing.T) {
+	for _, lane := range []string{
+		"ci-49553949861",                 // a real run id, 11 digits
+		"ci-" + strings.Repeat("9", 12),  // the longest CI lane of the grammar
+		"emp-" + strings.Repeat("s", 12), // the longest employee lane
+	} {
+		n, err := devel.NewNames(devel.Component, lane)
+		if err != nil {
+			t.Fatalf("%s: %v", lane, err)
+		}
+
+		for what, job := range map[string]string{"grants Job": n.GrantsJob, "counters' grants Job": n.AtoomGrantsJob} {
+			if len(job) > 63 {
+				t.Errorf("%s: %s %q is %d characters, over the 63-character bound", lane, what, job, len(job))
+			}
+		}
+	}
+
+	// The same CI run id in a Cluster of the lane's own: 67 characters, refused.
+	_, err := devel.NewOwnClusterNames(devel.Component, "ci-49548807193")
+	if err == nil || !strings.Contains(err.Error(), "is 67 characters, over the 63-character bound") {
+		t.Errorf("an 11-digit CI run id in an own Cluster: %v", err)
 	}
 }
 
