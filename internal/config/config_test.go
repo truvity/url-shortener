@@ -286,3 +286,141 @@ func TestAdmissionModes(t *testing.T) {
 		})
 	}
 }
+
+const workloadTokenBlock = `tls:
+  mode: permissive
+  address: ":8443"
+  certFile: /var/run/identity/tls.crt
+  keyFile: /var/run/identity/tls.key
+  caFile: /var/run/identity/ca.crt
+  trustDomain: example.invalid
+  peers: []
+workloadToken:
+  mode: dual
+  audience: url-shortener-peer
+  ownSubject: system:serviceaccount:shop:shop-urls
+  issuers:
+    - issuer: https://issuer.example.com
+      algorithms: [ES256]
+      maxLifetimeSeconds: 600
+  callers:
+    - issuer: https://issuer.example.com
+      subject: system:serviceaccount:shop:shop-web
+`
+
+// The workload token block decodes on both listeners' binaries, and what is
+// absent is `off`.
+func TestWorkloadTokenDecodes(t *testing.T) {
+	const path = "testdata/urls-workload-token.yaml"
+	writeFixture(t, path, urlsBase+workloadTokenBlock)
+	cfg, err := config.LoadUrls(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := cfg.WorkloadToken
+	if w.Mode != "dual" || w.Audience != "url-shortener-peer" || len(w.Issuers) != 1 || len(w.Callers) != 1 ||
+		w.Issuers[0].Lifetime() != 600 || w.Callers[0].Subject != "system:serviceaccount:shop:shop-web" {
+		t.Errorf("the block did not decode: %+v", w)
+	}
+	if got := w.Issuers[0].TypeList(); len(got) != 1 || got[0] != config.TypeAbsent {
+		t.Errorf("types default to %v, want absent", got)
+	}
+
+	writeFixture(t, "testdata/redirect-workload-token.yaml", `listen:
+  address: ":8080"
+probes:
+  address: ":7070"
+events:
+  nats:
+    url: nats://nats:4222
+  redirectSubject: a
+  requestSubject: b
+`+workloadTokenBlock)
+	if r, err := config.LoadRedirect("testdata/redirect-workload-token.yaml"); err != nil || !r.WorkloadToken.Enabled() {
+		t.Errorf("redirect: %v, %+v", err, r.WorkloadToken)
+	}
+
+	writeFixture(t, path, urlsBase)
+	cfg, err = config.LoadUrls(path)
+	if err != nil || cfg.WorkloadToken.Enabled() {
+		t.Errorf("an absent block: %v, enabled %v", err, cfg.WorkloadToken.Enabled())
+	}
+}
+
+// What a configuration must not be, refused before anything listens.
+func TestWorkloadTokenValidation(t *testing.T) {
+	const path = "testdata/urls-workload-token-bad.yaml"
+	replace := func(old, new string) string {
+		if !strings.Contains(workloadTokenBlock, old) {
+			t.Fatalf("the base block lacks %q", old)
+		}
+		return strings.Replace(workloadTokenBlock, old, new, 1)
+	}
+	for name, tc := range map[string]struct {
+		block string
+		want  string
+	}{
+		"no audience":                            {replace("  audience: url-shortener-peer\n", ""), "audience"},
+		"no issuers":                             {replace("  issuers:\n    - issuer: https://issuer.example.com\n      algorithms: [ES256]\n      maxLifetimeSeconds: 600\n", "  issuers: []\n"), "issuers"},
+		"no callers":                             {strings.Split(workloadTokenBlock, "  callers:")[0] + "  callers: []\n", "callers"},
+		"no own subject":                         {replace("  ownSubject: system:serviceaccount:shop:shop-urls\n", ""), "ownSubject"},
+		"the own account":                        {replace("subject: system:serviceaccount:shop:shop-web", "subject: system:serviceaccount:shop:shop-urls"), "own ServiceAccount"},
+		"a default account":                      {replace("subject: system:serviceaccount:shop:shop-web", "subject: system:serviceaccount:shop:default"), "default ServiceAccount"},
+		"a default account of another namespace": {replace("subject: system:serviceaccount:shop:shop-web", "subject: system:serviceaccount:elsewhere:default"), "default ServiceAccount"},
+		"a wildcard":                             {replace("subject: system:serviceaccount:shop:shop-web", "subject: system:serviceaccount:shop:*"), "subject"},
+		"not a ServiceAccount":                   {replace("subject: system:serviceaccount:shop:shop-web", "subject: alice"), "subject"},
+		"a caller of an unknown issuer":          {replace("      subject: system:serviceaccount:shop:shop-web", "      subject: system:serviceaccount:shop:shop-web\n    - issuer: https://unlisted.example.com\n      subject: system:serviceaccount:shop:shop-stat"), "not one of workloadToken.issuers"},
+		"a caller twice":                         {workloadTokenBlock + "    - issuer: https://issuer.example.com\n      subject: system:serviceaccount:shop:shop-web\n", "twice"},
+		"an http issuer":                         {strings.ReplaceAll(workloadTokenBlock, "https://issuer.example.com", "http://issuer.example.com"), "issuer"},
+		"an unknown algorithm":                   {replace("[ES256]", "[HS256]"), "algorithms"},
+		"a lifetime over a day":                  {replace("600", "100000"), "maxLifetimeSeconds"},
+		"an unknown type":                        {replace("      algorithms: [ES256]\n", "      algorithms: [ES256]\n      types: [other]\n"), "types"},
+		"an unknown mode":                        {replace("mode: dual", "mode: sometimes"), "mode"},
+		"a subject key nothing reads":            {replace("  audience:", "  header: X-Token\n  audience:"), "header"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeFixture(t, path, urlsBase+tc.block)
+			_, err := config.LoadUrls(path)
+			if err == nil {
+				t.Fatal("the file was accepted")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("the refusal does not name %q: %v", tc.want, err)
+			}
+		})
+	}
+
+	t.Run("a mode with the transport off", func(t *testing.T) {
+		body := strings.Replace(workloadTokenBlock, "mode: permissive", "mode: \"off\"", 1)
+		writeFixture(t, path, urlsBase+body)
+		if _, err := config.LoadUrls(path); err == nil || !strings.Contains(err.Error(), "tls.mode") {
+			t.Errorf("transport off with workload tokens on: %v", err)
+		}
+	})
+
+	t.Run("mode off keeps the lists unread", func(t *testing.T) {
+		writeFixture(t, path, urlsBase+strings.Replace(workloadTokenBlock, "mode: dual", "mode: \"off\"", 1))
+		if _, err := config.LoadUrls(path); err != nil {
+			t.Errorf("off with lists: %v", err)
+		}
+	})
+}
+
+// The prober's token file decodes.
+func TestTheProberReadsATokenFile(t *testing.T) {
+	const path = "testdata/prober-workload-token.yaml"
+	writeFixture(t, path, `probes:
+  address: ":7070"
+interval: 10s
+urls:
+  address: https://urls:8443
+redirect:
+  address: https://redirect:8443
+workloadToken:
+  tokenFile: /var/run/workload-token/token
+`)
+	cfg, err := config.LoadProber(path)
+	if err != nil || cfg.WorkloadToken.TokenFile != "/var/run/workload-token/token" {
+		t.Errorf("%v, %+v", err, cfg.WorkloadToken)
+	}
+}

@@ -61,6 +61,18 @@
     },
     "tls": {
       "$ref": "https://github.com/truvity/policy/schemas/fragments/tls.json"
+    },
+    "workloadToken": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The workload token this prober sends, as `Workload-Token`, on its calls to an https address. Absent sends none. Its certificate (`tls`) is presented as ever.",
+      "properties": {
+        "tokenFile": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The file holding the token, read afresh for every request so a projected token that rotates is picked up without a restart."
+        }
+      }
     }
   }
 }

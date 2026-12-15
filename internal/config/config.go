@@ -178,6 +178,10 @@ type (
 		TLS        TLS    `json:"tls"`
 		Quota      Quota  `json:"quota"`
 		Limits     Limits `json:"limits"`
+		// WorkloadToken is who else may call the authenticated listener:
+		// callers that carry a cloud-issued workload token instead of (or
+		// beside) a certificate. Absent means `off`.
+		WorkloadToken WorkloadToken `json:"workloadToken"`
 	}
 
 	// Redirect resolves short keys and says what happened.
@@ -191,7 +195,10 @@ type (
 		Log        Log    `json:"log"`
 		Drain      Drain  `json:"drain"`
 		TLS        TLS    `json:"tls"`
-		Events     struct {
+		// WorkloadToken is who else may call the authenticated listener; see
+		// Urls.WorkloadToken.
+		WorkloadToken WorkloadToken `json:"workloadToken"`
+		Events        struct {
 			NATS            NATS   `json:"nats"`
 			RedirectSubject string `json:"redirectSubject"`
 			RequestSubject  string `json:"requestSubject"`
@@ -228,6 +235,9 @@ type (
 		Urls       Client `json:"urls"`
 		Redirect   Client `json:"redirect"`
 		TLS        TLS    `json:"tls"`
+		// WorkloadToken is the token this prober sends, on its calls to an
+		// https address, as `Workload-Token`. Absent sends none.
+		WorkloadToken ProberWorkloadToken `json:"workloadToken"`
 	}
 )
 
@@ -242,14 +252,20 @@ func LoadMigrate(path string) (Migrate, error) {
 // validates it against the service's schema.
 func LoadRedirect(path string) (Redirect, error) {
 	var c Redirect
-	return c, config.Load(path, Read("redirect.json"), &c)
+	if err := config.Load(path, Read("redirect.json"), &c); err != nil {
+		return c, err
+	}
+	return c, c.WorkloadToken.Validate(c.TLS.Mode)
 }
 
 // LoadUrls reads the URL service's configuration file and validates it
 // against the service's schema.
 func LoadUrls(path string) (Urls, error) {
 	var c Urls
-	return c, config.Load(path, Read("urls.json"), &c)
+	if err := config.Load(path, Read("urls.json"), &c); err != nil {
+		return c, err
+	}
+	return c, c.WorkloadToken.Validate(c.TLS.Mode)
 }
 
 // LoadProber reads the prober's configuration file and validates it against

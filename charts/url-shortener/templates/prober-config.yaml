@@ -50,6 +50,11 @@ data:
           serviceAccount: {{ include "url-shortener.componentServiceAccountName" (dict "root" $ "component" .) }}
         {{- end }}
     {{- end }}
+    {{- if include "url-shortener.proberTokenAudience" . }}
+    {{- /* The token is projected by prober.yaml, and read afresh per request. */}}
+    workloadToken:
+      tokenFile: /var/run/workload-token/token
+    {{- end }}
     {{- /*
     The Services are {release}-urls and {release}-redirect, the exact names
     templates/components.yaml renders. The PORT and SCHEME follow the mode each

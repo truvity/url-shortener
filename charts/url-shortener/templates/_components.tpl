@@ -248,6 +248,8 @@ the password is a mounted file the client re-reads.
 {{- if eq $name "redirect" -}}
 {{- $tls := include "url-shortener.servingTLS" (dict "root" $root "component" "redirect" "peers" ($v.tls.peers.redirect | default list)) | fromJson -}}
 {{- if $tls -}}{{- $_ := set $cfg "tls" $tls -}}{{- end -}}
+{{- $wt := include "url-shortener.workloadToken" (dict "root" $root "component" "redirect") | fromJson -}}
+{{- if $wt -}}{{- $_ := set $cfg "workloadToken" $wt -}}{{- end -}}
 {{- $_ := set $cfg "events" (dict
   "nats" (include "url-shortener.natsConfig" (dict "root" $root "identity" true) | fromJson)
   "redirectSubject" (include "url-shortener.redirectSubject" $root)
@@ -283,6 +285,9 @@ checkWebAccountForLimits): the grant is the account, not the component. */ -}}
 {{- include "url-shortener.checkWebAccountForLimits" $root -}}
 {{- $_ := set $cfg "limits" (dict "peers" (list (dict "namespace" $root.Release.Namespace "serviceAccount" (include "url-shortener.componentServiceAccountName" (dict "root" $root "component" "web"))))) -}}
 {{- end -}}
+{{- /* Workload tokens on the peer listener: no key at all while the mode is off. */ -}}
+{{- $wt := include "url-shortener.workloadToken" (dict "root" $root "component" "urls") | fromJson -}}
+{{- if $wt -}}{{- $_ := set $cfg "workloadToken" $wt -}}{{- end -}}
 {{- /* Admission of link creation (truvity/quota). Rendered ONLY when the mode is admin or on: an off release has no `quota` key at all, which is what the binary reads as off. The values schema refuses any other mode. */ -}}
 {{- with $v.quota -}}
 {{- if and .mode (ne .mode "off") -}}

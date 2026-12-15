@@ -42,6 +42,7 @@ import (
 	"github.com/truvity/url-shortener/internal/gen/urlshortener/v1/urlshortenerv1connect"
 	"github.com/truvity/url-shortener/internal/peerauth"
 	"github.com/truvity/url-shortener/internal/runtime"
+	"github.com/truvity/url-shortener/internal/workloadtoken"
 )
 
 const component = "urls"
@@ -196,6 +197,14 @@ func run() error {
 		return fmt.Errorf("transport identity: %w", err)
 	}
 
+	// Workload tokens: nil unless `workloadToken.mode` is dual or token, and
+	// then the process does not start without a verifier and an issuer it can
+	// reach (see workloadtoken.Setup).
+	guard, err := workloadtoken.Setup(ctx, log, cfg.WorkloadToken, identity, "urls")
+	if err != nil {
+		return err
+	}
+
 	// ONE handler, serving Connect, gRPC and gRPC-Web. That is the whole
 	// reason for choosing this shape over a bare gRPC server: a browser and
 	// a Go client and a curl all reach the same methods, and a unary call is
@@ -221,9 +230,13 @@ func run() error {
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
 
+	// The guard answers only what arrived over TLS, so the cleartext listener
+	// of `permissive` is as it was. A nil guard returns the mux itself.
+	root := guard.Middleware(mux)
+
 	api := &http.Server{
 		Addr:              cfg.Listen.Address,
-		Handler:           mux,
+		Handler:           root,
 		Protocols:         protocols,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -231,7 +244,7 @@ func run() error {
 	// so nothing downstream has to be told a new port. Cleartext HTTP/2 goes
 	// away with it: over TLS, HTTP/2 is negotiated by ALPN instead.
 	if identity.Mode() == transport.Strict {
-		api.TLSConfig = identity.Server()
+		api.TLSConfig = guard.ServerTLS(identity.Server())
 		api.Protocols = nil
 	}
 
@@ -251,8 +264,8 @@ func run() error {
 	if identity.Mode() == transport.Permissive {
 		authenticated := &http.Server{
 			Addr:              cfg.TLS.Address,
-			Handler:           mux,
-			TLSConfig:         identity.Server(),
+			Handler:           root,
+			TLSConfig:         guard.ServerTLS(identity.Server()),
 			ReadHeaderTimeout: 10 * time.Second,
 		}
 		group.Go(func() error {

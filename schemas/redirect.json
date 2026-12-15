@@ -21,6 +21,106 @@
     "tls": {
       "$ref": "https://github.com/truvity/policy/schemas/fragments/tls.json"
     },
+    "workloadToken": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Lets a caller of the PEER (authenticated) listener prove who it is with a cloud-issued JWT, such as a projected ServiceAccount token, sent in the `Workload-Token` header. The token carries ONE audience (this service's own) and a subject `system:serviceaccount:<namespace>:<account>`. `off` (the default) keeps today's behaviour. `dual` admits a request whose client certificate passed the `tls.peers` check OR that carries a valid token from an allowed caller. `token` admits only a valid token from an allowed caller. The public listener is never affected. Needs `tls.mode` permissive or strict, and, once the mode is not off, an audience, an own subject, at least one issuer and at least one caller.",
+      "properties": {
+        "mode": {
+          "enum": [
+            "off",
+            "dual",
+            "token"
+          ],
+          "default": "off",
+          "description": "`off`: nothing is read. `dual`: certificate OR token. `token`: token only."
+        },
+        "audience": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The one audience a token must carry: this service's own."
+        },
+        "ownSubject": {
+          "type": "string",
+          "pattern": "^system:serviceaccount:[^:*?]+:[^:*?]+$",
+          "description": "The subject of this component's own ServiceAccount, which the chart derives. A caller equal to it is refused at start-up."
+        },
+        "issuers": {
+          "type": "array",
+          "description": "The token issuers trusted.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "issuer"
+            ],
+            "properties": {
+              "issuer": {
+                "type": "string",
+                "pattern": "^https://[^/?#\\s]",
+                "description": "The `iss` claim: a plain https URL, matched exactly."
+              },
+              "jwksURL": {
+                "type": "string",
+                "pattern": "^https://[^/?#\\s]",
+                "description": "Where the issuer's keys are. Empty means the verifier discovers it from the issuer's metadata."
+              },
+              "algorithms": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "RS256",
+                    "ES256",
+                    "ES384"
+                  ]
+                },
+                "description": "The signature algorithms accepted from this issuer. Empty means RS256."
+              },
+              "maxLifetimeSeconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 86400,
+                "default": 300,
+                "description": "The cap on exp - iat. 300 by default; 600 is recommended for a cluster issuer."
+              },
+              "types": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "absent",
+                    "JWT",
+                    "at+jwt"
+                  ]
+                },
+                "description": "The `typ` headers accepted from this issuer. Empty means `absent`: a cluster issuer's ServiceAccount tokens carry none."
+              }
+            }
+          }
+        },
+        "callers": {
+          "type": "array",
+          "description": "The admitted callers, as (issuer, subject) pairs, each exact: no wildcards. The issuer must be one of `issuers`. A component's own account and a namespace's `default` account are refused at start-up.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "issuer",
+              "subject"
+            ],
+            "properties": {
+              "issuer": {
+                "type": "string",
+                "minLength": 1
+              },
+              "subject": {
+                "type": "string",
+                "pattern": "^system:serviceaccount:[^:*?]+:[^:*?]+$"
+              }
+            }
+          }
+        }
+      }
+    },
     "events": {
       "type": "object",
       "additionalProperties": false,

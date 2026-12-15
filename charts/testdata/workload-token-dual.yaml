@@ -1,0 +1,47 @@
+# The peer listeners (urls, strict; redirect, permissive) accept a workload
+# token beside the certificate (`workloadToken.mode: dual`), from two callers
+# of one cluster issuer, and the prober sends its own projected token.
+#
+# The release is `example` in namespace `default` under `helm template`, so the
+# component accounts the chart refuses as callers are
+# system:serviceaccount:default:example-urls and ...-redirect.
+database:
+  host: pg
+  clusterDomain: cluster.example
+  tls:
+    rootCA:
+      configMapName: pg-ca
+  migration:
+    passwordSecret: owner
+  app:
+    passwordSecret: app
+events:
+  url: nats://nats:4222
+archive:
+  bucket:
+    name: archive
+serviceAccount:
+  app:
+    name: archiver
+tls:
+  mode: permissive
+  components:
+    urls:
+      mode: strict
+  trustDomain: example.invalid
+workloadToken:
+  mode: dual
+  audience: url-shortener-peer
+  issuers:
+    - issuer: https://oidc.example.com/id/EXAMPLE
+      algorithms: [RS256]
+      maxLifetimeSeconds: 600
+  callers:
+    - issuer: https://oidc.example.com/id/EXAMPLE
+      subject: system:serviceaccount:shop:shop-web
+    - issuer: https://oidc.example.com/id/EXAMPLE
+      subject: system:serviceaccount:jobs:nightly-report
+prober:
+  enabled: true
+  workloadToken:
+    audience: url-shortener-peer

@@ -44,6 +44,7 @@ import (
 	"github.com/truvity/url-shortener/internal/config"
 	"github.com/truvity/url-shortener/internal/gen/urlshortener/v1/urlshortenerv1connect"
 	"github.com/truvity/url-shortener/internal/runtime"
+	"github.com/truvity/url-shortener/internal/workloadtoken"
 )
 
 func main() {
@@ -156,6 +157,14 @@ func run() error {
 		httpTransport := &http.Transport{TLSClientConfig: identity.Client()}
 		urlsHTTPClient.Transport = httpTransport
 		redirectClient.Transport = httpTransport
+	}
+	// A workload token beside the certificate, when the chart projected one:
+	// the peer listener accepts either while its `workloadToken.mode` is
+	// `dual`, and only the token when it is `token`. Read from the file for
+	// EVERY request (it rotates), and sent only to an https address.
+	if file := cfg.WorkloadToken.TokenFile; file != "" {
+		urlsHTTPClient.Transport = workloadtoken.Transport(urlsHTTPClient.Transport, file)
+		redirectClient.Transport = workloadtoken.Transport(redirectClient.Transport, file)
 	}
 
 	urlsClient := urlshortenerv1connect.NewUrlsServiceClient(urlsHTTPClient, cfg.Urls.Address)
