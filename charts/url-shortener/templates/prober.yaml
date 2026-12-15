@@ -86,6 +86,9 @@ spec:
               mountPath: {{ .Values.tls.mountPath }}
               readOnly: true
             {{- end }}
+            {{- with include "url-shortener.proberTokenMount" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
           resources: {{- toYaml .Values.prober.resources | nindent 12 }}
       volumes:
         - name: config
@@ -96,6 +99,9 @@ spec:
           csi:
             driver: {{ .Values.tls.csiDriver }}
             readOnly: true
+        {{- end }}
+        {{- with include "url-shortener.proberTokenVolume" . }}
+        {{- . | nindent 8 }}
         {{- end }}
 {{- end }}
 {{- end }}

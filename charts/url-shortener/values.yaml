@@ -489,6 +489,59 @@ tls:
     # naming a certificate rather than a list nobody filled in.
     urls: []
 
+# A caller of the PEER listener (the authenticated one: `tls.port` under
+# `permissive`, the ordinary port under `strict`) may prove who it is with a
+# cloud-issued workload token instead of, or beside, its certificate: a JWT in
+# the `Workload-Token` header, such as an EKS projected ServiceAccount token.
+# The token carries ONE audience (this service's own) and a subject
+# `system:serviceaccount:<namespace>:<account>`. `urls` and `redirect` check it
+# in-process; there is no sidecar. The public listener is not affected.
+#
+#   off   (the default) nothing is read; the listener is as it was.
+#   dual  a request is admitted when its certificate passed `tls.peers` OR it
+#         carries a valid token from an allowed caller. A certificate that is
+#         presented is still judged at the handshake, as ever.
+#   token a request is admitted only with a valid token from an allowed caller.
+#         `urls` still refuses LimitsService to a caller with no certificate,
+#         so the front end (which presents one) must send the token as well.
+#
+# With the mode off nothing below is rendered, and the release is byte for
+# byte what it was. A mode that is not off needs `tls.mode` permissive or
+# strict for the component, an audience, at least one issuer and at least one
+# caller; the render is refused otherwise, and so is the process.
+#
+# A caller from another namespace also needs the network to let it in:
+# `networkPolicy.urls.extraFrom` for `urls` (this chart renders no policy for
+# `redirect`). This chart renders no egress policy, so nothing here restricts
+# the pods from reaching an issuer's discovery and key hosts; where the
+# platform does restrict egress, a rule by port 443 is needed (a
+# NetworkPolicy cannot match a host name) for the pods that serve the peer
+# listener, whenever the mode is not off.
+workloadToken:
+  mode: "off"
+  # The one audience a token must carry: this service's own. The same value
+  # is the audience of the token a caller's pod projects.
+  audience: ""
+  # The issuers trusted, each by its `iss` (a plain https URL, matched exactly).
+  #
+  #   - issuer: https://oidc.example.com/id/EXAMPLE
+  #     jwksURL: ""              # empty: found by the issuer's discovery document
+  #     algorithms: [RS256]      # RS256, ES256 or ES384; empty means RS256
+  #     maxLifetimeSeconds: 600  # cap on exp - iat; 300 by default. 600 is
+  #                              # recommended for a cluster issuer, whose
+  #                              # projected tokens are asked for 600 s.
+  #     types: []                # typ headers; empty means absent, which is
+  #                              # what a ServiceAccount token carries
+  issuers: []
+  # The callers admitted, EXACTLY, as (issuer, subject) pairs: a cluster's
+  # subject names no cluster, so the issuer is half of the identity. No
+  # wildcards. The issuer must be one of `issuers`. A component's own
+  # ServiceAccount and a namespace's `default` account are refused.
+  #
+  #   - issuer: https://oidc.example.com/id/EXAMPLE
+  #     subject: system:serviceaccount:some-namespace:some-account
+  callers: []
+
 # The front end's own settings, rendered into its configuration file.
 web:
   # The Content-Security-Policy the front end sends. REPORT-ONLY by default: a
@@ -794,6 +847,16 @@ prober:
   serviceAccount:
     create: true
     name: ""
+  # A workload token for the calls to the peer listener. When `audience` is
+  # set (the same value as `workloadToken.audience` of the release it calls),
+  # the pod gets a projected ServiceAccount token (600 s, that audience) under
+  # `/var/run/workload-token/token`, re-read for every request and sent as
+  # `Workload-Token` on its https calls. Its certificate is presented as ever,
+  # so it works in `dual`. Needs the transport on, since the token is only ever
+  # sent over TLS, and the prober's own account is the caller to list:
+  # `system:serviceaccount:<namespace>:<release>-prober` unless named above.
+  workloadToken:
+    audience: ""
 
 # Product alerts, as a VMRule (operator.victoriametrics.com). Off by default.
 #

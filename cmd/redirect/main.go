@@ -35,6 +35,7 @@ import (
 	"github.com/truvity/url-shortener/internal/events"
 	"github.com/truvity/url-shortener/internal/middleware"
 	"github.com/truvity/url-shortener/internal/runtime"
+	"github.com/truvity/url-shortener/internal/workloadtoken"
 )
 
 func main() {
@@ -144,6 +145,14 @@ func run() error {
 		return fmt.Errorf("transport identity: %w", err)
 	}
 
+	// Workload tokens: nil unless `workloadToken.mode` is dual or token, and
+	// then the process does not start without a verifier and an issuer it can
+	// reach (see workloadtoken.Setup).
+	guard, err := workloadtoken.Setup(ctx, log, cfg.WorkloadToken, identity, "redirect")
+	if err != nil {
+		return err
+	}
+
 	nc, err := connect(cfg.Events.NATS, identity)
 	if err != nil {
 		return err
@@ -180,6 +189,11 @@ func run() error {
 	app.Use(api.Tracing())
 	// The request duration histogram, by route template and status.
 	app.Use(api.RequestMetrics("redirect"))
+	// Only what arrived over TLS is the guard's; the cleartext listener is as
+	// it was. With the mode off there is no guard and nothing is added.
+	if guard != nil {
+		app.Use(guard.Fiber())
+	}
 	humaAPI := humafiber.New(app, huma.DefaultConfig("URL Shortener", version))
 	redirect.RegisterHumaRoutes(ctx, log, humaAPI, manager, requestLog)
 	app.Get(api.PathVersion, api.NewVersionHandler("redirect", &api.Version{Version: version, Commit: commit}))
@@ -210,7 +224,7 @@ func run() error {
 				slog.String("address", cfg.TLS.Address),
 				slog.String("transport", "authenticated"))
 
-			if err := app.Listen(cfg.TLS.Address, runtime.ListenTLS(identity)); err != nil {
+			if err := app.Listen(cfg.TLS.Address, runtime.ListenTLSWith(guard.ServerTLS(identity.Server()))); err != nil {
 				return fmt.Errorf("serve authenticated: %w", err)
 			}
 
@@ -221,7 +235,7 @@ func run() error {
 	group.Go(func() error {
 		plain := fiber.ListenConfig{DisableStartupMessage: true}
 		if identity.Mode() == transport.Strict {
-			plain = runtime.ListenTLS(identity)
+			plain = runtime.ListenTLSWith(guard.ServerTLS(identity.Server()))
 		}
 
 		log.InfoContext(ctx, "listening",

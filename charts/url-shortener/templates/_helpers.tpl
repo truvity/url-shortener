@@ -811,6 +811,111 @@ every component's, so an allow-list can name it alone.
 {{- printf "%s-prober" (include "url-shortener.name" .) -}}
 {{- end -}}
 
+{{/*
+The audience the PROBER's workload token is projected for, or nothing: the
+prober sends a token only when `prober.workloadToken.audience` names one. The
+token is only ever sent over TLS, so naming an audience with the transport off
+is refused rather than rendered as a volume nothing uses.
+*/}}
+{{- define "url-shortener.proberTokenAudience" -}}
+{{- $aud := (.Values.prober.workloadToken | default dict).audience -}}
+{{- if and .Values.prober.enabled $aud -}}
+{{- if not (include "url-shortener.tlsOn" .) -}}
+{{- fail "prober.workloadToken.audience needs tls.mode permissive or strict: the token is sent over TLS only, so with the transport off there is nothing for it to reach" -}}
+{{- end -}}
+{{- $aud -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The projected token volume and its mount of the prober, as YAML lists, empty
+without an audience. 600 s, the shortest the kubelet will project is 10
+minutes, and the receiver caps a token's lifetime at what its issuer entry
+says (`workloadToken.issuers[].maxLifetimeSeconds`: 600 for a cluster issuer).
+*/}}
+{{- define "url-shortener.proberTokenVolume" -}}
+{{- with include "url-shortener.proberTokenAudience" . -}}
+- name: workload-token
+  projected:
+    sources:
+      - serviceAccountToken:
+          audience: {{ . | quote }}
+          expirationSeconds: 600
+          path: token
+{{- end }}
+{{- end -}}
+
+{{- define "url-shortener.proberTokenMount" -}}
+{{- if include "url-shortener.proberTokenAudience" . -}}
+- name: workload-token
+  mountPath: /var/run/workload-token
+  readOnly: true
+{{- end }}
+{{- end -}}
+
+{{/*
+The `workloadToken` block of one serving component's configuration (`urls` or
+`redirect`), as JSON; `null` while the mode is off, which renders NO key at
+all, so a release that never set it is byte for byte what it was.
+
+Refused here, so a bad value is a render error and not a crash loop:
+a mode that is not off without an audience, an issuer or a caller; a caller
+whose issuer is not listed; a caller that is the ServiceAccount of `urls` or
+`redirect` (a component must not admit itself) or any namespace's `default`
+account; and a release whose components both run with the transport off, which
+leaves no peer listener to guard. A component whose own transport is off gets
+no block (it has no peer listener), and the other still does.
+
+Takes (dict "root" $ "component" <n>).
+*/}}
+{{- define "url-shortener.workloadToken" -}}
+{{- $root := .root -}}
+{{- $w := $root.Values.workloadToken | default dict -}}
+{{- $mode := $w.mode | default "off" -}}
+{{- if ne $mode "off" -}}
+{{- $urlsMode := include "url-shortener.tlsMode" (dict "root" $root "component" "urls") -}}
+{{- $redirectMode := include "url-shortener.tlsMode" (dict "root" $root "component" "redirect") -}}
+{{- if and (eq $urlsMode "off") (eq $redirectMode "off") -}}
+{{- fail (printf "workloadToken.mode %s needs tls.mode permissive or strict for urls or redirect: with the transport off there is no peer listener to guard" $mode) -}}
+{{- end -}}
+{{- if not $w.audience -}}{{- fail "workloadToken.audience is required once workloadToken.mode is not off" -}}{{- end -}}
+{{- if not $w.issuers -}}{{- fail "workloadToken.issuers needs at least one issuer once workloadToken.mode is not off" -}}{{- end -}}
+{{- if not $w.callers -}}{{- fail "workloadToken.callers needs at least one caller once workloadToken.mode is not off: an empty list admits no one" -}}{{- end -}}
+{{- $own := dict -}}
+{{- range (list "urls" "redirect") -}}
+{{- $_ := set $own (printf "system:serviceaccount:%s:%s" $root.Release.Namespace (include "url-shortener.componentServiceAccountName" (dict "root" $root "component" .))) . -}}
+{{- end -}}
+{{- $names := dict -}}
+{{- $issuers := list -}}
+{{- range $w.issuers -}}
+{{- $_ := set $names .issuer true -}}
+{{- $i := dict "issuer" .issuer -}}
+{{- with .jwksURL -}}{{- $_ := set $i "jwksURL" . -}}{{- end -}}
+{{- with .algorithms -}}{{- $_ := set $i "algorithms" . -}}{{- end -}}
+{{- with .maxLifetimeSeconds -}}{{- $_ := set $i "maxLifetimeSeconds" . -}}{{- end -}}
+{{- with .types -}}{{- $_ := set $i "types" . -}}{{- end -}}
+{{- $issuers = append $issuers $i -}}
+{{- end -}}
+{{- range $w.callers -}}
+{{- if not (hasKey $names .issuer) -}}{{- fail (printf "workloadToken.callers: the issuer %q of %q is not one of workloadToken.issuers" .issuer .subject) -}}{{- end -}}
+{{- if hasKey $own .subject -}}{{- fail (printf "workloadToken.callers: %q is the ServiceAccount of this release's %s: a component must not admit itself" .subject (get $own .subject)) -}}{{- end -}}
+{{- if hasSuffix ":default" .subject -}}{{- fail (printf "workloadToken.callers: %q is a namespace's default ServiceAccount, which every pod without an account of its own runs as" .subject) -}}{{- end -}}
+{{- end -}}
+{{- if ne (include "url-shortener.tlsMode" (dict "root" $root "component" .component)) "off" -}}
+{{- toJson (dict
+  "mode" $mode
+  "audience" $w.audience
+  "ownSubject" (printf "system:serviceaccount:%s:%s" $root.Release.Namespace (include "url-shortener.componentServiceAccountName" (dict "root" $root "component" .component)))
+  "issuers" $issuers
+  "callers" $w.callers) -}}
+{{- else -}}
+null
+{{- end -}}
+{{- else -}}
+null
+{{- end -}}
+{{- end -}}
+
 {{- define "url-shortener.proberServiceAccountName" -}}
 {{- .Values.prober.serviceAccount.name | default (include "url-shortener.proberName" .) -}}
 {{- end -}}

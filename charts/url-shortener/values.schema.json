@@ -1078,6 +1078,96 @@
         }
       }
     },
+    "workloadToken": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A caller of the peer listener may prove who it is with a cloud-issued JWT (such as a projected ServiceAccount token) in the `Workload-Token` header instead of, or beside, its certificate. `off` (the default) renders nothing and keeps the release as it was; `dual` admits a certificate that passed `tls.peers` OR a valid token from an allowed caller; `token` admits only a valid token from an allowed caller. A mode that is not off needs the transport on for the component, an audience, at least one issuer and at least one caller. The public listener is never affected.",
+      "properties": {
+        "mode": {
+          "enum": [
+            "off",
+            "dual",
+            "token"
+          ]
+        },
+        "audience": {
+          "type": "string",
+          "description": "The one audience a token must carry: this service's own."
+        },
+        "issuers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "issuer"
+            ],
+            "properties": {
+              "issuer": {
+                "type": "string",
+                "pattern": "^https://[^/?#\\s]",
+                "description": "The `iss` claim: a plain https URL, matched exactly."
+              },
+              "jwksURL": {
+                "type": "string",
+                "pattern": "^(https://[^/?#\\s].*)?$",
+                "description": "Where the issuer's keys are. Empty: found by the issuer's discovery document."
+              },
+              "algorithms": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "RS256",
+                    "ES256",
+                    "ES384"
+                  ]
+                },
+                "description": "Empty means RS256."
+              },
+              "maxLifetimeSeconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 86400,
+                "description": "The cap on exp - iat; 300 by default. 600 is recommended for a cluster issuer."
+              },
+              "types": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "absent",
+                    "JWT",
+                    "at+jwt"
+                  ]
+                },
+                "description": "The typ headers accepted. Empty means absent, which is what a ServiceAccount token carries."
+              }
+            }
+          }
+        },
+        "callers": {
+          "type": "array",
+          "description": "Exact (issuer, subject) pairs, no wildcards. The issuer must be one of `issuers`; a component's own account and a namespace's `default` account are refused by the render.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "issuer",
+              "subject"
+            ],
+            "properties": {
+              "issuer": {
+                "type": "string",
+                "minLength": 1
+              },
+              "subject": {
+                "type": "string",
+                "pattern": "^system:serviceaccount:[^:*?]+:[^:*?]+$"
+              }
+            }
+          }
+        }
+      }
+    },
     "podSecurity": {
       "type": "object",
       "additionalProperties": false,
@@ -1355,6 +1445,16 @@
             "seconds": {
               "type": "integer",
               "minimum": 1
+            }
+          }
+        },
+        "workloadToken": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "A workload token for the calls to the peer listener. With an audience set, the pod gets a projected ServiceAccount token (600 s, that audience), re-read for every request and sent as `Workload-Token` on its https calls. Needs the transport on.",
+          "properties": {
+            "audience": {
+              "type": "string"
             }
           }
         },

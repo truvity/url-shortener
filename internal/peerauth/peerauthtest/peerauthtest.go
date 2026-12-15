@@ -10,10 +10,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -113,6 +116,29 @@ func (a *Authority) Server(handler http.Handler) *httptest.Server {
 	return srv
 }
 
+// WriteFiles writes the files the transport package loads (`certFile`,
+// `keyFile`, `caFile`) into dir: the certificate of the given account and this
+// authority's root. It is what lets a test build a real transport.Identity and
+// so exercise the listener's own handshake check.
+func (a *Authority) WriteFiles(dir, namespace, serviceAccount string) (certFile, keyFile, caFile string) {
+	a.t.Helper()
+	pair := a.Identity(namespace, serviceAccount)
+	keyDER, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	write := func(name, kind string, der []byte) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}), 0o600); err != nil {
+			a.t.Fatal(err)
+		}
+		return path
+	}
+	return write("tls.crt", "CERTIFICATE", pair.Certificate[0]),
+		write("tls.key", "PRIVATE KEY", keyDER),
+		write("ca.crt", "CERTIFICATE", a.cert.Raw)
+}
+
 // Client returns an HTTP client that presents cert and trusts this authority.
 func (a *Authority) Client(cert tls.Certificate) *http.Client {
 	tr := &http.Transport{
@@ -122,6 +148,21 @@ func (a *Authority) Client(cert tls.Certificate) *http.Client {
 			Certificates: []tls.Certificate{cert},
 			RootCAs:      a.pool,
 			ServerName:   "localhost",
+		},
+	}
+	a.t.Cleanup(tr.CloseIdleConnections)
+	return &http.Client{Transport: tr}
+}
+
+// ClientWithoutCertificate returns an HTTP client that trusts this authority
+// and presents no client certificate: a caller that has only a token.
+func (a *Authority) ClientWithoutCertificate() *http.Client {
+	tr := &http.Transport{
+		ForceAttemptHTTP2: true,
+		TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS13,
+			RootCAs:    a.pool,
+			ServerName: "localhost",
 		},
 	}
 	a.t.Cleanup(tr.CloseIdleConnections)

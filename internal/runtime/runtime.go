@@ -8,6 +8,8 @@
 package runtime
 
 import (
+	"crypto/tls"
+
 	"github.com/truvity/policy/telemetry"
 	"github.com/truvity/policy/transport"
 
@@ -204,12 +206,19 @@ func Drain(seconds int) time.Duration {
 // default is off, because a service must be installable on a platform that
 // provides no identity at all.
 func ListenTLS(id *transport.Identity) fiber.ListenConfig {
+	return ListenTLSWith(id.Server())
+}
+
+// ListenTLSWith is ListenTLS for a TLS configuration the caller adapted (the
+// workload-token guard makes the client certificate optional at the handshake).
+// A nil configuration means cleartext.
+func ListenTLSWith(tlsConfig *tls.Config) fiber.ListenConfig {
 	cfg := fiber.ListenConfig{DisableStartupMessage: true}
-	if id == nil {
+	if tlsConfig == nil {
 		return cfg
 	}
 
-	cfg.TLSConfig = id.Server()
+	cfg.TLSConfig = tlsConfig
 
 	return cfg
 }
