@@ -41,6 +41,13 @@ subjects under them are the GitHub Release's own list.
   lane's releases by `<slot>-<lane>-db`, finds it. Name budgets are asserted
   for the longest lanes. A lane created under the old name needs a one-time
   manual uninstall of `us-<lane>-atoom-db`.
+- **A lane's route hosts are its lane label under the installs domain.** The
+  shared test namespace admits an HTTPRoute only when each host is exactly
+  the lane (`emp-<slug>` or `ci-<run id>`) one label under the installs
+  domain, so the lane's host is now `<lane>.<installs domain>` (was
+  `us-<lane>.<installs domain>`, which the namespace refused). The route, the
+  readiness wait and `E2E_URL` all use it; the lane's one host serves every
+  rule, told apart by path. With `E2E_OWN_CLUSTER=1` the host is unchanged.
 
 ### Dependencies
 

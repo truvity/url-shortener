@@ -350,7 +350,10 @@ func (c Config) DBSet() []string {
 	}
 }
 
-// Host is the release's public host: one label under the installs domain.
+// Host is the release's public host: one label under the installs domain (the
+// lane's own label on the shared test Cluster, see HostLabelOf). It is the only
+// place a host is built: the install's route, the readiness wait, E2E_URL for the
+// test process and the lane report all read it.
 func (c Config) Host() string { return c.Names.HostLabel + "." + c.InstallsDomain }
 
 // BaseURL is the release's public base URL.
