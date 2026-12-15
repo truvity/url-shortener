@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -454,17 +455,23 @@ func StaleReleases(listed []Listed, current string, maxAge time.Duration, now ti
 // come up. Best effort and read only: it runs on the way out of a failure
 // that matters more.
 func Diagnose(ctx context.Context, c Config) {
-	section := func(title string, args ...string) {
+	// logs is what the pod log sections printed, kept for the identity
+	// section to read credential errors from.
+	var logs bytes.Buffer
+
+	run := func(also io.Writer, title string, args ...string) {
 		fmt.Fprintf(os.Stderr, "\n==== %s ====\n", title)
 
 		cmd := kubectl(ctx, append([]string{"-n", c.Namespace}, args...)...)
-		cmd.Stdout = os.Stderr
+		cmd.Stdout = io.MultiWriter(os.Stderr, also)
 		cmd.Stderr = os.Stderr
 
 		if err := cmd.Run(); err != nil {
 			fmt.Fprintf(os.Stderr, "(%v)\n", err)
 		}
 	}
+	section := func(title string, args ...string) { run(io.Discard, title, args...) }
+	captured := func(title string, args ...string) { run(&logs, title, args...) }
 
 	sel := c.Names.Selector()
 
@@ -480,9 +487,13 @@ func Diagnose(ctx context.Context, c Config) {
 	section("migrate logs", "logs", "-l", "app.kubernetes.io/instance="+c.Release+",app.kubernetes.io/component=migrate", "--all-containers", "--tail=200", "--prefix")
 	// What a pod that is not ready said, and what the one that crashed said
 	// before it was restarted: the first thing anybody asks of a failed run.
-	section("pod logs", "logs", "-l", "app.kubernetes.io/instance="+c.Release, "--all-containers", "--tail=60", "--prefix", "--ignore-errors")
-	section("previous pod logs", "logs", "-l", "app.kubernetes.io/instance="+c.Release, "--all-containers", "--previous", "--tail=60", "--prefix", "--ignore-errors")
+	captured("pod logs", "logs", "-l", "app.kubernetes.io/instance="+c.Release, "--all-containers", "--tail=60", "--prefix", "--ignore-errors")
+	captured("previous pod logs", "logs", "-l", "app.kubernetes.io/instance="+c.Release, "--all-containers", "--previous", "--tail=60", "--prefix", "--ignore-errors")
 	section("describe", "describe", "pods", "-l", "app.kubernetes.io/instance="+c.Release)
+	// Why a pod could not get cloud credentials is in the ServiceAccount, the
+	// Pod Identity association and its role, none of which the sections above
+	// print.
+	identityReport(ctx, os.Stderr, c, logs.String())
 }
 
 // Env is what the test process reads: the lane's public base URL, and the
