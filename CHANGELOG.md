@@ -4,6 +4,48 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## v1.64.0
+
+### Changed
+
+- **Integration lanes run on the shared test cluster.** The platform gives
+  the product one namespace for its integration lanes and one database
+  Cluster in it, `test-pg`. A lane no longer brings a Cluster of its own: its
+  namespace defaults to the shared one for CI and for people alike
+  (`E2E_NAMESPACE` still overrides), its infra release renders no Cluster,
+  and its two database releases (`us-<lane>-db` and
+  `url-shortener-atom-<lane>-db`) fill `test-pg` with certificate
+  authentication from the ClusterIssuer `cnpg-<namespace>-test-pg` and the
+  server CA Secret `test-pg-server-ca`. Uninstall order: application, infra,
+  then every database release last. The lane's Cluster is never hibernated,
+  woken or waited for on the shared Cluster.
+- **A lane the shared test cluster would deny is refused early.** The shared
+  Cluster admits a lane's database roles only by the lane grammar:
+  `emp-<slug>` (a slug of 2 to 12 lower-case letters and digits, starting
+  with a letter) or `ci-<run id>` (1 to 12 digits). The suite now checks the
+  final lane name, whether it comes from a person's token, a run id or an
+  `E2E_LANE` override, and fails naming the grammar, instead of installing
+  and having the client certificates denied late.
+- **The old shape stays behind `E2E_OWN_CLUSTER=1` for one release** (a
+  laptop, kind): the lane's own Cluster, the old CI and per-person
+  namespaces, the old uninstall order and the wider lane shapes. Names are
+  checked against the shared budget by default and against the narrower
+  own-Cluster one with the switch on.
+
+### Fixed
+
+- **The lane's counters database follows the lane grammar.** The counters'
+  database release is now `url-shortener-atom-<lane>-db` (was
+  `us-<lane>-atoom-db`), with the slot component, database and Secrets
+  derived from the same token, so the lane-cleanup tool, which groups a
+  lane's releases by `<slot>-<lane>-db`, finds it. Name budgets are asserted
+  for the longest lanes. A lane created under the old name needs a one-time
+  manual uninstall of `us-<lane>-atoom-db`.
+
+### Dependencies
+
+- Lock file maintenance and devbox package updates.
+
 ## v1.63.0
 
 ### Added
