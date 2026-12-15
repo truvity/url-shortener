@@ -285,6 +285,32 @@ application's; each drops its database and roles, reclaim `delete`), gemaal's
 rule for a lane. With `E2E_OWN_CLUSTER=1` the infrastructure release renders the
 Cluster, so it goes after the databases, while the Cluster still stands.
 
+### Reading a failed run
+
+When the install fails, `e2ectl` prints what the Kubernetes API knows about the
+lane to standard error: pods, jobs, events, the pods' logs (and the previous
+containers' logs) and `describe`. It ends with a `cloud identity` section, for
+a pod that could not get cloud credentials, which is a failure that looks like
+the application's and is not:
+
+* the ServiceAccounts the lane's pods run as (from the pods' specs, once each)
+  and whether each exists in the namespace;
+* the ACK `Role`, `Policy` and `PodIdentityAssociation` resources of the lane
+  with `ACK.ResourceSynced` and the message of an `ACK.Terminal` or
+  `ACK.Recoverable` condition; in tier=test the infra chart renders none, and
+  the line says the pods use the standing ServiceAccount;
+* the target role of the Pod Identity association that binds each of those
+  ServiceAccounts in this namespace, read across namespaces; a refused or empty
+  read is `not readable (<reason>)` and the section goes on;
+* one line per container whose last state or collected logs hold a credential
+  error (`CredentialRetrievalError`, `AccessDeniedException`,
+  `NoCredentialProviders`, `failed to refresh cached credentials`): `pod/<pod>/<container>`
+  and the first such line.
+
+The section only reads, with a short timeout per call, and never changes the
+outcome of the run. Every twelve-digit number in it, an account id in an ARN
+included, is printed as `<account>`.
+
 ### The shared test Cluster
 
 The platform fixes four things for it, and they are constants in one file
