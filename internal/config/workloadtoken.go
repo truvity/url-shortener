@@ -197,7 +197,7 @@ func (w WorkloadToken) Validate(tlsMode transport.Mode) error {
 			}
 		}
 		if i.MaxLifetimeSeconds < 0 || i.MaxLifetimeSeconds > MaxLifetimeSecondsLimit {
-			errs = append(errs, fmt.Errorf("workloadToken.issuers[%d].maxLifetimeSeconds %d is outside 1..%d", n, i.MaxLifetimeSeconds, MaxLifetimeSecondsLimit))
+			errs = append(errs, fmt.Errorf("workloadToken.issuers[%d].maxLifetimeSeconds %d is not 0 (the default, %d) or 1..%d", n, i.MaxLifetimeSeconds, DefaultMaxLifetimeSeconds, MaxLifetimeSecondsLimit))
 		}
 	}
 	if w.OwnSubject == "" {

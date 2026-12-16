@@ -100,7 +100,12 @@ func newRig(t *testing.T, cfg config.WorkloadToken) *rig {
 // serveNetHTTP is how cmd/urls serves: a net/http server with the guard's
 // middleware and the guard's TLS configuration.
 func serveNetHTTP(t *testing.T, g *workloadtoken.Guard, tlsConfig *tls.Config) string {
-	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("served")) })
+	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c, ok := workloadtoken.CallerFrom(r.Context()); ok {
+			w.Header().Set(callerHeader, c.Issuer+" "+c.Subject)
+		}
+		_, _ = w.Write([]byte("served"))
+	})
 	srv := httptest.NewUnstartedServer(g.Middleware(h))
 	srv.TLS = tlsConfig
 	srv.StartTLS()
@@ -113,7 +118,12 @@ func serveNetHTTP(t *testing.T, g *workloadtoken.Guard, tlsConfig *tls.Config) s
 func serveFiber(t *testing.T, g *workloadtoken.Guard, tlsConfig *tls.Config) string {
 	app := fiber.New()
 	app.Use(g.Fiber())
-	app.Get("/x", func(c fiber.Ctx) error { return c.SendString("served") })
+	app.Get("/x", func(c fiber.Ctx) error {
+		if who, ok := workloadtoken.CallerFrom(c.Context()); ok {
+			c.Set(callerHeader, who.Issuer+" "+who.Subject)
+		}
+		return c.SendString("served")
+	})
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", tlsConfig)
 	if err != nil {
 		t.Fatal(err)
@@ -160,19 +170,32 @@ func (r *rig) token(c workloadtokentest.Claims) string { return r.issuer.Token(r
 // get calls the listener with a client (nil: no certificate) and a token ("": none).
 func (r *rig) get(client *http.Client, token string) (int, error) {
 	r.t.Helper()
+	got, _, err := r.getCaller(client, token)
+	return got, err
+}
+
+// callerHeader is how the test handlers say who the guard told them the caller
+// was: "<issuer> <subject>", absent when it told them none.
+const callerHeader = "X-Test-Caller"
+
+// getCaller is get, and the caller the handler behind the guard saw.
+func (r *rig) getCaller(client *http.Client, tokens ...string) (int, string, error) {
+	r.t.Helper()
 	if client == nil {
 		client = r.auth.ClientWithoutCertificate()
 	}
 	req, _ := http.NewRequest(http.MethodGet, r.url+"/x", nil)
-	if token != "" {
-		req.Header.Set(workloadtoken.Header, token)
+	for _, token := range tokens {
+		if token != "" {
+			req.Header.Add(workloadtoken.Header, token)
+		}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	return resp.StatusCode, nil
+	return resp.StatusCode, resp.Header.Get(callerHeader), nil
 }
 
 func (r *rig) webCert() *http.Client   { return r.auth.Client(r.auth.Identity(ns, "shop-web")) }
@@ -322,7 +345,7 @@ func TestWhatARefusedTokenLooksLike(t *testing.T) {
 			}
 			logged := r.log.String()
 			for _, want := range []string{"reason=audience", "reason=caller", "reason=expired", "reason=lifetime", "reason=typ", "reason=issuer",
-				"subject=" + other, "issuer=" + issuerURL, "issuer=https://other.example.com"} {
+				"subject=" + other, "issuer=" + issuerURL, "claimed_iss=https://other.example.com", "claimed_sub=" + web} {
 				if !strings.Contains(logged, want) {
 					t.Errorf("the log lacks %q:\n%s", want, logged)
 				}

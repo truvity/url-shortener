@@ -185,15 +185,18 @@ func run() error {
 	})
 
 	app := fiber.New()
+	// The guard comes FIRST: a caller it refuses must not continue a trace
+	// (the tracing below trusts the incoming context) nor add to the request
+	// metrics. Only what arrived over TLS is the guard's; the cleartext
+	// listener is as it was. With the mode off there is no guard and nothing
+	// is added.
+	if guard != nil {
+		app.Use(guard.Fiber())
+	}
 	// A span per request, and the incoming trace continued.
 	app.Use(api.Tracing())
 	// The request duration histogram, by route template and status.
 	app.Use(api.RequestMetrics("redirect"))
-	// Only what arrived over TLS is the guard's; the cleartext listener is as
-	// it was. With the mode off there is no guard and nothing is added.
-	if guard != nil {
-		app.Use(guard.Fiber())
-	}
 	humaAPI := humafiber.New(app, huma.DefaultConfig("URL Shortener", version))
 	redirect.RegisterHumaRoutes(ctx, log, humaAPI, manager, requestLog)
 	app.Get(api.PathVersion, api.NewVersionHandler("redirect", &api.Version{Version: version, Commit: commit}))
