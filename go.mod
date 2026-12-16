@@ -14,8 +14,8 @@ require (
 	github.com/nats-io/nats.go v1.56.0
 	github.com/neilotoole/slogt/v2 v2.0.0
 	github.com/stretchr/testify v1.12.1
-	github.com/truvity/atoom/common v0.17.0
-	github.com/truvity/atoom/socket v0.17.0
+	github.com/truvity/atoom/common v0.18.0
+	github.com/truvity/atoom/socket v0.18.0
 	github.com/truvity/atoom/store v0.17.0
 	github.com/truvity/atoom/store/postgres v0.17.0
 	github.com/truvity/cnpg/v2 v2.46.0

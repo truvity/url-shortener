@@ -1,18 +1,13 @@
-// Package workloadtokentest is the STAND-IN verifier and a token issuer, for
-// tests of the code that uses workload tokens.
+// Package workloadtokentest is a token issuer and its key endpoint, for tests
+// of the code that uses workload tokens.
 //
-// It is not what a release runs: nothing outside tests imports it, and
-// workloadtoken.NewVerifier does not return it. It checks a token the way the
-// production verifier is specified to (algorithm, signature against a static
-// key set, one audience, time bounds, lifetime cap) with the standard
-// library alone, for ES256, ES384 and RS256.
-//
-// TODO(atoom v0.18.0): delete the verifier half when atoom's socket/jwks is
-// wired in; keep the issuer half (Issuer.Token) to mint tokens for its tests.
+// An [Issuer] has a key of its own and mints tokens; [Keys] serves its public
+// key as a JSON Web Key Set over TLS on the loopback, which is what the real
+// verifier (atoom's socket/jwks, built by workloadtoken.NewVerifierWith) fetches.
+// There is no verifier here: a test builds the production one.
 package workloadtokentest
 
 import (
-	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -22,21 +17,21 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
+	"encoding/pem"
 	"math/big"
 	"net/http"
-	"slices"
-	"strings"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/truvity/url-shortener/internal/config"
-	"github.com/truvity/url-shortener/internal/workloadtoken"
+	"github.com/truvity/atoom/socket/jwks"
 )
 
-// Skew is the clock skew the stand-in tolerates: jwks.DefaultSkew.
-const Skew = 60 * time.Second
+// DefaultKid is the `kid` an issuer's keys and tokens carry.
+const DefaultKid = "k1"
 
 // Issuer is a token issuer with a key of its own.
 type Issuer struct {
@@ -44,6 +39,8 @@ type Issuer struct {
 	URL string
 	// Alg is the algorithm it signs with: ES256, ES384 or RS256.
 	Alg string
+	// Kid is the key id of its key, in its tokens' headers and in its key set.
+	Kid string
 
 	priv crypto.Signer
 }
@@ -68,7 +65,16 @@ func NewIssuer(t testing.TB, url, alg string) *Issuer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Issuer{URL: url, Alg: alg, priv: key}
+	return &Issuer{URL: url, Alg: alg, Kid: DefaultKid, priv: key}
+}
+
+// WithKid is the same issuer, with the same key, under another `kid`: the
+// tokens it mints name a key the issuer's key set does not hold, as a token
+// does after a key rotation the verifier has not seen.
+func (i *Issuer) WithKid(kid string) *Issuer {
+	c := *i
+	c.Kid = kid
+	return &c
 }
 
 // Claims are the claims of a token to mint. A zero field is left out of the
@@ -123,6 +129,7 @@ func (i *Issuer) Token(t testing.TB, c Claims) string {
 func (i *Issuer) Forged(t testing.TB, c Claims) string {
 	t.Helper()
 	other := NewIssuer(t, i.URL, i.Alg)
+	other.Kid = i.Kid
 	return other.Token(t, c)
 }
 
@@ -130,13 +137,14 @@ func (i *Issuer) Forged(t testing.TB, c Claims) string {
 // header, for the refusal of an algorithm the issuer is not configured for.
 func (i *Issuer) SignedAs(t testing.TB, alg string, c Claims) string {
 	t.Helper()
-	other := &Issuer{URL: i.URL, Alg: alg, priv: i.priv}
+	other := *i
+	other.Alg = alg
 	return other.Token(t, c)
 }
 
 func (i *Issuer) sign(t testing.TB, alg, typ string, body map[string]any) string {
 	t.Helper()
-	head := map[string]string{"alg": alg, "kid": "k1"}
+	head := map[string]string{"alg": alg, "kid": i.Kid}
 	if typ != "" {
 		head["typ"] = typ
 	}
@@ -181,187 +189,77 @@ func digest(alg, signing string) ([]byte, crypto.Hash) {
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
-// Verifier is the stand-in. It trusts the issuers it was built with, by their
-// public keys, and checks what the production verifier is specified to.
-type Verifier struct {
-	issuers map[string]trusted
-	aud     string
-	now     func() time.Time
-	// Unavailable, when set, makes every Verify (and Prefetch) fail as an
-	// unreachable issuer would.
-	Unavailable atomic.Bool
-	// Prefetched counts the calls of Prefetch.
-	Prefetched atomic.Int32
-}
-
-type trusted struct {
-	cfg config.WorkloadTokenIssuer
-	pub crypto.PublicKey
-}
-
-// NewVerifier trusts the configured issuers, whose keys are given by their
-// *Issuer. now may be nil.
-func NewVerifier(cfg config.WorkloadToken, keys []*Issuer, now func() time.Time) *Verifier {
-	if now == nil {
-		now = time.Now
-	}
-	v := &Verifier{issuers: map[string]trusted{}, aud: cfg.Audience, now: now}
-	for _, ic := range cfg.Issuers {
-		for _, k := range keys {
-			if k.URL == ic.Issuer {
-				v.issuers[ic.Issuer] = trusted{cfg: ic, pub: k.priv.Public()}
-			}
-		}
-	}
-	return v
-}
-
-// Prefetch implements workloadtoken.Prefetcher.
-func (v *Verifier) Prefetch(context.Context) error {
-	v.Prefetched.Add(1)
-	if v.Unavailable.Load() {
-		return workloadtoken.ErrKeys
-	}
-	return nil
-}
-
-type rawClaims struct {
-	Iss string          `json:"iss"`
-	Sub string          `json:"sub"`
-	Aud json.RawMessage `json:"aud"`
-	Iat *json.Number    `json:"iat"`
-	Exp *json.Number    `json:"exp"`
-	Nbf *json.Number    `json:"nbf"`
-	Jti string          `json:"jti"`
-}
-
-// VerifyRequest implements workloadtoken.Verifier: the token is the bare value
-// of the header, or "Bearer <token>".
-func (v *Verifier) VerifyRequest(r *http.Request, header string) (workloadtoken.Result, error) {
-	raw := strings.TrimSpace(r.Header.Get(header))
-	if rest, ok := strings.CutPrefix(raw, "Bearer "); ok {
-		raw = strings.TrimSpace(rest)
-	}
-	if raw == "" {
-		return workloadtoken.Result{}, workloadtoken.ErrNoToken
-	}
-	return v.verify(raw)
-}
-
-func (v *Verifier) verify(raw string) (workloadtoken.Result, error) {
-	none := workloadtoken.Result{}
-	parts := strings.Split(raw, ".")
-	if len(parts) != 3 {
-		return none, workloadtoken.ErrMalformed
-	}
-	var header struct {
-		Alg string  `json:"alg"`
-		Kid string  `json:"kid"`
-		Typ *string `json:"typ"`
-	}
-	var c rawClaims
-	if err := decode(parts[0], &header); err != nil || decode(parts[1], &c) != nil || header.Kid == "" {
-		return none, workloadtoken.ErrMalformed
-	}
-	iss, ok := v.issuers[c.Iss]
-	if !ok {
-		return none, workloadtoken.ErrIssuer
-	}
-	typ := config.TypeAbsent
-	if header.Typ != nil {
-		typ = *header.Typ
-	}
-	if !slices.Contains(iss.cfg.TypeList(), typ) {
-		return none, workloadtoken.ErrType
-	}
-	if v.Unavailable.Load() {
-		return none, workloadtoken.ErrKeys
-	}
-	allowed := false
-	for _, a := range iss.cfg.AlgorithmList() {
-		allowed = allowed || a == header.Alg
-	}
-	if !allowed {
-		return none, workloadtoken.ErrAlgorithm
-	}
-	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
-	if err != nil || !verifySig(iss.pub, header.Alg, parts[0]+"."+parts[1], sig) {
-		return none, workloadtoken.ErrSignature
-	}
-	aud, ok := single(c.Aud)
-	if !ok || aud != v.aud {
-		return none, workloadtoken.ErrAudience
-	}
-	if c.Sub == "" || c.Exp == nil || c.Iat == nil {
-		return none, workloadtoken.ErrClaims
-	}
-	iat, errI := unix(c.Iat)
-	exp, errE := unix(c.Exp)
-	if errI != nil || errE != nil {
-		return none, workloadtoken.ErrClaims
-	}
-	now := v.now()
-	if !now.Before(exp.Add(Skew)) {
-		return none, workloadtoken.ErrExpired
-	}
-	if c.Nbf != nil {
-		if nbf, err := unix(c.Nbf); err != nil || now.Add(Skew).Before(nbf) {
-			return none, workloadtoken.ErrNotYetValid
-		}
-	}
-	if now.Add(Skew).Before(iat) {
-		return none, workloadtoken.ErrNotYetValid
-	}
-	if exp.Sub(iat) > time.Duration(iss.cfg.Lifetime())*time.Second {
-		return none, workloadtoken.ErrLifetime
-	}
-	return workloadtoken.Result{Issuer: c.Iss, Claims: workloadtoken.Claims{
-		Issuer: c.Iss, Subject: c.Sub, Audience: []string{aud}, ID: c.Jti, IssuedAt: iat, ExpiresAt: exp}}, nil
-}
-
-func decode(s string, into any) error {
-	b, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(b, into)
-}
-
-// single is the audience when the claim names exactly one.
-func single(raw json.RawMessage) (string, bool) {
-	var one string
-	if json.Unmarshal(raw, &one) == nil {
-		return one, one != ""
-	}
-	var many []string
-	if json.Unmarshal(raw, &many) == nil && len(many) == 1 {
-		return many[0], many[0] != ""
-	}
-	return "", false
-}
-
-func unix(n *json.Number) (time.Time, error) {
-	i, err := n.Int64()
-	if err != nil {
-		return time.Time{}, errors.New("not an integer")
-	}
-	return time.Unix(i, 0), nil
-}
-
-func verifySig(pub crypto.PublicKey, alg, signing string, sig []byte) bool {
-	h, hash := digest(alg, signing)
-	switch k := pub.(type) {
-	case *ecdsa.PublicKey:
-		if (alg == "ES256" && k.Curve != elliptic.P256()) || (alg == "ES384" && k.Curve != elliptic.P384()) {
-			return false
-		}
-		size := (k.Curve.Params().BitSize + 7) / 8
-		if len(sig) != 2*size {
-			return false
-		}
-		return ecdsa.Verify(k, h, new(big.Int).SetBytes(sig[:size]), new(big.Int).SetBytes(sig[size:]))
+// KeySet is the issuer's public key as a JSON Web Key Set document.
+func (i *Issuer) KeySet() []byte {
+	var jwk map[string]string
+	switch pub := i.priv.Public().(type) {
 	case *rsa.PublicKey:
-		return alg == "RS256" && rsa.VerifyPKCS1v15(k, hash, h, sig) == nil
+		jwk = map[string]string{"kty": "RSA", "n": b64(pub.N.Bytes()), "e": b64(big.NewInt(int64(pub.E)).Bytes())}
+	case *ecdsa.PublicKey:
+		raw, _ := pub.Bytes()
+		n := (len(raw) - 1) / 2
+		crv := "P-256"
+		if pub.Curve == elliptic.P384() {
+			crv = "P-384"
+		}
+		jwk = map[string]string{"kty": "EC", "crv": crv, "x": b64(raw[1 : 1+n]), "y": b64(raw[1+n:])}
 	}
-	return false
+	jwk["kid"], jwk["use"], jwk["alg"] = i.Kid, "sig", i.Alg
+	out, _ := json.Marshal(map[string]any{"keys": []map[string]string{jwk}})
+	return out
+}
+
+// Keys is an issuer's key endpoint: a TLS server on the loopback that serves
+// its key set at URL, with a certificate of its own.
+type Keys struct {
+	// URL is where the key set is: what an issuer's `jwksURL` names.
+	URL string
+	// CAFile is the PEM file of the certificate the server presents.
+	CAFile string
+
+	failing atomic.Bool
+	fetches atomic.Int32
+}
+
+// NewKeys serves the key set of issuer until the test ends.
+func NewKeys(t testing.TB, issuer *Issuer) *Keys {
+	t.Helper()
+	k := &Keys{}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/keys" {
+			http.NotFound(w, r)
+			return
+		}
+		k.fetches.Add(1)
+		if k.failing.Load() {
+			http.Error(w, "away", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(issuer.KeySet())
+	}))
+	t.Cleanup(srv.Close)
+	k.URL = srv.URL + "/keys"
+	k.CAFile = filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(k.CAFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// Fail makes the endpoint answer 503, as an issuer that is away does, or serve
+// again.
+func (k *Keys) Fail(away bool) { k.failing.Store(away) }
+
+// Fetches counts the requests the endpoint has had, answered or not.
+func (k *Keys) Fetches() int { return int(k.fetches.Load()) }
+
+// Trust is the hook of workloadtoken.NewVerifierWith that lets the verifier
+// reach this endpoint: it trusts the server's certificate and allows its
+// loopback address, for every issuer, and nothing else about the options.
+func (k *Keys) Trust(o *jwks.Options) {
+	for n := range o.Issuers {
+		o.Issuers[n].CAFile = k.CAFile
+		o.Issuers[n].AllowPrivate = true
+	}
 }

@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/truvity/atoom/socket/jwks"
 	"github.com/truvity/policy/transport"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -64,13 +66,30 @@ func tokenConfig(mode string) config.WorkloadToken {
 // (certificate files, trust bundle, `tls.peers`), the guard's TLS adaptation
 // and its middleware, in front of a handler that says "served".
 type rig struct {
-	t        *testing.T
-	url      string
-	auth     *peerauthtest.Authority
-	issuer   *workloadtokentest.Issuer
-	verifier *workloadtokentest.Verifier
-	log      *syncBuf
-	reader   *sdkmetric.ManualReader
+	t      *testing.T
+	url    string
+	auth   *peerauthtest.Authority
+	issuer *workloadtokentest.Issuer
+	keys   *workloadtokentest.Keys
+	log    *syncBuf
+	reader *sdkmetric.ManualReader
+}
+
+// newVerifier is the production verifier for cfg, fetching the keys of a new
+// issuer (signing with alg) from a TLS endpoint of the test. It returns the
+// configuration it was built from, which names that endpoint as the issuer's
+// `jwksURL`.
+func newVerifier(t testing.TB, cfg config.WorkloadToken, alg string) (workloadtoken.Verifier, config.WorkloadToken, *workloadtokentest.Issuer, *workloadtokentest.Keys) {
+	t.Helper()
+	issuer := workloadtokentest.NewIssuer(t, issuerURL, alg)
+	keys := workloadtokentest.NewKeys(t, issuer)
+	cfg.Issuers = slices.Clone(cfg.Issuers)
+	cfg.Issuers[0].JWKSURL = keys.URL
+	v, err := workloadtoken.NewVerifierWith(context.Background(), cfg, keys.Trust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v, cfg, issuer, keys
 }
 
 func newRig(t *testing.T, cfg config.WorkloadToken) *rig {
@@ -107,8 +126,8 @@ func serveFiber(t *testing.T, g *workloadtoken.Guard, tlsConfig *tls.Config) str
 func newRigWith(t *testing.T, cfg config.WorkloadToken, serve func(*testing.T, *workloadtoken.Guard, *tls.Config) string) *rig {
 	t.Helper()
 	r := &rig{t: t, auth: peerauthtest.New(t), log: &syncBuf{}, reader: sdkmetric.NewManualReader()}
-	r.issuer = workloadtokentest.NewIssuer(t, issuerURL, "ES256")
-	r.verifier = workloadtokentest.NewVerifier(cfg, []*workloadtokentest.Issuer{r.issuer}, nil)
+	verifier, cfg, issuer, keys := newVerifier(t, cfg, "ES256")
+	r.issuer, r.keys = issuer, keys
 
 	dir := t.TempDir()
 	cert, key, ca := r.auth.WriteFiles(dir, ns, "shop-urls")
@@ -120,7 +139,7 @@ func newRigWith(t *testing.T, cfg config.WorkloadToken, serve func(*testing.T, *
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(r.log, nil))
-	guard, err := workloadtoken.NewGuardWith(sdkmetric.NewMeterProvider(sdkmetric.WithReader(r.reader)), cfg, r.verifier, log, "urls")
+	guard, err := workloadtoken.NewGuardWith(sdkmetric.NewMeterProvider(sdkmetric.WithReader(r.reader)), cfg, verifier, log, "urls")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +306,10 @@ func TestWhatARefusedTokenLooksLike(t *testing.T) {
 				{"the right subject of another issuer", mod(func(c *workloadtokentest.Claims) { c.Issuer = "https://other.example.com" }), 401, "issuer"},
 				{"forged signature", r.issuer.Forged(t, good), 401, "signature"},
 				{"algorithm not configured", r.issuer.SignedAs(t, "ES384", good), 401, "algorithm"},
-				{"no subject", mod(func(c *workloadtokentest.Claims) { c.Subject = "" }), 401, "claims"},
+				// The verifier vouches for the token, not for who it names: a
+				// token with no subject is genuine, and not an allowed caller.
+				{"no subject", mod(func(c *workloadtokentest.Claims) { c.Subject = "" }), 403, "caller"},
+				{"unknown kid", r.issuer.WithKid("rotated").Token(t, good), 401, "kid"},
 				{"a typ the issuer is not configured for", mod(func(c *workloadtokentest.Claims) { c.Type = "JWT" }), 401, "typ"},
 				{"garbage", "not-a-token", 401, "malformed"},
 			}
@@ -355,7 +377,7 @@ func TestABearerPrefixIsAccepted(t *testing.T) {
 // caller's token is not what is wrong. The certificate path of `dual` is up.
 func TestKeysUnavailable(t *testing.T) {
 	r := newRig(t, tokenConfig("dual"))
-	r.verifier.Unavailable.Store(true)
+	r.keys.Fail(true)
 	got, err := r.get(nil, r.token(r.good()))
 	wantStatus(t, "token while the issuer is away", got, err, 503)
 	got, err = r.get(r.webCert(), "")
@@ -370,7 +392,8 @@ func TestKeysUnavailable(t *testing.T) {
 func TestCleartextIsNotTheGuardsBusiness(t *testing.T) {
 	for _, mode := range []string{"dual", "token"} {
 		cfg := tokenConfig(mode)
-		g, err := workloadtoken.NewGuard(cfg, workloadtokentest.NewVerifier(cfg, nil, nil), slog.New(slog.DiscardHandler), "urls")
+		v, cfg, _, _ := newVerifier(t, cfg, "ES256")
+		g, err := workloadtoken.NewGuard(cfg, v, slog.New(slog.DiscardHandler), "urls")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -409,18 +432,23 @@ func TestOffChangesNothing(t *testing.T) {
 	}
 }
 
-// A guard cannot be built without a verifier, and the build has none yet: a
-// release configured for it does not start, instead of running on a stand-in.
+// A guard cannot be built without a verifier, and a configuration the verifier
+// cannot honour does not start: instead of running without one.
 func TestNoVerifierNoStart(t *testing.T) {
 	cfg := tokenConfig("dual")
 	if _, err := workloadtoken.NewGuard(cfg, nil, slog.New(slog.DiscardHandler), "urls"); !errors.Is(err, workloadtoken.ErrNoVerifier) {
 		t.Errorf("NewGuard without a verifier = %v, want ErrNoVerifier", err)
 	}
-	if _, err := workloadtoken.NewVerifier(cfg); !errors.Is(err, workloadtoken.ErrNoVerifier) {
-		t.Errorf("NewVerifier = %v, want ErrNoVerifier until atoom's verifier is wired", err)
+	if v, err := workloadtoken.NewVerifier(context.Background(), cfg); v == nil || err != nil {
+		t.Errorf("NewVerifier = %v, %v; want a verifier (it fetches nothing yet)", v, err)
 	}
-	if v, err := workloadtoken.NewVerifier(config.WorkloadToken{}); v != nil || err != nil {
+	if v, err := workloadtoken.NewVerifier(context.Background(), config.WorkloadToken{}); v != nil || err != nil {
 		t.Errorf("NewVerifier(off) = %v, %v; want nil, nil", v, err)
+	}
+	noAudience := tokenConfig("dual")
+	noAudience.Audience = ""
+	if v, err := workloadtoken.NewVerifier(context.Background(), noAudience); v != nil || err == nil {
+		t.Errorf("NewVerifier without an audience = %v, %v; want an error", v, err)
 	}
 	id, err := transport.Load(transport.Config{}, nil)
 	if err != nil {
@@ -442,7 +470,7 @@ func TestPrefetchAtStartup(t *testing.T) {
 		away      bool
 		wantErr   bool
 		wantWarn  bool
-		prefetchs int32
+		prefetchs int
 	}{
 		{"token", false, false, false, 1},
 		{"token", true, true, false, 1},
@@ -450,9 +478,8 @@ func TestPrefetchAtStartup(t *testing.T) {
 		{"dual", true, false, true, 1},
 	} {
 		t.Run(fmt.Sprintf("%s away=%v", tc.mode, tc.away), func(t *testing.T) {
-			cfg := tokenConfig(tc.mode)
-			v := workloadtokentest.NewVerifier(cfg, nil, nil)
-			v.Unavailable.Store(tc.away)
+			v, cfg, _, keys := newVerifier(t, tokenConfig(tc.mode), "ES256")
+			keys.Fail(tc.away)
 			var logged syncBuf
 			g, err := workloadtoken.SetupWith(context.Background(), slog.New(slog.NewTextHandler(&logged, nil)), cfg, v, "urls")
 			if (err != nil) != tc.wantErr {
@@ -461,8 +488,8 @@ func TestPrefetchAtStartup(t *testing.T) {
 			if !tc.wantErr && g == nil {
 				t.Error("no guard")
 			}
-			if got := v.Prefetched.Load(); got != tc.prefetchs {
-				t.Errorf("prefetched %d times, want %d", got, tc.prefetchs)
+			if got := keys.Fetches(); got != tc.prefetchs {
+				t.Errorf("the issuer's keys were asked for %d times at start-up, want %d", got, tc.prefetchs)
 			}
 			if warned := strings.Contains(logged.String(), "level=WARN"); warned != tc.wantWarn {
 				t.Errorf("warned = %v, want %v:\n%s", warned, tc.wantWarn, logged.String())
@@ -504,7 +531,8 @@ func TestTheFiberGuardDecidesTheSame(t *testing.T) {
 // A request over cleartext is not the guard's, in Fiber either.
 func TestTheFiberGuardLeavesCleartextAlone(t *testing.T) {
 	cfg := tokenConfig("token")
-	g, err := workloadtoken.NewGuard(cfg, workloadtokentest.NewVerifier(cfg, nil, nil), slog.New(slog.DiscardHandler), "redirect")
+	v, cfg, _, _ := newVerifier(t, cfg, "ES256")
+	g, err := workloadtoken.NewGuard(cfg, v, slog.New(slog.DiscardHandler), "redirect")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,15 +548,14 @@ func TestTheFiberGuardLeavesCleartextAlone(t *testing.T) {
 	}
 }
 
-// The stand-in checks what the production verifier is specified to, for each
-// algorithm: so the tests above mean the same under RS256 and ES384.
+// The production verifier checks a token of each algorithm the configuration
+// can name: so the tests above mean the same under RS256 and ES384.
 func TestEachAlgorithmVerifies(t *testing.T) {
 	for _, alg := range []string{"ES256", "ES384", "RS256"} {
 		t.Run(alg, func(t *testing.T) {
 			cfg := tokenConfig("token")
 			cfg.Issuers[0].Algorithms = []string{alg}
-			iss := workloadtokentest.NewIssuer(t, issuerURL, alg)
-			v := workloadtokentest.NewVerifier(cfg, []*workloadtokentest.Issuer{iss}, nil)
+			v, _, iss, _ := newVerifier(t, cfg, alg)
 			now := time.Now()
 			c := workloadtokentest.Claims{Issuer: issuerURL, Subject: web, Audience: []string{audience}, IssuedAt: now, Expiry: now.Add(time.Minute)}
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -538,7 +565,7 @@ func TestEachAlgorithmVerifies(t *testing.T) {
 				t.Fatalf("VerifyRequest = %+v, %v", res, err)
 			}
 			req.Header.Set(workloadtoken.Header, iss.Forged(t, c))
-			if _, err := v.VerifyRequest(req, workloadtoken.Header); !errors.Is(err, workloadtoken.ErrSignature) {
+			if _, err := v.VerifyRequest(req, workloadtoken.Header); !errors.Is(err, jwks.ErrSignature) {
 				t.Errorf("a forged token = %v, want a signature refusal", err)
 			}
 		})
