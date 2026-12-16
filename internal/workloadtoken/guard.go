@@ -159,26 +159,74 @@ func (g *Guard) ServerTLS(base *tls.Config) *tls.Config {
 // Mode `token`: only a valid token from an allowed caller admits; a
 // certificate is neither needed nor enough.
 func (g *Guard) Check(r *http.Request, certVerified bool) (string, error) {
+	via, _, err := g.check(r, certVerified)
+	return via, err
+}
+
+// Caller is a workload that was admitted by its token: the issuer and the
+// subject of a token that verified AND is on the list of callers. A request
+// admitted by its certificate has none.
+type Caller struct{ Issuer, Subject string }
+
+type callerKey struct{}
+
+// WithCaller is ctx with the caller in it. The guard does this for every
+// request it admits by a token; the handlers behind it read it with
+// [CallerFrom].
+func WithCaller(ctx context.Context, c Caller) context.Context {
+	return context.WithValue(ctx, callerKey{}, c)
+}
+
+// CallerFrom is the workload the guard admitted this request as, when it was
+// admitted by a token.
+func CallerFrom(ctx context.Context) (Caller, bool) {
+	c, ok := ctx.Value(callerKey{}).(Caller)
+	return c, ok
+}
+
+// check is Check, and the caller too when the request was admitted by a token.
+func (g *Guard) check(r *http.Request, certVerified bool) (string, *Caller, error) {
 	ctx := r.Context()
 	if g == nil {
-		return ViaCertificate, nil
+		return ViaCertificate, nil, nil
 	}
 	if g.mode == config.WorkloadTokenDual && certVerified {
 		g.count(ctx, "accepted", ViaCertificate)
-		return ViaCertificate, nil
+		return ViaCertificate, nil, nil
 	}
 	res, err := g.verifier.VerifyRequest(r, Header)
 	if err != nil {
-		return "", g.refuse(ctx, err, claimed(r.Header.Get(Header)))
+		return "", nil, g.refuse(ctx, err, g.claimedAttrs(err, r)...)
 	}
-	if _, ok := g.callers[config.WorkloadTokenCaller{Issuer: res.Issuer, Subject: res.Claims.Subject}]; !ok {
-		return "", g.refuse(ctx, jwks.ErrCaller, who{res.Issuer, res.Claims.Subject})
+	caller := Caller{Issuer: res.Issuer, Subject: res.Claims.Subject}
+	if _, ok := g.callers[config.WorkloadTokenCaller{Issuer: caller.Issuer, Subject: caller.Subject}]; !ok {
+		// The token is genuine, so these two are verified, unlike the claimed
+		// ones of a token that failed.
+		return "", nil, g.refuse(ctx, jwks.ErrCaller,
+			slog.String("issuer", clip(caller.Issuer)), slog.String("subject", clip(caller.Subject)))
 	}
 	g.count(ctx, "accepted", ViaToken)
-	return ViaToken, nil
+	g.log.InfoContext(ctx, "accepted a call: workload token",
+		slog.String("mode", g.mode), slog.String("component", g.component),
+		slog.String("issuer", clip(caller.Issuer)), slog.String("subject", clip(caller.Subject)))
+	return ViaToken, &caller, nil
 }
 
-// who is the issuer and subject a log line names.
+// claimedAttrs are the log attributes of a token that was refused before its
+// identity could be trusted: the issuer and subject it CLAIMS, named so that
+// they cannot be taken for a verified identity. A token that is malformed (or
+// absent) is not read at all: it is the caller's bytes, up to the size of a
+// header, from a caller nobody has authenticated.
+func (g *Guard) claimedAttrs(err error, r *http.Request) []any {
+	switch Reason(err) {
+	case string(jwks.ErrMalformed), string(jwks.ErrNoToken):
+		return nil
+	}
+	w := claimed(r.Header.Get(Header))
+	return []any{slog.String("claimed_iss", clip(w.issuer)), slog.String("claimed_sub", clip(w.subject))}
+}
+
+// who is the issuer and subject a token claims.
 type who struct{ issuer, subject string }
 
 // claimed reads the issuer and the subject a token CLAIMS, from its payload and
@@ -209,12 +257,11 @@ func claimed(header string) who {
 }
 
 // refuse logs and counts a refusal, and returns it. The log carries the
-// reason, the issuer and the subject; never the token.
-func (g *Guard) refuse(ctx context.Context, err error, w who) error {
+// reason and what attrs say of who; never the token.
+func (g *Guard) refuse(ctx context.Context, err error, attrs ...any) error {
 	reason := Reason(err)
 	g.log.WarnContext(ctx, "refused a call: workload token",
-		slog.String("reason", reason), slog.String("mode", g.mode), slog.String("component", g.component),
-		slog.String("issuer", clip(w.issuer)), slog.String("subject", clip(w.subject)))
+		append([]any{slog.String("reason", reason), slog.String("mode", g.mode), slog.String("component", g.component)}, attrs...)...)
 	g.count(ctx, "refused", reason)
 	return err
 }
@@ -259,9 +306,13 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		// VerifiedChains is set only for a chain the TLS stack verified.
-		if _, err := g.Check(r, len(r.TLS.VerifiedChains) > 0); err != nil {
+		_, caller, err := g.check(r, len(r.TLS.VerifiedChains) > 0)
+		if err != nil {
 			http.Error(w, http.StatusText(status(err)), status(err))
 			return
+		}
+		if caller != nil {
+			r = r.WithContext(WithCaller(r.Context(), *caller))
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -286,9 +337,18 @@ func (g *Guard) Fiber() fiber.Handler {
 		if err != nil {
 			return c.SendStatus(http.StatusInternalServerError)
 		}
-		r.Header.Set(Header, c.Get(Header))
-		if _, err := g.Check(r, verified); err != nil {
+		// EVERY value of the header goes across, as net/http would show them:
+		// a header sent twice is refused as malformed, not read from its
+		// first value.
+		for _, v := range fc.Request.Header.PeekAll(Header) {
+			r.Header.Add(Header, string(v))
+		}
+		_, caller, err := g.check(r, verified)
+		if err != nil {
 			return c.SendStatus(status(err))
+		}
+		if caller != nil {
+			c.SetContext(WithCaller(c.Context(), *caller))
 		}
 		return c.Next()
 	}
