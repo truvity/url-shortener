@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/truvity/atoom/socket/jwks"
 	"github.com/truvity/policy/transport"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -77,13 +78,14 @@ func NewGuardWith(provider metric.MeterProvider, cfg config.WorkloadToken, v Ver
 }
 
 // Setup builds the guard of a binary at start-up, and refuses to start when the
-// configuration cannot be honoured: no transport to guard, no verifier in this
-// build, or (in `token`) issuer keys that cannot be had.
+// configuration cannot be honoured: no transport to guard, a verifier that
+// cannot be built, or (in `token`) issuer keys that cannot be had.
 //
 // In `dual` an unreachable issuer is a warning: the certificate path keeps
-// serving, and a token is refused with ErrJWKSUnavailable until the issuer is
-// back. In `token` there is nothing else to serve, so the process does not
-// start. Returns nil for mode `off`, before anything is read.
+// serving, and a token is refused with jwks.ErrKeys until the issuer is back.
+// In `token` there is nothing else to serve, so the process does not start.
+// Returns nil for mode `off`, before anything is read. ctx bounds the fetches
+// of the issuers' keys for the life of the verifier, so it is the process's.
 func Setup(ctx context.Context, log *slog.Logger, cfg config.WorkloadToken, id *transport.Identity, component string) (*Guard, error) {
 	if !cfg.Enabled() {
 		return nil, nil
@@ -91,7 +93,7 @@ func Setup(ctx context.Context, log *slog.Logger, cfg config.WorkloadToken, id *
 	if id.Mode() == transport.Off {
 		return nil, errors.New("workloadToken.mode is not off but the transport is: there is no peer listener to guard")
 	}
-	v, err := NewVerifier(cfg)
+	v, err := NewVerifier(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("workloadToken.mode %q: %w", cfg.Mode, err)
 	}
@@ -170,7 +172,7 @@ func (g *Guard) Check(r *http.Request, certVerified bool) (string, error) {
 		return "", g.refuse(ctx, err, claimed(r.Header.Get(Header)))
 	}
 	if _, ok := g.callers[config.WorkloadTokenCaller{Issuer: res.Issuer, Subject: res.Claims.Subject}]; !ok {
-		return "", g.refuse(ctx, ErrCaller, who{res.Issuer, res.Claims.Subject})
+		return "", g.refuse(ctx, jwks.ErrCaller, who{res.Issuer, res.Claims.Subject})
 	}
 	g.count(ctx, "accepted", ViaToken)
 	return ViaToken, nil
@@ -235,9 +237,9 @@ func clip(s string) string {
 // token, the issuer or the list: the log has the reason.
 func status(err error) int {
 	switch {
-	case errors.Is(err, ErrCaller):
+	case errors.Is(err, jwks.ErrCaller):
 		return http.StatusForbidden
-	case errors.Is(err, ErrKeys):
+	case errors.Is(err, jwks.ErrKeys):
 		return http.StatusServiceUnavailable
 	default:
 		return http.StatusUnauthorized
