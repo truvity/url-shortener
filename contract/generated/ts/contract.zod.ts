@@ -546,6 +546,8 @@ export const Redirect_shape = {
   listen: z.lazy(() => Listen),
   tls: z.lazy(() => Tls).optional(),
   events: z.lazy(() => RedirectEvents),
+  /** Usage and security records for audit's writer, sent by audit's emitter over NATS JetStream in this process. Absent, or `enabled: false`, sends nothing and fails nothing. */
+  audit: z.lazy(() => RedirectAudit).optional(),
 };
 export const Redirect = z.strictObject(Redirect_shape);
 export type Redirect = z.infer<typeof Redirect>;
@@ -559,6 +561,26 @@ export const RedirectEvents_shape = {
 };
 export const RedirectEvents = z.strictObject(RedirectEvents_shape);
 export type RedirectEvents = z.infer<typeof RedirectEvents>;
+
+/** Usage and security records for audit's writer, sent by audit's emitter over NATS JetStream in this process. Absent, or `enabled: false`, sends nothing and fails nothing. */
+export const RedirectAudit_shape = {
+  /** Whether records are sent. Off, the rest of this block is not read. */
+  enabled: z.boolean(),
+  /** The connection to the broker that holds the audit stream. */
+  nats: z.lazy(() => Nats),
+  /** The JetStream stream of the audit log, made by the deployment of the project's audit writer and never by this service. */
+  stream: NonEmptyString,
+  /** The subject a record is published to; the stream captures it. */
+  subject: NonEmptyString,
+  /** The customer of this installation: customer_id of every usage event. Required when enabled. */
+  customer: NonEmptyString.optional(),
+  /** The scope of the log: metadata.log_name of every record, and the second half of its actor. Required when enabled. */
+  scope: NonEmptyString.optional(),
+  /** The account the release's prober runs as. A call whose transport identity names it is recorded as the prober's, with no usage. Absent when the release runs no prober. */
+  prober: z.lazy(() => TlsPeer).optional(),
+};
+export const RedirectAudit = z.strictObject(RedirectAudit_shape);
+export type RedirectAudit = z.infer<typeof RedirectAudit>;
 
 /** The click counter: consume redirects, and ask the service that owns the table to count them. */
 export const Stat_shape = {
@@ -590,9 +612,31 @@ export const Urls_shape = {
   ...ServiceConfig_shape,
   listen: z.lazy(() => Listen),
   tls: z.lazy(() => Tls).optional(),
+  /** Usage and security records for audit's writer, sent by audit's emitter over NATS JetStream in this process. Absent, or `enabled: false`, sends nothing and fails nothing. */
+  audit: z.lazy(() => UrlsAudit).optional(),
 };
 export const Urls = z.strictObject(Urls_shape);
 export type Urls = z.infer<typeof Urls>;
+
+/** Usage and security records for audit's writer, sent by audit's emitter over NATS JetStream in this process. Absent, or `enabled: false`, sends nothing and fails nothing. */
+export const UrlsAudit_shape = {
+  /** Whether records are sent. Off, the rest of this block is not read. */
+  enabled: z.boolean(),
+  /** The connection to the broker that holds the audit stream. */
+  nats: z.lazy(() => Nats),
+  /** The JetStream stream of the audit log, made by the deployment of the project's audit writer and never by this service. */
+  stream: NonEmptyString,
+  /** The subject a record is published to; the stream captures it. */
+  subject: NonEmptyString,
+  /** The customer of this installation: customer_id of every usage event. Required when enabled. */
+  customer: NonEmptyString.optional(),
+  /** The scope of the log: metadata.log_name of every record, and the second half of its actor. Required when enabled. */
+  scope: NonEmptyString.optional(),
+  /** The account the release's prober runs as. A call whose transport identity names it is recorded as the prober's, with no usage. Absent when the release runs no prober. */
+  prober: z.lazy(() => TlsPeer).optional(),
+};
+export const UrlsAudit = z.strictObject(UrlsAudit_shape);
+export type UrlsAudit = z.infer<typeof UrlsAudit>;
 
 /** The front end: serve the page, and ask the service that owns the tables. It writes nothing and holds no database credential. */
 export const Web_shape = {

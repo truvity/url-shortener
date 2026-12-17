@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/truvity/url-shortener/internal/audit"
 	"github.com/truvity/url-shortener/internal/events"
 )
 
@@ -23,6 +24,8 @@ type (
 		store     URLResolver
 		publisher events.Publisher
 		logger    *slog.Logger
+		// audit sends the record of each redirect; nil sends none.
+		audit *audit.Auditor
 	}
 
 	// RequestInfo is what the caller knows about the request that caused a
@@ -44,7 +47,21 @@ func NewManager(logger *slog.Logger, storeClient URLResolver, publisher events.P
 	}
 }
 
-// RedirectWithInfo redirects with request information for event emission
+// WithAudit returns the manager sending its records through a; nil (audit
+// off) sends none.
+func (m *Manager) WithAudit(a *audit.Auditor) *Manager {
+	m.audit = a
+	return m
+}
+
+// RedirectWithInfo redirects with request information for event emission.
+//
+// Audited as url-shortener.link.redirect. A key that resolves is recorded
+// with the required call BEFORE the 302 is answered, metered as
+// url-shortener.redirects.served (not for the prober); when that record is
+// not made durable the error wraps audit.ErrUnavailable and the caller
+// answers 503. A key that does not resolve (404) is recorded best effort,
+// with no usage.
 func (m *Manager) RedirectWithInfo(ctx context.Context, urlKey string, reqInfo RequestInfo) (string, error) {
 	startTime := reqInfo.StartTime
 	if startTime.IsZero() {
@@ -53,12 +70,20 @@ func (m *Manager) RedirectWithInfo(ctx context.Context, urlKey string, reqInfo R
 
 	longURL, err := m.store.GetURLString(ctx, urlKey)
 	if err != nil {
+		m.audit.RedirectNotFound(ctx, urlKey)
 		return "", fmt.Errorf("failed to get URL: %w", err)
 	}
 
 	// Check if URL exists (empty string means not found)
 	if longURL == "" {
+		m.audit.RedirectNotFound(ctx, urlKey)
 		return "", fmt.Errorf("URL not found for url_key: %s", urlKey)
+	}
+
+	if err := m.audit.Redirected(ctx, urlKey); err != nil {
+		m.logger.ErrorContext(ctx, "redirect refused: the audit record was not made durable",
+			slog.String("url_key", urlKey), slog.String("error", err.Error()))
+		return "", err
 	}
 
 	// Calculate latency

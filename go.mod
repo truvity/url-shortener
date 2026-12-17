@@ -18,6 +18,9 @@ require (
 	github.com/truvity/atoom/socket v0.18.0
 	github.com/truvity/atoom/store v0.17.0
 	github.com/truvity/atoom/store/postgres v0.17.0
+	github.com/truvity/atoom/transport v0.17.0
+	github.com/truvity/atoom/transport/nats v0.17.0
+	github.com/truvity/audit/emitter v0.27.0
 	github.com/truvity/cnpg/v2 v2.46.0
 	github.com/truvity/policy v1.59.0
 	github.com/truvity/quota v0.2.0
@@ -58,6 +61,7 @@ require (
 	github.com/gofiber/fiber/v2 v2.52.16 // indirect
 	github.com/gofiber/schema v1.9.5 // indirect
 	github.com/gofiber/utils/v2 v2.6.5 // indirect
+	github.com/gowebpki/jcs v1.0.2 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
