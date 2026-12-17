@@ -4,6 +4,33 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## v1.65.0
+
+### Added
+
+- **The peer listener accepts a workload token.** A caller of the peer
+  listener of `urls` and `redirect` can prove who it is with a cloud-issued
+  workload token (a JWT in a `Workload-Token` header, such as an EKS
+  projected ServiceAccount token whose one audience is this service), as
+  well as with its client certificate. `workloadToken.mode` is `off` (the
+  default, today's behaviour byte for byte), `dual` (a valid certificate or
+  a valid token from an allowed caller) or `token` (a token only;
+  `LimitsService` still needs a certificate). `workloadToken.audience`,
+  `issuers[]` (issuer, optional `jwksURL`, algorithms RS256, ES256 or
+  ES384, lifetime cap, types) and exact `callers[]` pairs of issuer and
+  subject configure it; the component's own account and any `default`
+  account are refused as callers. Tokens are checked in-process with
+  atoom's shared JWKS verifier. An accepted caller's verified issuer and
+  subject are logged and kept in the request context; a refusal logs what
+  an unverified token claims as `claimed_iss` and `claimed_sub`, never the
+  token. With `prober.workloadToken.audience` set, the prober projects a
+  token and sends it on its https calls. An issuer whose keys are served by
+  the in-cluster API server is not supported yet and fails closed.
+
+### Dependencies
+
+- atoom `socket` and `common` v0.18.0.
+
 ## v1.64.0
 
 ### Changed
