@@ -508,6 +508,7 @@ Document `https://example.com/url-shortener/schemas/redirect.json`.
 | `listen` | Listen | yes |  |  |  |  |
 | `tls` | Tls | no |  | when `mode` is `permissive` or `strict`, `certFile`, `keyFile`, `caFile`, `trustDomain` are required |  |  |
 | `events` | RedirectEvents | yes |  |  |  |  |
+| `audit` | RedirectAudit | no |  |  | Usage and security records for audit's writer, sent by audit's emitter over NATS JetStream in this process. Absent, or `enabled: false`, sends nothing and fails nothing. |  |
 
 ### `RedirectEvents`
 
@@ -516,6 +517,20 @@ Document `https://example.com/url-shortener/schemas/redirect.json`.
 | `nats` | Nats | yes |  |  |  |  |
 | `redirectSubject` | NonEmptyString | yes |  | at least 1 character | Where a resolved redirect is published. One event kind per subject, so a consumer never has to guess what it decoded. |  |
 | `requestSubject` | NonEmptyString | yes |  | at least 1 character | Where the request log is published. A separate subject from the redirect, for the same reason. |  |
+
+### `RedirectAudit`
+
+Usage and security records for audit's writer, sent by audit's emitter over NATS JetStream in this process. Absent, or `enabled: false`, sends nothing and fails nothing.
+
+| Field | Type | Required | Default | Constraints | Description | Set at install |
+|---|---|---|---|---|---|---|
+| `enabled` | boolean | yes |  |  | Whether records are sent. Off, the rest of this block is not read. |  |
+| `nats` | Nats | yes |  |  | The connection to the broker that holds the audit stream. |  |
+| `stream` | NonEmptyString | yes |  | at least 1 character | The JetStream stream of the audit log, made by the deployment of the project's audit writer and never by this service. |  |
+| `subject` | NonEmptyString | yes |  | at least 1 character | The subject a record is published to; the stream captures it. |  |
+| `customer` | NonEmptyString | no |  | at least 1 character | The customer of this installation: customer_id of every usage event. Required when enabled. |  |
+| `scope` | NonEmptyString | no |  | at least 1 character | The scope of the log: metadata.log_name of every record, and the second half of its actor. Required when enabled. |  |
+| `prober` | TlsPeer | no |  |  | The account the release's prober runs as. A call whose transport identity names it is recorded as the prober's, with no usage. Absent when the release runs no prober. |  |
 
 ### `Stat`
 
@@ -558,6 +573,21 @@ Document `https://example.com/url-shortener/schemas/urls.json`.
 |---|---|---|---|---|---|---|
 | `listen` | Listen | yes |  |  |  |  |
 | `tls` | Tls | no |  | when `mode` is `permissive` or `strict`, `certFile`, `keyFile`, `caFile`, `trustDomain` are required |  |  |
+| `audit` | UrlsAudit | no |  |  | Usage and security records for audit's writer, sent by audit's emitter over NATS JetStream in this process. Absent, or `enabled: false`, sends nothing and fails nothing. |  |
+
+### `UrlsAudit`
+
+Usage and security records for audit's writer, sent by audit's emitter over NATS JetStream in this process. Absent, or `enabled: false`, sends nothing and fails nothing.
+
+| Field | Type | Required | Default | Constraints | Description | Set at install |
+|---|---|---|---|---|---|---|
+| `enabled` | boolean | yes |  |  | Whether records are sent. Off, the rest of this block is not read. |  |
+| `nats` | Nats | yes |  |  | The connection to the broker that holds the audit stream. |  |
+| `stream` | NonEmptyString | yes |  | at least 1 character | The JetStream stream of the audit log, made by the deployment of the project's audit writer and never by this service. |  |
+| `subject` | NonEmptyString | yes |  | at least 1 character | The subject a record is published to; the stream captures it. |  |
+| `customer` | NonEmptyString | no |  | at least 1 character | The customer of this installation: customer_id of every usage event. Required when enabled. |  |
+| `scope` | NonEmptyString | no |  | at least 1 character | The scope of the log: metadata.log_name of every record, and the second half of its actor. Required when enabled. |  |
+| `prober` | TlsPeer | no |  |  | The account the release's prober runs as. A call whose transport identity names it is recorded as the prober's, with no usage. Absent when the release runs no prober. |  |
 
 ### `Web`
 

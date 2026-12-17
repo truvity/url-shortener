@@ -88,45 +88,96 @@ func (c *Client) read(ctx context.Context, fn func(context.Context) error) error
 // the first insert committed and only its acknowledgement was lost, the
 // second run finds the row and succeeds without writing.
 func (c *Client) PutURL(ctx context.Context, urlKey, longURL string, expiresAt *time.Time) error {
+	_, err := c.PutURLThen(ctx, urlKey, longURL, expiresAt, nil)
+	return err
+}
+
+// PutURLThen is PutURL with a step between the insert and its commit: then
+// runs inside the transaction, only when this call wrote the row, and an
+// error from it rolls the row back and is returned. It is how a created link
+// is audited: insert, emit, commit, so a link whose record was not made
+// durable was not created. inserted says whether this call wrote the row; a
+// URL that is already there is the idempotent success, with nothing written
+// and then not run.
+//
+// A run retried after its connection broke runs then again. When the first
+// run's commit had reached the database, the retry finds the row, writes
+// nothing and runs nothing; when it had not, the record of the first run
+// stands for a link that does not exist, and the retry's for the one that
+// does: one visible over-count, which the security record shows.
+func (c *Client) PutURLThen(ctx context.Context, urlKey, longURL string, expiresAt *time.Time,
+	then func(context.Context) error,
+) (bool, error) {
 	// Calculate deterministic hash for ID (idempotency key)
 	id := hashLongURL(longURL)
 	createdAt := time.Now()
 
-	return c.do(ctx, func(ctx context.Context) error {
-		// Check if URL already exists (idempotent)
-		var existing models.URL
-		err := c.db.WithContext(ctx).Where("id = ?", id).First(&existing).Error
-		if err == nil {
-			// URL already exists (idempotent success)
-			c.logger.InfoContext(ctx, "URL already exists (idempotent)",
+	inserted := false
+	err := c.do(ctx, func(ctx context.Context) error {
+		inserted = false
+		return c.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			// Check if URL already exists (idempotent)
+			var existing models.URL
+			err := tx.Where("id = ?", id).First(&existing).Error
+			if err == nil {
+				// URL already exists (idempotent success)
+				c.logger.InfoContext(ctx, "URL already exists (idempotent)",
+					slog.String("url_key", urlKey),
+					slog.String("long_url", longURL),
+					slog.String("id", id))
+				return nil
+			}
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("failed to check existing URL: %w", err)
+			}
+
+			// Create URL
+			url := models.URL{
+				ID:        id,
+				URLKey:    urlKey,
+				LongURL:   longURL,
+				CreatedAt: createdAt,
+				ExpiresAt: expiresAt,
+			}
+			if err := tx.Create(&url).Error; err != nil {
+				return fmt.Errorf("failed to create URL: %w", err)
+			}
+			if then != nil {
+				if err := then(ctx); err != nil {
+					return err
+				}
+			}
+			inserted = true
+
+			c.logger.InfoContext(ctx, "URL stored successfully",
 				slog.String("url_key", urlKey),
 				slog.String("long_url", longURL),
 				slog.String("id", id))
+
 			return nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return fmt.Errorf("failed to check existing URL: %w", err)
-		}
-
-		// Create URL
-		url := models.URL{
-			ID:        id,
-			URLKey:    urlKey,
-			LongURL:   longURL,
-			CreatedAt: createdAt,
-			ExpiresAt: expiresAt,
-		}
-		if err := c.db.WithContext(ctx).Create(&url).Error; err != nil {
-			return fmt.Errorf("failed to create URL: %w", err)
-		}
-
-		c.logger.InfoContext(ctx, "URL stored successfully",
-			slog.String("url_key", urlKey),
-			slog.String("long_url", longURL),
-			slog.String("id", id))
-
-		return nil
+		})
 	})
+	if err != nil {
+		return false, err
+	}
+	return inserted, nil
+}
+
+// CountStoredLinks counts the links stored at now: live (not deleted) and
+// unexpired (no expires_at, or one after now), the links a redirect still
+// answers. It is the amount of url-shortener.links.stored, the hourly sample.
+func (c *Client) CountStoredLinks(ctx context.Context, now time.Time) (int64, error) {
+	var n int64
+	err := c.read(ctx, func(ctx context.Context) error {
+		n = 0
+		return c.db.WithContext(ctx).Model(&models.URL{}).
+			Where("deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", now).
+			Count(&n).Error
+	})
+	if err != nil {
+		return 0, fmt.Errorf("failed to count the stored links: %w", err)
+	}
+	return n, nil
 }
 
 // GetURL retrieves URL info by url_key

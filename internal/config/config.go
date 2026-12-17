@@ -85,6 +85,27 @@ type (
 		Address string `json:"address"`
 	}
 
+	// Audit is where the usage and security records of audit's emitter go:
+	// a stream and subject of NATS JetStream, made by the deployment of the
+	// project's audit writer. Off (absent, or Enabled false), nothing is
+	// sent and nothing fails. Only `urls` and `redirect` read it.
+	Audit struct {
+		Enabled bool   `json:"enabled"`
+		NATS    NATS   `json:"nats"`
+		Stream  string `json:"stream"`
+		Subject string `json:"subject"`
+		// Customer is customer_id of every usage event: the customer of
+		// this installation. Required when Enabled.
+		Customer string `json:"customer"`
+		// Scope is metadata.log_name of every record, and the second half
+		// of its actor (<component>@<scope>). Required when Enabled.
+		Scope string `json:"scope"`
+		// Prober is the account the release's prober runs as: a call whose
+		// transport identity names it is recorded as the prober's and
+		// carries no usage. Nil when the release runs no prober.
+		Prober *transport.Peer `json:"prober"`
+	}
+
 	// Drain is how long the service may take to finish in-flight work.
 	// It is the service's end of ONE number shared with whatever deploys
 	// it: the grace period the orchestrator grants is derived from this,
@@ -164,8 +185,9 @@ type (
 	//
 	// It carries no `events` block, which is the shape of the rule rather
 	// than an omission: a boundary of ownership is an RPC, and this service
-	// is on the answering end of one. It publishes nothing and consumes
-	// nothing.
+	// is on the answering end of one. It publishes no events and consumes
+	// nothing; its `audit` block, off by default, sends audit records to
+	// the project's audit writer, which is not an event of this product.
 	Urls struct {
 		// APIVersion is the envelope's: which version of this document the
 		// file is (docs/contracts/config.md, rule 7). Absent is v1, the
@@ -178,6 +200,7 @@ type (
 		TLS        TLS    `json:"tls"`
 		Quota      Quota  `json:"quota"`
 		Limits     Limits `json:"limits"`
+		Audit      Audit  `json:"audit"`
 		// WorkloadToken is who else may call the authenticated listener:
 		// callers that carry a cloud-issued workload token instead of (or
 		// beside) a certificate. Absent means `off`.
@@ -195,6 +218,7 @@ type (
 		Log        Log    `json:"log"`
 		Drain      Drain  `json:"drain"`
 		TLS        TLS    `json:"tls"`
+		Audit      Audit  `json:"audit"`
 		// WorkloadToken is who else may call the authenticated listener; see
 		// Urls.WorkloadToken.
 		WorkloadToken WorkloadToken `json:"workloadToken"`

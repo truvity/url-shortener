@@ -2,6 +2,7 @@ package redirect
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/truvity/url-shortener/internal/api"
+	"github.com/truvity/url-shortener/internal/audit"
 )
 
 // RegisterHumaRoutes registers all Huma API routes for the redirect component
@@ -69,6 +71,11 @@ func RegisterRedirectRoute(ctx context.Context, logger *slog.Logger, humaAPI hum
 
 		// Call business logic (emits events internally)
 		longURL, err := manager.RedirectWithInfo(ctx, input.URLKey, reqInfo)
+		if errors.Is(err, audit.ErrUnavailable) {
+			// The record a 302 depends on was not made durable: nothing
+			// was served, and a retry may succeed.
+			return nil, huma.Error503ServiceUnavailable("try again")
+		}
 		if err != nil {
 			return nil, huma.Error404NotFound("URL not found", err)
 		}
