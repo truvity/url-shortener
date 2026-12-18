@@ -635,6 +635,20 @@ disruption:
 # refuses that caller with nothing but a timeout to say why. The platform
 # turns it on, per install, once it has named its outside callers below.
 networkPolicy:
+  # The release's own traffic: every pod of this release may receive from and
+  # send to every other pod of the same release, on any port, and send to the
+  # instances of the CNPG clusters in `postgresClusters` (this namespace) on
+  # 5432. Off by default, and turned on only where the platform already
+  # restricts these pods: a policy that lists Ingress and Egress isolates the
+  # pods it selects, so on a cluster with no other policy this one would leave
+  # them without DNS (see templates/networkpolicy-in-release.yaml). The
+  # database's own ingress is url-shortener-infra's
+  # `networkPolicy.databaseClients`.
+  #
+  #   postgresClusters: [primary-pg]
+  inRelease:
+    enabled: false
+    postgresClusters: []
   # The URL service. Ingress only, and only to the ports it serves (8080 and
   # `tls.port`), from this release's own `web` and `stat`, its prober when
   # `prober.enabled`, and what `extraFrom` adds. Nothing else is admitted by

@@ -1,0 +1,56 @@
+{{- $dc := (.Values.networkPolicy | default dict).databaseClients | default dict -}}
+{{- if $dc.enabled }}
+{{/*
+Who may reach this product's databases, on the network: the pods of the
+application release, on 5432, into the instances of the CNPG clusters named
+in `clusters`, in this namespace.
+
+On a cluster whose instances already carry an ingress policy (the platform's
+`platformIngress` of truvity/cnpg, which admits the operator, the instances
+and the grants Jobs and nothing else), the application's pods are admitted by
+no rule until one says so; this is that rule, the database side of the
+application chart's `networkPolicy.inRelease` (its egress half).
+
+  - The clients are selected by app.kubernetes.io/instance, the label every
+    pod of the application chart carries: `clientInstance`, by default this
+    pair's install name (`installName`, else this release's own name), the
+    name a platform gives the application release too.
+  - The instances are selected by cnpg.io/cluster, the label the operator puts
+    on them.
+  - Ingress only, and only 5432. A NetworkPolicy ADDS to the policies already
+    selecting a pod: the operator's, the instances' and the grants Jobs' stay
+    what the platform's policy says.
+
+`clusters` may not be empty: a policy that selects nothing is no rule, and a
+switch that is on should say something.
+*/}}
+{{- if not $dc.clusters }}
+{{- fail "networkPolicy.databaseClients.enabled requires a non-empty networkPolicy.databaseClients.clusters: the CNPG clusters whose instances admit the application" }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "url-shortener-infra.installName" . }}-database-clients
+  labels:
+    app.kubernetes.io/name: url-shortener-infra
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: cnpg.io/cluster
+        operator: In
+        values:
+          {{- range $dc.clusters }}
+          - {{ . | quote }}
+          {{- end }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ $dc.clientInstance | default (include "url-shortener-infra.installName" .) }}
+      ports:
+        - protocol: TCP
+          port: 5432
+{{- end }}

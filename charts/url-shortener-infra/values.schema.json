@@ -237,6 +237,38 @@
       "type": "object",
       "description": "The values of the second cnpg-database instance, which renders the counters' database in slot mode. Read only while databases.atom.enabled; validated by that chart's own schema. templates/guard.yaml holds its slot to postgres.extraDatabases.atoom."
     },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Who may reach this product's databases on the network. Off by default.",
+      "properties": {
+        "databaseClients": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Ingress on 5432 into the instances of the named CNPG clusters (this namespace) from the application release's pods. For a cluster whose instances already carry an ingress policy (truvity/cnpg platformIngress).",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "clusters": {
+              "type": "array",
+              "description": "CNPG cluster names, the cnpg.io/cluster label of their instances. Must not be empty when enabled.",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                "maxLength": 63
+              }
+            },
+            "clientInstance": {
+              "type": "string",
+              "description": "The app.kubernetes.io/instance of the application release's pods. Empty: installName, else this release's name.",
+              "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$",
+              "maxLength": 53
+            }
+          }
+        }
+      }
+    },
     "events": {
       "type": "object",
       "additionalProperties": false,
