@@ -981,6 +981,24 @@
               }
             }
           }
+        },
+        "workloadTokenEgress": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Egress on TCP 443, to any address outside `except`, for the components that check workload tokens (urls and redirect, each whose transport is on), so they can fetch the issuers' keys. Rendered only while workloadToken.mode is not off. Turn on only where the platform already restricts these pods' egress: a policy that lists Egress isolates the pods it selects.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "except": {
+              "type": "array",
+              "description": "IPv4 ranges the rule leaves out. The default leaves out the private ranges and the link-local range, instance metadata included.",
+              "items": {
+                "type": "string",
+                "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$"
+              }
+            }
+          }
         }
       }
     },
