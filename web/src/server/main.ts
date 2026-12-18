@@ -115,8 +115,11 @@ async function main(): Promise<void> {
   // happened in a Node service exactly like this one.
   const stopTelemetry = await startTelemetry();
 
-  const urls = urlsClient(cfg.urls.address, cfg.tls, (reason) =>
-    logLine("error", "the URL service's certificate was refused", { reason }),
+  const urls = urlsClient(
+    cfg.urls.address,
+    cfg.tls,
+    (reason) => logLine("error", "the URL service's certificate was refused", { reason }),
+    cfg.workloadToken?.tokenFile,
   );
 
   // The admin endpoints exist only when the configuration switches them on:
@@ -126,8 +129,11 @@ async function main(): Promise<void> {
     cfg.admin?.enabled === true
       ? {
           enabled: true,
-          limits: limitsClient(cfg.urls.address, cfg.tls, (reason) =>
-            logLine("error", "the URL service's certificate was refused", { reason }),
+          limits: limitsClient(
+            cfg.urls.address,
+            cfg.tls,
+            (reason) => logLine("error", "the URL service's certificate was refused", { reason }),
+            cfg.workloadToken?.tokenFile,
           ),
           log: logLine,
         }

@@ -503,7 +503,9 @@ tls:
 #         presented is still judged at the handshake, as ever.
 #   token a request is admitted only with a valid token from an allowed caller.
 #         `urls` still refuses LimitsService to a caller with no certificate,
-#         so the front end (which presents one) must send the token as well.
+#         so the front end (which presents one) must send the token as well
+#         (`web.workloadToken.audience`; `stat.workloadToken.audience` for the
+#         counter, `prober.workloadToken.audience` for the prober).
 #
 # With the mode off nothing below is rendered, and the release is byte for
 # byte what it was. A mode that is not off needs `tls.mode` permissive or
@@ -535,8 +537,11 @@ workloadToken:
   issuers: []
   # The callers admitted, EXACTLY, as (issuer, subject) pairs: a cluster's
   # subject names no cluster, so the issuer is half of the identity. No
-  # wildcards. The issuer must be one of `issuers`. A component's own
-  # ServiceAccount and a namespace's `default` account are refused.
+  # wildcards. The issuer must be one of `issuers`. The ServiceAccounts of this
+  # release's `urls` and `redirect` and a namespace's `default` account are
+  # refused; the release's `web`, `stat` and prober accounts are not, and are
+  # what `web.workloadToken`, `stat.workloadToken` and `prober.workloadToken`
+  # send a token for.
   #
   #   - issuer: https://oidc.example.com/id/EXAMPLE
   #     subject: system:serviceaccount:some-namespace:some-account
@@ -602,6 +607,30 @@ web:
   # true, so an install that never sets it renders exactly as before.
   admin:
     enabled: false
+
+  # A workload token for the front end's calls to `urls`, the same as the
+  # prober's (`prober.workloadToken`): with an audience named, the pod gets a
+  # projected ServiceAccount token (600 s, that audience), re-read for every
+  # request and sent as `Workload-Token` on the https calls to `urls`, beside
+  # the certificate. Empty (the default) sends none and the release is byte for
+  # byte what it was. Needs the transport on for `urls`.
+  #
+  # The audience is `urls`'s own (`workloadToken.audience`). With
+  # `workloadToken.mode: token` on `urls`, the front end's account
+  # (`system:serviceaccount:<namespace>:<release>-web` unless named in
+  # `serviceAccount.components.web`) is listed in `workloadToken.callers`, and
+  # it needs this audience set or `urls` refuses it.
+  workloadToken:
+    audience: ""
+
+# The click counter's own settings.
+stat:
+  # A workload token for the counter's calls to `urls`; see `web.workloadToken`
+  # and `prober.workloadToken`. List the counter's account
+  # (`system:serviceaccount:<namespace>:<release>-stat` unless named in
+  # `serviceAccount.components.stat`) in `workloadToken.callers`.
+  workloadToken:
+    audience: ""
 
 # An explicit replica count for one component, which wins over `availability`
 # (single: one, high: two). Left out, `availability` decides: one instance

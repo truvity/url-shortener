@@ -195,6 +195,145 @@ func TestTheProberProjectsAWorkloadToken(t *testing.T) {
 	}
 }
 
+// The base of the tests of `web` and `stat`: mode token, the callers of the
+// release (the prober, the front end, the counter) and each sending its token
+// (testdata/workload-token-callers.yaml).
+func callersValues(extra ...string) []string {
+	return append([]string{"-f", filepath.Join("testdata", "workload-token-callers.yaml")}, extra...)
+}
+
+// deploymentPod is the pod spec of the Deployment named name.
+func deploymentPod(t *testing.T, out, name string) map[string]any {
+	t.Helper()
+	for _, m := range documents(t, out) {
+		if m["kind"] == "Deployment" && docNameOf(m) == name {
+			return m["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+		}
+	}
+	t.Fatalf("no Deployment %s:\n%s", name, out)
+	return nil
+}
+
+// tokenVolumes counts the projected workload-token volumes of a pod and checks
+// each is the 600 s token of the audience, and that the one container mounts
+// it read-only where the configuration says.
+func tokenVolumes(t *testing.T, pod map[string]any, audience string) (volumes, mounts int) {
+	t.Helper()
+	vols, _ := pod["volumes"].([]any)
+	for _, v := range vols {
+		vol := v.(map[string]any)
+		if vol["name"] != "workload-token" {
+			continue
+		}
+		volumes++
+		src := vol["projected"].(map[string]any)["sources"].([]any)[0].(map[string]any)["serviceAccountToken"].(map[string]any)
+		if src["audience"] != audience || fmt.Sprint(src["expirationSeconds"]) != "600" || src["path"] != "token" {
+			t.Errorf("the projected token is %v", src)
+		}
+	}
+	for _, c := range pod["containers"].([]any) {
+		vms, _ := c.(map[string]any)["volumeMounts"].([]any)
+		for _, m := range vms {
+			if mm := m.(map[string]any); mm["name"] == "workload-token" {
+				mounts++
+				if mm["mountPath"] != "/var/run/workload-token" || mm["readOnly"] != true {
+					t.Errorf("the token is mounted as %v, want read-only at /var/run/workload-token", mm)
+				}
+			}
+		}
+	}
+	return volumes, mounts
+}
+
+// `web` and `stat` project the same token as the prober (600 s, the audience
+// named), mount it read-only at the path their configuration names, and the
+// configuration is what their binaries accept. The chart admits their accounts
+// as callers of `urls`, and still refuses its own two components and the
+// default account.
+func TestWebAndStatProjectAWorkloadToken(t *testing.T) {
+	out, err := render(t, callersValues()...)
+	if err != nil {
+		t.Fatalf("the chart does not render with web, stat and the prober as callers: %v\n%s", err, out)
+	}
+	for _, c := range []string{"web", "stat"} {
+		t.Run(c, func(t *testing.T) {
+			pod := deploymentPod(t, out, "example-"+c)
+			if v, m := tokenVolumes(t, pod, "url-shortener-peer"); v != 1 || m != 1 {
+				t.Errorf("%d token volumes and %d mounts, want one of each", v, m)
+			}
+			if got, _ := pod["serviceAccountName"].(string); got != "example-"+c {
+				t.Errorf("%s runs as %q, want its own account", c, got)
+			}
+			doc := conformance.ConfigMapData(t, []byte(out), c+".yaml")
+			conformance.ValidDocument(t, doc, config.Read(c+".json"))
+			if !strings.Contains(string(doc), "tokenFile: /var/run/workload-token/token") {
+				t.Errorf("the configuration of %s does not name the token file:\n%s", c, doc)
+			}
+			if !strings.Contains(string(doc), "mode: strict") {
+				t.Errorf("%s dropped its certificate:\n%s", c, doc)
+			}
+		})
+	}
+	// The components that do not call `urls` are untouched.
+	for _, c := range []string{"redirect", "urls", "log"} {
+		if v, m := tokenVolumes(t, deploymentPod(t, out, "example-"+c), "-"); v != 0 || m != 0 {
+			t.Errorf("%s has %d token volumes and %d mounts", c, v, m)
+		}
+	}
+	urls := string(conformance.ConfigMapData(t, []byte(out), "urls.yaml"))
+	for _, want := range []string{"mode: token", "system:serviceaccount:default:example-web",
+		"system:serviceaccount:default:example-stat", "system:serviceaccount:default:example-prober"} {
+		if !strings.Contains(urls, want) {
+			t.Errorf("urls lacks %q:\n%s", want, urls)
+		}
+	}
+
+	// One without an audience sends none, and the other is unaffected.
+	for c, other := range map[string]string{"web": "stat", "stat": "web"} {
+		plain, err := render(t, callersValues("--set", c+".workloadToken.audience=")...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, m := tokenVolumes(t, deploymentPod(t, plain, "example-"+c), "-"); v != 0 || m != 0 {
+			t.Errorf("%s projects a token with no audience named", c)
+		}
+		if strings.Contains(string(conformance.ConfigMapData(t, []byte(plain), c+".yaml")), "workloadToken") {
+			t.Errorf("%s names a token file with no audience named", c)
+		}
+		if v, m := tokenVolumes(t, deploymentPod(t, plain, "example-"+other), "url-shortener-peer"); v != 1 || m != 1 {
+			t.Errorf("%s lost its token when %s turned its own off", other, c)
+		}
+	}
+}
+
+// The token of `web` and `stat` is sent over TLS only, so an audience with the
+// transport of `urls` off is refused at render time; the callers' rule is the
+// one the dual render holds, with the prober, web and stat accounts allowed.
+func TestWebAndStatWorkloadTokenRefusalsAndCallers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		set  []string
+		want string
+	}{
+		"web with the transport off":  {[]string{"--set", "tls.mode=off", "--set", "tls.components.urls.mode=off", "--set", "workloadToken.mode=off", "--set", "prober.workloadToken.audience="}, "web.workloadToken.audience needs"},
+		"stat with the transport off": {[]string{"--set", "tls.mode=off", "--set", "tls.components.urls.mode=off", "--set", "workloadToken.mode=off", "--set", "prober.workloadToken.audience=", "--set", "web.workloadToken.audience="}, "stat.workloadToken.audience needs"},
+		"urls as a caller":            {[]string{"--set", "workloadToken.callers[0].subject=system:serviceaccount:default:example-urls"}, "must not admit itself"},
+		"redirect as a caller":        {[]string{"--set", "workloadToken.callers[0].subject=system:serviceaccount:default:example-redirect"}, "must not admit itself"},
+		"the default account":         {[]string{"--set", "workloadToken.callers[1].subject=system:serviceaccount:default:default"}, "default ServiceAccount"},
+		"a key nothing reads":         {[]string{"--set", "web.workloadToken.header=X-Token"}, "header"},
+		"a key nothing reads (stat)":  {[]string{"--set", "stat.workloadToken.tokenFile=/x"}, "tokenFile"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := render(t, callersValues(tc.set...)...)
+			if err == nil {
+				t.Fatalf("rendered, and should not have:\n%s", out)
+			}
+			if !strings.Contains(out, tc.want) {
+				t.Errorf("the refusal does not mention %q:\n%s", tc.want, out)
+			}
+		})
+	}
+}
+
 // The network: a caller outside the release is let in by the operator's own
 // rule, and this chart restricts no egress, so the issuer's hosts stay
 // reachable. The test names what the PR says.

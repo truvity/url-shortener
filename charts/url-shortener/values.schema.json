@@ -850,6 +850,29 @@
           "properties": {
             "enabled": { "type": "boolean" }
           }
+        },
+        "workloadToken": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "A workload token for the front end's calls to `urls`. With an audience set, the pod gets a projected ServiceAccount token (600 s, that audience), re-read for every request and sent as `Workload-Token` on its https calls to `urls`, beside its certificate. Empty sends none. Needs the transport on for `urls`.",
+          "properties": {
+            "audience": { "type": "string" }
+          }
+        }
+      }
+    },
+    "stat": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The click counter's own settings.",
+      "properties": {
+        "workloadToken": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "A workload token for the counter's calls to `urls`. With an audience set, the pod gets a projected ServiceAccount token (600 s, that audience), re-read for every request and sent as `Workload-Token` on its https calls to `urls`, beside its certificate. Empty sends none. Needs the transport on for `urls`.",
+          "properties": {
+            "audience": { "type": "string" }
+          }
         }
       }
     },

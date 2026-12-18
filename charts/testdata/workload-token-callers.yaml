@@ -1,0 +1,57 @@
+# The peer listener of `urls` admits only a workload token (`workloadToken.mode:
+# token`), from the three components of this release that call it: the front
+# end (`web`), the click counter (`stat`) and the prober. Each projects a token
+# for the audience of `urls` and sends it beside its certificate.
+#
+# The release is `example` in namespace `default` under `helm template`, so the
+# callers are system:serviceaccount:default:example-web, ...-stat and
+# ...-prober. The chart refuses `urls` and `redirect` as callers, and these
+# three are not refused.
+database:
+  host: pg
+  clusterDomain: cluster.example
+  tls:
+    rootCA:
+      configMapName: pg-ca
+  migration:
+    passwordSecret: owner
+  app:
+    passwordSecret: app
+events:
+  url: nats://nats:4222
+archive:
+  bucket:
+    name: archive
+serviceAccount:
+  app:
+    name: archiver
+tls:
+  mode: permissive
+  components:
+    urls:
+      mode: strict
+  trustDomain: example.invalid
+workloadToken:
+  mode: token
+  audience: url-shortener-peer
+  issuers:
+    - issuer: https://oidc.example.com/id/EXAMPLE
+      algorithms: [RS256]
+      maxLifetimeSeconds: 600
+  callers:
+    - issuer: https://oidc.example.com/id/EXAMPLE
+      subject: system:serviceaccount:default:example-prober
+    - issuer: https://oidc.example.com/id/EXAMPLE
+      subject: system:serviceaccount:default:example-web
+    - issuer: https://oidc.example.com/id/EXAMPLE
+      subject: system:serviceaccount:default:example-stat
+prober:
+  enabled: true
+  workloadToken:
+    audience: url-shortener-peer
+web:
+  workloadToken:
+    audience: url-shortener-peer
+stat:
+  workloadToken:
+    audience: url-shortener-peer

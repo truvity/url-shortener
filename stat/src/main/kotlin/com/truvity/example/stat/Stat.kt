@@ -105,10 +105,14 @@ typealias Nats_ = com.truvity.example.stat.Nats
 // built OkHttpClient as a bare Call.Factory (the `newInterceptor` this
 // used to add to the builder is gone). [urlsClient] adapts that back into
 // the OkHttpClient type Connect's client takes.
-internal fun urlsHttpClientBuilder(tls: Tls?): OkHttpClient.Builder {
+//
+// [tokenFile] is the workload token sent, as `Workload-Token`, on the calls
+// to an https address (see [WorkloadTokenInterceptor]); null sends none.
+internal fun urlsHttpClientBuilder(tls: Tls?, tokenFile: String? = null): OkHttpClient.Builder {
     val builder =
         OkHttpClient.Builder()
             .callTimeout(Duration.ofSeconds(10))
+            .apply { tokenFile?.let { addInterceptor(WorkloadTokenInterceptor(Path.of(it))) } }
             // The call is made on ANOTHER thread, and the current span
             // lives in a thread-local: without this the client span is
             // created with no parent and every click starts a trace of its
@@ -163,8 +167,13 @@ internal fun instrument(client: OkHttpClient, openTelemetry: OpenTelemetry): OkH
     }
 }
 
-fun urlsClient(address: String, tls: Tls?, openTelemetry: OpenTelemetry): UrlsServiceClient =
-    urlsServiceClient(address, instrument(urlsHttpClientBuilder(tls).build(), openTelemetry))
+fun urlsClient(
+    address: String,
+    tls: Tls?,
+    openTelemetry: OpenTelemetry,
+    tokenFile: String? = null,
+): UrlsServiceClient =
+    urlsServiceClient(address, instrument(urlsHttpClientBuilder(tls, tokenFile).build(), openTelemetry))
 
 /** The Connect client over an already-built (and already-instrumented) [http] client. */
 internal fun urlsServiceClient(address: String, http: OkHttpClient): UrlsServiceClient {
