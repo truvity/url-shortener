@@ -359,6 +359,25 @@ cnpg-database-atom:
     networkPolicy:
       dnsTo: []
 
+# Who may reach this product's databases, on the network. `databaseClients`
+# admits the application release's pods into the instances of the CNPG
+# clusters in `clusters` (this namespace) on 5432, and nothing else: for a
+# cluster whose instances already carry an ingress policy (truvity/cnpg's
+# `platformIngress`, which admits only the operator, the instances and the
+# grants Jobs). The client side is the application chart's
+# `networkPolicy.inRelease`. `clientInstance` is the application release's
+# app.kubernetes.io/instance; empty means `installName`, else this release's
+# own name (see templates/database-clients.yaml).
+#
+#   databaseClients:
+#     enabled: true
+#     clusters: [primary-pg]
+networkPolicy:
+  databaseClients:
+    enabled: false
+    clusters: []
+    clientInstance: ""
+
 events:
   # The stream's name and its two subjects are NOT here. Both are
   # cluster-global on the broker, computed from this install's namespace

@@ -8,6 +8,22 @@ subjects under them are the GitHub Release's own list.
 
 ### Added
 
+- **The release's own traffic and its database's ingress, as explicit
+  policies, off by default.**
+  - `networkPolicy.inRelease` in `charts/url-shortener` renders
+    `<release>-in-release`. Every pod of the release takes ingress from, and
+    sends egress to, the release's other pods on any port. It also reaches
+    the instances of the CNPG clusters in `postgresClusters` (this
+    namespace) on 5432.
+  - `networkPolicy.databaseClients` in `charts/url-shortener-infra` renders
+    `<install>-database-clients`. It admits the application release's pods,
+    by `app.kubernetes.io/instance`, into the named clusters' instances on
+    5432. Use it for a cluster whose instances already carry the platform's
+    ingress policy.
+  - Turn both on only where the platform already restricts these pods: a
+    policy that lists a direction isolates the pods it selects in that
+    direction.
+  - Off renders byte for byte what the charts rendered before.
 - **Usage metering and security records for audit's writer, off by default**
   (`audit` in `charts/url-shortener`, and in the `urls` and `redirect`
   configuration). On, `urls` and `redirect` send their records through

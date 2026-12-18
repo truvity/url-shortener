@@ -1,0 +1,70 @@
+{{- if not (include "url-shortener.alertsRemote" .) -}}
+{{- $in := .Values.networkPolicy.inRelease | default dict -}}
+{{- if $in.enabled }}
+{{/*
+What this release's own pods say to each other, and to its database, on the
+network.
+
+Every pod of the release (the five components, the prober and the migration
+Job; all carry app.kubernetes.io/instance) may receive from and send to every
+other pod of the SAME release, on any port: web, stat and the prober calling
+`urls`, the prober calling `redirect`, whatever the chart wires between its
+own components. And each may reach the instances of the CNPG clusters named
+in `postgresClusters`, in this namespace, on 5432.
+
+  - It is the release, not the namespace: a pod of this namespace that is not
+    of this release is not admitted by THIS object.
+  - The database side is not here. Whether the instances let these pods in is
+    the database's own ingress policy (url-shortener-infra
+    `networkPolicy.databaseClients`, or the platform's); this is the client's
+    egress half.
+  - Peers are selected by instance (and by cnpg.io/cluster), never by
+    app.kubernetes.io/version (see templates/networkpolicy.yaml).
+  - Nothing else: DNS, the broker, the telemetry gateway, the object store and
+    the issuers stay with the policies that already allow them
+    (`networkPolicy.workloadTokenEgress` for the issuers).
+
+Turn this on only where the platform already restricts these pods: a policy
+that lists Egress (or Ingress) isolates the pods it selects in that
+direction, so on a cluster with no other policy this one would be the only
+one, and the pods would lose DNS and everything outside the release.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "url-shortener.name" . }}-in-release
+  labels:
+    {{- include "url-shortener.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+    {{- with $in.postgresClusters }}
+    - to:
+        - podSelector:
+            matchExpressions:
+              - key: cnpg.io/cluster
+                operator: In
+                values:
+                  {{- range . }}
+                  - {{ . | quote }}
+                  {{- end }}
+      ports:
+        - protocol: TCP
+          port: 5432
+    {{- end }}
+{{- end }}
+{{- end }}

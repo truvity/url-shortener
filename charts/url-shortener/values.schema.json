@@ -924,6 +924,25 @@
       "additionalProperties": false,
       "description": "Who may reach a component on the network. Off by default.",
       "properties": {
+        "inRelease": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Ingress and egress among this release's own pods (any port), and egress to the instances of the named CNPG clusters in this namespace on 5432. Turn on only where the platform already restricts these pods: a policy that lists Ingress and Egress isolates the pods it selects.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "postgresClusters": {
+              "type": "array",
+              "description": "CNPG cluster names (the cnpg.io/cluster label of their instances) in this namespace that the release's pods reach on 5432.",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                "maxLength": 63
+              }
+            }
+          }
+        },
         "urls": {
           "type": "object",
           "additionalProperties": false,
