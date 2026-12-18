@@ -2,6 +2,7 @@ package charts_test
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -162,6 +163,152 @@ func TestAnAddressRangeIsNotAPeerOfTheUrlsPolicy(t *testing.T) {
 func TestTheRemoteAlertsRenderNoNetworkPolicy(t *testing.T) {
 	out, err := render(t, "--set", "alerts.remote.enabled=true", "--set", "alerts.remote.clusterName=stage",
 		"--set", "alerts.remote.namespace=url-shortener", "--set", "networkPolicy.urls.enabled=true")
+	if err != nil {
+		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "NetworkPolicy") {
+		t.Errorf("a remote-alerts render holds a NetworkPolicy:\n%s", out)
+	}
+}
+
+// The workload-token egress (templates/networkpolicy-egress.yaml): its own
+// switch, and only while the mode is not off.
+
+const egressPolicy = "example-workload-token-egress"
+
+// dualWith renders the dual-mode example with more arguments.
+func dualWith(extra ...string) []string {
+	return append([]string{"-f", filepath.Join("testdata", "workload-token-dual.yaml")}, extra...)
+}
+
+// egressOf reads the one egress rule of the policy: its selected components,
+// its policy types, the cidr, the except list and the ports.
+func egressOf(t *testing.T, policy map[string]any) (components, types []string, cidr string, except, ports []string) {
+	t.Helper()
+	spec, _ := policy["spec"].(map[string]any)
+	sel, _ := spec["podSelector"].(map[string]any)
+	if ml, _ := sel["matchLabels"].(map[string]any); ml["app.kubernetes.io/instance"] != "example" || len(ml) != 1 {
+		t.Errorf("matchLabels = %v, want the instance alone", ml)
+	}
+	exprs, _ := sel["matchExpressions"].([]any)
+	if len(exprs) != 1 {
+		t.Fatalf("matchExpressions = %v, want one", exprs)
+	}
+	e, _ := exprs[0].(map[string]any)
+	if e["key"] != "app.kubernetes.io/component" || e["operator"] != "In" {
+		t.Errorf("the expression is %v, want app.kubernetes.io/component In", e)
+	}
+	for _, v := range e["values"].([]any) {
+		components = append(components, fmt.Sprint(v))
+	}
+	for _, v := range spec["policyTypes"].([]any) {
+		types = append(types, fmt.Sprint(v))
+	}
+	rules, _ := spec["egress"].([]any)
+	if len(rules) != 1 {
+		t.Fatalf("the policy has %d egress rules, want 1", len(rules))
+	}
+	rule, _ := rules[0].(map[string]any)
+	to, _ := rule["to"].([]any)
+	if len(to) != 1 {
+		t.Fatalf("the rule has %d peers, want 1", len(to))
+	}
+	block, _ := to[0].(map[string]any)["ipBlock"].(map[string]any)
+	cidr, _ = block["cidr"].(string)
+	for _, x := range block["except"].([]any) {
+		except = append(except, fmt.Sprint(x))
+	}
+	for _, p := range rule["ports"].([]any) {
+		port, _ := p.(map[string]any)
+		ports = append(ports, fmt.Sprintf("%v/%v", port["protocol"], port["port"]))
+	}
+	return components, types, cidr, except, ports
+}
+
+// Off by default, even in dual mode; on but with the mode off, nothing either.
+func TestTheWorkloadTokenEgressIsOptIn(t *testing.T) {
+	for name, args := range map[string][]string{
+		"dual, switch left off": dualWith(),
+		"switch on, mode off":   dualWith("--set", "networkPolicy.workloadTokenEgress.enabled=true", "--set", "workloadToken.mode=off"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := render(t, args...)
+			if err != nil {
+				t.Fatalf("the chart does not render: %v\n%s", err, out)
+			}
+			if _, ok := policiesOf(t, out)[egressPolicy]; ok {
+				t.Errorf("%s rendered", egressPolicy)
+			}
+		})
+	}
+}
+
+// On, it selects the verifying components by instance and component, lists
+// Egress alone, and allows TCP 443 to any address outside the default ranges.
+func TestTheWorkloadTokenEgressAllows443ToPublicAddresses(t *testing.T) {
+	out, err := render(t, dualWith("--set", "networkPolicy.workloadTokenEgress.enabled=true")...)
+	if err != nil {
+		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+	p, ok := policiesOf(t, out)[egressPolicy]
+	if !ok {
+		t.Fatalf("no %s:\n%s", egressPolicy, out)
+	}
+	components, types, cidr, except, ports := egressOf(t, p)
+	if !slices.Equal(components, []string{"urls", "redirect"}) {
+		t.Errorf("components = %v, want [urls redirect]", components)
+	}
+	if !slices.Equal(types, []string{"Egress"}) {
+		t.Errorf("policyTypes = %v, want [Egress]", types)
+	}
+	if cidr != "0.0.0.0/0" {
+		t.Errorf("cidr = %q", cidr)
+	}
+	if want := []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"}; !slices.Equal(except, want) {
+		t.Errorf("except = %v, want %v", except, want)
+	}
+	if !slices.Equal(ports, []string{"TCP/443"}) {
+		t.Errorf("ports = %v, want [TCP/443]", ports)
+	}
+}
+
+// A component whose transport is off serves no peer listener and checks no
+// token, so it is not selected; with neither on, the mode is refused anyway.
+func TestTheWorkloadTokenEgressFollowsTheVerifyingComponents(t *testing.T) {
+	out, err := render(t, dualWith("--set", "networkPolicy.workloadTokenEgress.enabled=true",
+		"--set", "tls.components.redirect.mode=off")...)
+	if err != nil {
+		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+	components, _, _, _, _ := egressOf(t, policiesOf(t, out)[egressPolicy])
+	if !slices.Equal(components, []string{"urls"}) {
+		t.Errorf("components = %v, want [urls]", components)
+	}
+}
+
+// `except` is the operator's: it can be narrowed, and a value that is not an
+// IPv4 range is refused.
+func TestTheWorkloadTokenEgressExceptIsTheOperators(t *testing.T) {
+	out, err := render(t, dualWith("--set", "networkPolicy.workloadTokenEgress.enabled=true",
+		"--set", "networkPolicy.workloadTokenEgress.except={169.254.169.254/32}")...)
+	if err != nil {
+		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+	_, _, _, except, _ := egressOf(t, policiesOf(t, out)[egressPolicy])
+	if !slices.Equal(except, []string{"169.254.169.254/32"}) {
+		t.Errorf("except = %v", except)
+	}
+	if out, err := render(t, dualWith("--set", "networkPolicy.workloadTokenEgress.enabled=true",
+		"--set", "networkPolicy.workloadTokenEgress.except={oidc.example.com}")...); err == nil {
+		t.Errorf("a host name was accepted as a range:\n%s", out)
+	}
+}
+
+// Only the alert rules render for an install evaluated elsewhere.
+func TestTheRemoteAlertsRenderNoWorkloadTokenEgress(t *testing.T) {
+	out, err := render(t, dualWith("--set", "networkPolicy.workloadTokenEgress.enabled=true",
+		"--set", "alerts.remote.enabled=true", "--set", "alerts.remote.clusterName=stage",
+		"--set", "alerts.remote.namespace=url-shortener")...)
 	if err != nil {
 		t.Fatalf("the chart does not render: %v\n%s", err, out)
 	}

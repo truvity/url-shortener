@@ -196,8 +196,9 @@ func TestTheProberProjectsAWorkloadToken(t *testing.T) {
 }
 
 // The network: a caller outside the release is let in by the operator's own
-// rule, and this chart restricts no egress, so the issuer's hosts stay
-// reachable. The test names what the PR says.
+// rule, and the mode alone restricts no egress, so the issuer's hosts stay
+// reachable. The egress rule for the issuers is a switch of its own
+// (networkPolicy.workloadTokenEgress, networkpolicy_test.go), off here.
 func TestWorkloadTokenAddsNoNetworkPolicy(t *testing.T) {
 	base, err := render(t, dualValues("--set", "workloadToken.mode=off")...)
 	if err != nil {

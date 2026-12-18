@@ -512,11 +512,10 @@ tls:
 #
 # A caller from another namespace also needs the network to let it in:
 # `networkPolicy.urls.extraFrom` for `urls` (this chart renders no policy for
-# `redirect`). This chart renders no egress policy, so nothing here restricts
-# the pods from reaching an issuer's discovery and key hosts; where the
-# platform does restrict egress, a rule by port 443 is needed (a
-# NetworkPolicy cannot match a host name) for the pods that serve the peer
-# listener, whenever the mode is not off.
+# `redirect`). Where the platform restricts egress, the pods that serve the
+# peer listener also need to reach an issuer's discovery and key hosts on 443:
+# `networkPolicy.workloadTokenEgress` renders that rule (off by default; a
+# NetworkPolicy cannot match a host name, so it is by port and range).
 workloadToken:
   mode: "off"
   # The one audience a token must carry: this service's own. The same value
@@ -685,6 +684,23 @@ networkPolicy:
   web:
     enabled: false
     from: []
+  # Egress on TCP 443 for the components that check workload tokens (`urls`
+  # and `redirect`, each whose peer listener is on), so they can fetch the
+  # issuers' discovery documents and key sets. Rendered only while
+  # `workloadToken.mode` is not off. Off by default, and turned on only where
+  # the platform already restricts these pods' egress: a policy that lists
+  # Egress isolates the pods it selects, so on a cluster with no other egress
+  # policy this one would leave them nothing but 443 (see
+  # templates/networkpolicy-egress.yaml). A NetworkPolicy cannot name a host,
+  # so the rule is any address outside `except`, which by default leaves out
+  # the private ranges and the link-local range (instance metadata included).
+  workloadTokenEgress:
+    enabled: false
+    except:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 169.254.0.0/16
 
 resources:
   # Every component is limited in memory: with no limit a leak or a spike takes

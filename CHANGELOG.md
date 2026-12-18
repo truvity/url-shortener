@@ -40,6 +40,17 @@ subjects under them are the GitHub Release's own list.
   in `drift`. They are payloads, which audit's configuration loader reads as
   they are: the deployment publishes each as a plain document (`kind`, `seq`,
   `payload`) to the writer's configuration source.
+- **An egress rule for the workload-token issuers, off by default**
+  (`networkPolicy.workloadTokenEgress` in `charts/url-shortener`). On, and
+  while `workloadToken.mode` is not off, the chart renders the NetworkPolicy
+  `<release>-workload-token-egress`. It selects `urls` and `redirect` (each
+  whose transport is on) and allows TCP 443 to `0.0.0.0/0` outside `except`,
+  so they can fetch the issuers' discovery documents and key sets. `except`
+  defaults to the private ranges and the link-local range (`10.0.0.0/8`,
+  `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`). Turn it on only where
+  the platform already restricts these pods' egress: a policy that lists
+  Egress isolates the pods it selects. Off renders byte for byte what the
+  chart rendered before.
 
 ### Dependencies
 
