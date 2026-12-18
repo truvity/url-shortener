@@ -1,0 +1,74 @@
+{{- if not (include "url-shortener.alertsRemote" .) -}}
+{{- $egress := .Values.networkPolicy.workloadTokenEgress | default dict -}}
+{{- $mode := (.Values.workloadToken | default dict).mode | default "off" -}}
+{{- if and $egress.enabled (ne $mode "off") -}}
+{{- $verifiers := list -}}
+{{- range (list "urls" "redirect") -}}
+{{- if ne (include "url-shortener.tlsMode" (dict "root" $ "component" .)) "off" -}}
+{{- $verifiers = append $verifiers . -}}
+{{- end -}}
+{{- end -}}
+{{- if $verifiers }}
+{{/*
+Where the components that check workload tokens may connect to fetch the
+issuers' keys, on the network.
+
+With `workloadToken.mode` dual or token, `urls` and `redirect` (each whose peer
+listener is on: its transport is not off) read each issuer's discovery document
+and key set over HTTPS, and read them again when a token names a key they have
+not seen. This allows exactly that: egress on TCP 443 from those pods to any
+address outside `except`.
+
+  - A NetworkPolicy cannot name a host, and the issuer's addresses are not
+    stable, so the rule is by port and by address range, not by host.
+  - `except` keeps the rule off the private and link-local ranges by default,
+    the instance metadata address among them: an issuer is a public HTTPS
+    endpoint, and nothing in the cluster or the VPC is reached through this
+    rule. Name an issuer served on a private address by narrowing `except`.
+  - Peers are selected by component and instance, never by
+    app.kubernetes.io/version (see templates/networkpolicy.yaml).
+  - Egress only, and only 443. Everything else these pods reach (the database,
+    the broker, DNS, the telemetry gateway) is left to the policies that
+    already allow it.
+
+Turn this on only where the platform already restricts these pods' egress.
+A NetworkPolicy that lists Egress makes the pods it selects egress-isolated:
+from then on they reach only what SOME egress policy allows. Under a platform
+baseline that allows the rest, this object only ADDS the issuers; on a cluster
+with no egress policy at all, it would be the only one, and the pods would
+lose everything but 443. That is why it has a switch of its own and is not
+implied by the mode.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "url-shortener.name" . }}-workload-token-egress
+  labels:
+    {{- include "url-shortener.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values:
+          {{- range $verifiers }}
+          - {{ . }}
+          {{- end }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            {{- with $egress.except }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
+{{- end }}
+{{- end }}
