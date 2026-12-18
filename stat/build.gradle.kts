@@ -4,8 +4,8 @@
 // owns the table to count it. It holds no database credential: the table is
 // somebody else's property, and this component has an address.
 plugins {
-    kotlin("jvm") version "2.4.21"
-    kotlin("plugin.spring") version "2.4.21"
+    kotlin("jvm") version "2.5.0"
+    kotlin("plugin.spring") version "2.5.0"
     id("org.springframework.boot") version "3.5.16"
     id("io.spring.dependency-management") version "1.1.7"
     id("com.google.protobuf") version "0.10.1"
@@ -103,7 +103,7 @@ dependencies {
     implementation("com.connectrpc:connect-kotlin:0.9.0")
     implementation("com.connectrpc:connect-kotlin-okhttp:0.9.0")
     implementation("com.connectrpc:connect-kotlin-google-java-ext:0.9.0")
-    implementation("com.google.protobuf:protobuf-java:4.36.2")
+    implementation("com.google.protobuf:protobuf-java:4.37.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
@@ -158,7 +158,7 @@ val writeConnectGenerator by tasks.registering {
 }
 
 protobuf {
-    protoc { artifact = "com.google.protobuf:protoc:4.36.2" }
+    protoc { artifact = "com.google.protobuf:protoc:4.37.0" }
     plugins {
         create("connectkt") {
             path = connectGeneratorScript.get().asFile.absolutePath
