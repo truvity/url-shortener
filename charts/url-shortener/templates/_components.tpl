@@ -119,6 +119,11 @@ volumes. */ -}}
 {{- $volumes = append $volumes (dict "name" "tmp" "emptyDir" (dict "sizeLimit" "64Mi")) -}}
 {{- $mounts = append $mounts (dict "name" "tmp" "mountPath" "/tmp") -}}
 {{- end -}}
+{{- if or (eq $name "web") (eq $name "stat") -}}
+{{- /* The workload token these two send to `urls`: only with an audience named (`<component>.workloadToken.audience`), so without one nothing is added. */ -}}
+{{- $volumes = concat $volumes (include "url-shortener.callerTokenVolume" . | fromYamlArray) -}}
+{{- $mounts = concat $mounts (include "url-shortener.callerTokenMount" . | fromYamlArray) -}}
+{{- end -}}
 {{- with (get ($v.jvmOptions | default dict) $name) -}}
 {{- $env = append $env (dict "name" "JAVA_TOOL_OPTIONS" "value" .) -}}
 {{- end -}}
@@ -308,6 +313,7 @@ checkWebAccountForLimits): the grant is the account, not the component. */ -}}
 {{- $tls := include "url-shortener.clientTLS" $root | fromJson -}}
 {{- if $tls -}}{{- $_ := set $cfg "tls" $tls -}}{{- end -}}
 {{- $_ := set $cfg "urls" (dict "address" (include "url-shortener.urlsAddress" $root)) -}}
+{{- with include "url-shortener.callerTokenConfig" (dict "root" $root "component" "stat") | fromJson -}}{{- $_ := set $cfg "workloadToken" . -}}{{- end -}}
 {{- $_ := set $cfg "events" (dict
   "nats" (include "url-shortener.natsConfig" (dict "root" $root "identity" false) | fromJson)
   "consumer" (dict "stream" (include "url-shortener.eventsStream" $root) "durable" (include "url-shortener.statConsumer" $root) "subject" (include "url-shortener.redirectSubject" $root))) -}}
@@ -332,6 +338,7 @@ checkWebAccountForLimits): the grant is the account, not the component. */ -}}
 {{- $tls := include "url-shortener.clientTLS" $root | fromJson -}}
 {{- if $tls -}}{{- $_ := set $cfg "tls" $tls -}}{{- end -}}
 {{- $_ := set $cfg "urls" (dict "address" (include "url-shortener.urlsAddress" $root)) -}}
+{{- with include "url-shortener.callerTokenConfig" (dict "root" $root "component" "web") | fromJson -}}{{- $_ := set $cfg "workloadToken" . -}}{{- end -}}
 {{- $_ := set $cfg "assets" (dict "directory" "/app/assets") -}}
 {{- else if eq $name "log" -}}
 {{- $bucket := $v.archive.bucket -}}

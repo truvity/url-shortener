@@ -44,7 +44,7 @@ class StatApplication {
     // ordinary bean graph, not a bootstrap race.
     @Bean
     fun counter(config: Config, openTelemetry: OpenTelemetry): urlshortener.v1.UrlsServiceClient =
-        urlsClient(config.urlsAddress, config.tls, openTelemetry)
+        urlsClient(config.urlsAddress, config.tls, openTelemetry, config.workloadTokenFile)
 }
 
 /**

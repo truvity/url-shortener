@@ -6,6 +6,8 @@
  * point of a schema living in the repository with a build configuration
  * beside it.
  */
+import { readFile } from "node:fs/promises";
+
 import { createClient, type Client, type Interceptor } from "@connectrpc/connect";
 import { context, propagation, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
 import { createGrpcTransport } from "@connectrpc/connect-node";
@@ -25,9 +27,17 @@ import { UrlsService } from "../gen/urlshortener/v1/urls_pb.ts";
  * The address carries that decision because the chart renders the address.
  * With `tls` on, the connection presents the mounted identity and trusts the
  * platform's bundle (tls.ts); Node's own roots would never include it.
+ *
+ * With `tokenFile` set, every call to an https address also carries the
+ * workload token in that file (see {@link workloadToken}).
  */
-export function urlsClient(address: string, tls?: Tls, report?: Report): Client<typeof UrlsService> {
-  return createClient(UrlsService, transport(address, tls, report));
+export function urlsClient(
+  address: string,
+  tls?: Tls,
+  report?: Report,
+  tokenFile?: string,
+): Client<typeof UrlsService> {
+  return createClient(UrlsService, transport(address, tls, report, tokenFile));
 }
 
 /**
@@ -40,16 +50,56 @@ export function urlsClient(address: string, tls?: Tls, report?: Report): Client<
  * `limits.peers`), read from the certificate this client presents. Nothing
  * here chooses the customer: the service has no field for one.
  */
-export function limitsClient(address: string, tls?: Tls, report?: Report): Client<typeof LimitsService> {
-  return createClient(LimitsService, transport(address, tls, report));
+export function limitsClient(
+  address: string,
+  tls?: Tls,
+  report?: Report,
+  tokenFile?: string,
+): Client<typeof LimitsService> {
+  return createClient(LimitsService, transport(address, tls, report, tokenFile));
 }
 
-function transport(address: string, tls?: Tls, report?: Report): ReturnType<typeof createGrpcTransport> {
+function transport(
+  address: string,
+  tls?: Tls,
+  report?: Report,
+  tokenFile?: string,
+): ReturnType<typeof createGrpcTransport> {
   return createGrpcTransport({
     baseUrl: address,
-    interceptors: [tracing],
+    interceptors: tokenFile ? [tracing, workloadToken(tokenFile)] : [tracing],
     nodeOptions: tlsOptions(tls, report),
   });
+}
+
+/** The header a caller of the peer listener proves who it is with. */
+export const WORKLOAD_TOKEN_HEADER = "Workload-Token";
+
+/**
+ * Sends the workload token in `tokenFile` as the `Workload-Token` header of
+ * every call to an https URL, beside the certificate the connection presents.
+ *
+ * The file is read afresh for every call, because a projected ServiceAccount
+ * token rotates well inside its lifetime and a process that read it once would
+ * send an expired one. A call to anything but https goes without: a bearer
+ * credential does not travel in cleartext. An unreadable or empty file fails
+ * the call, loudly, rather than sending it without a token to a listener that
+ * will refuse it for the wrong stated reason. The same contract as the Go
+ * components' workloadtoken.Transport.
+ */
+export function workloadToken(tokenFile: string): Interceptor {
+  return (next) => async (req) => {
+    if (new URL(req.url).protocol !== "https:") return next(req);
+    let token: string;
+    try {
+      token = (await readFile(tokenFile, "utf8")).trim();
+    } catch (error) {
+      throw new Error(`read the workload token: ${(error as Error).message}`);
+    }
+    if (!token) throw new Error(`the workload token file ${tokenFile} is empty`);
+    req.header.set(WORKLOAD_TOKEN_HEADER, token);
+    return next(req);
+  };
 }
 
 /**

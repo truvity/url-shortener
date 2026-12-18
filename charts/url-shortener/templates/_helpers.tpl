@@ -854,6 +854,67 @@ says (`workloadToken.issuers[].maxLifetimeSeconds`: 600 for a cluster issuer).
 {{- end -}}
 
 {{/*
+The audience the workload token of `web` or `stat` is projected for, or
+nothing: each sends a token to `urls` only when `<component>.workloadToken.audience`
+names one, exactly as the prober does (one key per caller, because each runs as
+its own account and each is switched on on its own). The token is only ever
+sent over TLS, and these two call `urls` over TLS exactly when `urls`'s own
+transport is on, so naming an audience while it is off is refused rather than
+rendered as a volume nothing uses.
+
+Takes (dict "root" $ "component" "web"|"stat").
+*/}}
+{{- define "url-shortener.callerTokenAudience" -}}
+{{- $block := get .root.Values .component | default dict -}}
+{{- $aud := ($block.workloadToken | default dict).audience -}}
+{{- if $aud -}}
+{{- if not (include "url-shortener.urlsClientTLSOn" .root) -}}
+{{- fail (printf "%s.workloadToken.audience needs the transport on for urls (tls.mode or tls.components.urls.mode permissive or strict): the token is sent over TLS only, so with it off there is nothing for it to reach" .component) -}}
+{{- end -}}
+{{- $aud -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The projected token volume and its mount of `web` or `stat`, as YAML lists,
+empty without an audience. The same volume as the prober's (600 s, the
+shortest the kubelet will project is 10 minutes), at the same path.
+Takes (dict "root" $ "component" "web"|"stat").
+*/}}
+{{- define "url-shortener.callerTokenVolume" -}}
+{{- with include "url-shortener.callerTokenAudience" . -}}
+- name: workload-token
+  projected:
+    sources:
+      - serviceAccountToken:
+          audience: {{ . | quote }}
+          expirationSeconds: 600
+          path: token
+{{- end }}
+{{- end -}}
+
+{{- define "url-shortener.callerTokenMount" -}}
+{{- if include "url-shortener.callerTokenAudience" . -}}
+- name: workload-token
+  mountPath: /var/run/workload-token
+  readOnly: true
+{{- end }}
+{{- end -}}
+
+{{/*
+The `workloadToken` block of the configuration of `web` or `stat`, as JSON:
+`null` without an audience, which renders NO key at all, so a release that
+never set it is byte for byte what it was. Takes (dict "root" $ "component" <n>).
+*/}}
+{{- define "url-shortener.callerTokenConfig" -}}
+{{- if include "url-shortener.callerTokenAudience" . -}}
+{{- toJson (dict "tokenFile" "/var/run/workload-token/token") -}}
+{{- else -}}
+null
+{{- end -}}
+{{- end -}}
+
+{{/*
 The `workloadToken` block of one serving component's configuration (`urls` or
 `redirect`), as JSON; `null` while the mode is off, which renders NO key at
 all, so a release that never set it is byte for byte what it was.

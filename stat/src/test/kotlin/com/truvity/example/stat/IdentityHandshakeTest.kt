@@ -11,6 +11,7 @@ import java.nio.file.Path
 import java.security.KeyStore
 import java.security.cert.X509Certificate
 import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
@@ -76,6 +77,9 @@ private class Pair(
 /** An HTTPS server that REQUIRES a client certificate and counts the requests that reach it. */
 private class Server(server: Pair, client: Pair) : AutoCloseable {
     val requests = AtomicInteger()
+
+    /** The `Workload-Token` of each request that reached the server, null where it carried none. */
+    val tokens = CopyOnWriteArrayList<String?>()
     private val https: HttpsServer = HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     val port: Int get() = https.address.port
 
@@ -92,6 +96,7 @@ private class Server(server: Pair, client: Pair) : AutoCloseable {
             }
         https.createContext("/") { exchange ->
             requests.incrementAndGet()
+            tokens.add(exchange.requestHeaders.getFirst(WORKLOAD_TOKEN_HEADER))
             exchange.sendResponseHeaders(200, -1)
             exchange.close()
         }
@@ -117,6 +122,77 @@ class IdentityHandshakeTest {
             // consumer needs to acknowledge the message once and only once.
             assertEquals(200, call(me.mount(urls), server.port))
             assertEquals(1, server.requests.get())
+        }
+    }
+
+    private fun get(client: okhttp3.OkHttpClient, port: Int): Int =
+        client.newCall(okhttp3.Request.Builder().url("https://127.0.0.1:$port/").build()).execute().use { it.code }
+
+    @Test
+    fun `the workload token is sent over TLS beside the certificate, and read afresh for every call`() {
+        val dir = Files.createTempDirectory("stat-identity")
+        val me = Pair(dir, "me", "stat")
+        val urls = Pair(dir, "urls", "urls")
+        val tokenFile = dir.resolve("token")
+        Server(urls, me).use { server ->
+            // ONE client for both calls: a token read when the client was
+            // built would be the first one twice.
+            val client = instrument(urlsHttpClientBuilder(me.mount(urls), tokenFile.toString()).build(), OpenTelemetry.noop())
+            Files.writeString(tokenFile, "token-1\n")
+            assertEquals(200, get(client, server.port))
+            Files.writeString(tokenFile, "token-2\n")
+            assertEquals(200, get(client, server.port))
+            // The certificate was still presented: the server requires one.
+            assertEquals(listOf<String?>("token-1", "token-2"), server.tokens.toList())
+        }
+    }
+
+    @Test
+    fun `no token file configured sends no header`() {
+        val dir = Files.createTempDirectory("stat-identity")
+        val me = Pair(dir, "me", "stat")
+        val urls = Pair(dir, "urls", "urls")
+        Server(urls, me).use { server ->
+            assertEquals(200, call(me.mount(urls), server.port))
+            assertEquals(listOf<String?>(null), server.tokens.toList())
+        }
+    }
+
+    @Test
+    fun `an unreadable or empty token file fails the call before anything is sent`() {
+        val dir = Files.createTempDirectory("stat-identity")
+        val me = Pair(dir, "me", "stat")
+        val urls = Pair(dir, "urls", "urls")
+        val tokenFile = dir.resolve("token")
+        Server(urls, me).use { server ->
+            val tls = me.mount(urls)
+            assertFailsWith<IOException> { get(instrument(urlsHttpClientBuilder(tls, tokenFile.toString()).build(), OpenTelemetry.noop()), server.port) }
+            Files.writeString(tokenFile, " \n")
+            assertFailsWith<IOException> { get(instrument(urlsHttpClientBuilder(tls, tokenFile.toString()).build(), OpenTelemetry.noop()), server.port) }
+            assertEquals(0, server.requests.get())
+        }
+    }
+
+    @Test
+    fun `the workload token never goes over cleartext`() {
+        val seen = java.util.concurrent.atomic.AtomicReference<String?>("unset")
+        val server = com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            seen.set(exchange.requestHeaders.getFirst(WORKLOAD_TOKEN_HEADER))
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        server.start()
+        try {
+            val dir = Files.createTempDirectory("stat-identity")
+            val tokenFile = dir.resolve("token").also { Files.writeString(it, "secret\n") }
+            val client = urlsHttpClientBuilder(null, tokenFile.toString()).protocols(listOf(okhttp3.Protocol.HTTP_1_1)).build()
+            val code =
+                client.newCall(okhttp3.Request.Builder().url("http://127.0.0.1:${server.address.port}/").build()).execute().use { it.code }
+            assertEquals(200, code)
+            assertEquals(null, seen.get())
+        } finally {
+            server.stop(0)
         }
     }
 

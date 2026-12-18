@@ -41,6 +41,8 @@ data class Config(
     val urlsAddress: String,
     val events: Events,
     val tls: Tls?,
+    /** The file holding the workload token sent to `urls` over https; null sends none. */
+    val workloadTokenFile: String? = null,
 )
 
 /** The schema this binary validates against, carried in the jar beside it. */
@@ -69,6 +71,7 @@ fun readConfig(path: String): Config {
                     ),
             ),
         tls = doc.at("/tls").takeIf { !it.isMissingNode }?.toTls(),
+        workloadTokenFile = doc.opt("/workloadToken/tokenFile"),
     )
 }
 

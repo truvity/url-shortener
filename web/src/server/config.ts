@@ -36,6 +36,14 @@ export interface Tls {
 }
 
 /**
+ * The workload token sent, as `Workload-Token`, on calls to an https address
+ * of the URL service. Absent sends none; see urls.ts.
+ */
+export interface WorkloadToken {
+  tokenFile?: string;
+}
+
+/**
  * The admin endpoints (the customer's link limit). Off unless `enabled`; see
  * admin.ts for what else a request needs.
  */
@@ -49,6 +57,7 @@ export interface Web {
   log?: { level: string };
   drain?: { seconds: number };
   tls?: Tls;
+  workloadToken?: WorkloadToken;
   urls: { address: string };
   assets: { directory: string };
   csp?: Csp;

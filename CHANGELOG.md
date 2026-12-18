@@ -40,6 +40,17 @@ subjects under them are the GitHub Release's own list.
   in `drift`. They are payloads, which audit's configuration loader reads as
   they are: the deployment publishes each as a plain document (`kind`, `seq`,
   `payload`) to the writer's configuration source.
+- **`web` and `stat` send a workload token to `urls`, off by default.** With
+  `web.workloadToken.audience` or `stat.workloadToken.audience` set (the
+  audience of `urls`), the pod projects a ServiceAccount token (600 s) and its
+  `workloadToken.tokenFile` configuration names it; the front end and the
+  counter read it for every call and send it as `Workload-Token` on their https
+  calls to `urls`, beside the certificate and never over cleartext, so `urls`
+  in `workloadToken.mode: token` admits them. List the accounts
+  `<release>-web` and `<release>-stat` in `workloadToken.callers`; the chart
+  still refuses the release's own `urls`, `redirect` and a `default` account
+  there. Needs the transport on for `urls`. Empty renders byte for byte what
+  the chart rendered before.
 
 ### Dependencies
 
