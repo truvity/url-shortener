@@ -852,6 +852,22 @@ route:
     namespace: ""
     sectionName: ""
   hostname: ""
+  # Further host names for the SHORT LINKS, as a second HTTPRoute named
+  # `<release name>-links`. It serves `/r/` and nothing else: the site's
+  # sign-in policy attaches to the release's own route by name and would not
+  # cover the site on another one. Off while `hostnames` is empty.
+  #
+  # The names are the product's to list. `parentRef` is the platform's: the
+  # listener decides which names and namespaces it admits, and a name outside
+  # it is not served. The same keys and defaults as `route.parentRef`.
+  linkHosts:
+    hostnames: []
+    parentRef:
+      name: ""
+      group: ""
+      kind: ""
+      namespace: ""
+      sectionName: ""
   # Optional rule that sends the page's telemetry (`/faro/collect`) to a
   # collector Service, so the page can report on its OWN origin. Off by
   # default. The rule is separate from the site's and carries its own name

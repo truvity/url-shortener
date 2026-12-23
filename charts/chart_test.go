@@ -3528,3 +3528,96 @@ func TestTheAdditionalDatabaseIsReachedAsTheRightRole(t *testing.T) {
 		}
 	}
 }
+
+// Further host names serve the short links and nothing else: the site's
+// sign-in policy targets the release's own route by name, so any other rule on
+// this one would be the site without a sign-in.
+func TestLinkHostsServeTheShortLinksAlone(t *testing.T) {
+	on := []string{
+		"--set", "images.web.tag=dev", "--set", "route.enabled=true", "--set", "route.hostname=example.test",
+		"--set", "route.parentRef.name=business",
+	}
+	parent := []string{
+		"--set", "route.linkHosts.parentRef.name=installs", "--set", "route.linkHosts.parentRef.kind=ListenerSet",
+		"--set", "route.linkHosts.parentRef.namespace=gateways",
+	}
+	hosts := []string{
+		"--set", "route.linkHosts.hostnames[0]=go.example.test", "--set", "route.linkHosts.hostnames[1]=l.example.test",
+	}
+	join := func(parts ...[]string) []string {
+		var all []string
+		for _, p := range parts {
+			all = append(all, p...)
+		}
+		return defaults(all...)
+	}
+
+	plain, err := render(t, join(on)...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, plain)
+	}
+
+	// The platform's half alone changes nothing.
+	half, err := render(t, join(on, parent)...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, half)
+	}
+	if half != plain {
+		t.Error("a parent with no host name changed the render")
+	}
+
+	out, err := render(t, join(on, parent, hosts)...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	type route struct {
+		Kind     string                `yaml:"kind"`
+		Metadata struct{ Name string } `yaml:"metadata"`
+		Spec     struct {
+			ParentRefs []map[string]string `yaml:"parentRefs"`
+			Hostnames  []string            `yaml:"hostnames"`
+			Rules      []routeRule         `yaml:"rules"`
+		} `yaml:"spec"`
+	}
+	var links []route
+	for _, doc := range strings.Split(out, "\n---\n") {
+		if !strings.Contains(doc, "kind: HTTPRoute") {
+			continue
+		}
+		var r route
+		unmarshalYAML(t, []byte(doc), &r)
+		if strings.HasSuffix(r.Metadata.Name, "-links") {
+			links = append(links, r)
+		}
+	}
+	if len(links) != 1 {
+		t.Fatalf("want one links route, got %d:\n%s", len(links), out)
+	}
+
+	spec := links[0].Spec
+	if got := strings.Join(spec.Hostnames, " "); got != "go.example.test l.example.test" {
+		t.Errorf("hostnames = %q", got)
+	}
+	if len(spec.ParentRefs) != 1 || spec.ParentRefs[0]["name"] != "installs" || spec.ParentRefs[0]["kind"] != "ListenerSet" ||
+		spec.ParentRefs[0]["group"] != "gateway.networking.k8s.io" || spec.ParentRefs[0]["namespace"] != "gateways" {
+		t.Errorf("parentRefs = %v", spec.ParentRefs)
+	}
+	if len(spec.Rules) != 1 || len(spec.Rules[0].Matches) != 1 || spec.Rules[0].Matches[0].Path.Value != "/r/" ||
+		len(spec.Rules[0].BackendRefs) != 1 || !strings.HasSuffix(spec.Rules[0].BackendRefs[0].Name, "-redirect") {
+		t.Errorf("the links route serves more than the short links: %+v", spec.Rules)
+	}
+	if len(spec.Rules) == 1 && (len(spec.Rules[0].Filters) != 1 ||
+		strings.Join(spec.Rules[0].Filters[0].RequestHeaderModifier.Remove, "") != "x-urlshortener-route") {
+		t.Errorf("the admin marker is not removed: %+v", spec.Rules[0].Filters)
+	}
+
+	if out, err := render(t, join(on, hosts)...); err == nil {
+		t.Errorf("host names with no parent were accepted:\n%s", out)
+	}
+	for _, bad := range []string{"*.example.test", "Go.example.test", "example"} {
+		if out, err := render(t, join(on, parent, []string{"--set", "route.linkHosts.hostnames[0]=" + bad})...); err == nil {
+			t.Errorf("host name %q was accepted:\n%s", bad, out)
+		}
+	}
+}

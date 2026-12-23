@@ -320,5 +320,50 @@ spec:
     limit: {{ .requestBufferLimit }}
 {{- end }}
 {{- end }}
+{{- with .Values.route.linkHosts }}
+{{- if .hostnames }}
+---
+{{/*
+Further host names for the short links: the resolver's rule alone, on a route
+of its own. NOT the site: its sign-in policy targets the release's route by
+name, so the site under another route would be served without it. A request
+for any other path of these names matches no rule and gets a 404.
+*/}}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "url-shortener.name" $ }}-links
+  labels: {{- include "url-shortener.labels" $ | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ required "route.linkHosts.parentRef.name is required when route.linkHosts.hostnames is set: a route that names no parent attaches nowhere" .parentRef.name }}
+      group: {{ .parentRef.group | default "gateway.networking.k8s.io" }}
+      kind: {{ .parentRef.kind | default "Gateway" }}
+      {{- with .parentRef.namespace }}
+      namespace: {{ . }}
+      {{- end }}
+      {{- with .parentRef.sectionName }}
+      sectionName: {{ . }}
+      {{- end }}
+  hostnames: {{- toYaml .hostnames | nindent 4 }}
+  rules:
+    - name: {{ $.Values.route.redirectRuleName }}
+      matches:
+        - path:
+            type: PathPrefix
+            value: /r/
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - {{ $marker }}
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ include "url-shortener.name" $ }}-redirect
+          port: 8080
+          weight: 1
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
