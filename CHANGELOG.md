@@ -4,6 +4,21 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## v1.67.0
+
+### Added
+
+- **Further host names for the short links, off by default**
+  (`route.linkHosts` in `charts/url-shortener`). `hostnames` lists names
+  that serve `/r/` and nothing else, as one more HTTPRoute,
+  `<release>-links`; `parentRef` is the listener they attach to. The site is
+  not on them: its sign-in policy targets the release's own route. With no
+  names the render is unchanged.
+
+### Changed
+
+- Dependency updates.
+
 ## v1.66.0
 
 ### Added
