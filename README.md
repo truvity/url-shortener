@@ -410,6 +410,8 @@ by nothing else; they are not published.
 
 - [docs/integration-testing.md](docs/integration-testing.md): the integration
   suite, its two doors, and who can start it.
+- [docs/signin-testing.md](docs/signin-testing.md): signing in to a deployed
+  site as a test identity, in CI or by hand.
 - The components' own READMEs: [kotlin](kotlin/README.md),
   [python](python/README.md), [log](log/src/url_shortener_log/README.md).
 - The contracts: [truvity/policy `docs/`](https://github.com/truvity/policy/tree/master/docs).

@@ -1,0 +1,72 @@
+# The sign-in tests against the DEPLOYED site (docs/signin-testing.md): on a
+# schedule, and by hand with `gh workflow run signin-devel.yaml`.
+#
+# Never on a pull request. The platform admits this job by repository, branch,
+# event and this file's name; the `if:` below is courtesy, not a control.
+# Addresses, clients and identities are repository variables: this repository
+# is public. Until SIGNIN_SITE_URL is set the job is skipped.
+name: signin-devel
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signin-devel
+  cancel-in-progress: false
+
+jobs:
+  signin:
+    if: github.repository == 'truvity/url-shortener' && github.ref == 'refs/heads/master' && vars.SIGNIN_SITE_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SLUIS_ISSUER: ${{ vars.SLUIS_ISSUER }}
+      SIGNIN_AUDIENCE: ${{ vars.SIGNIN_AUDIENCE }}
+      SIGNIN_SITE_URL: ${{ vars.SIGNIN_SITE_URL }}
+      SIGNIN_ISSUER_ID: ${{ vars.SIGNIN_ISSUER_ID }}
+      SIGNIN_OFFERED_IDS: ${{ vars.SIGNIN_OFFERED_IDS }}
+      SIGNIN_REALM_URL: ${{ vars.SIGNIN_REALM_URL }}
+      SIGNIN_BROKER: ${{ vars.SIGNIN_BROKER }}
+      SIGNIN_WARMUP_CLIENT: ${{ vars.SIGNIN_WARMUP_CLIENT }}
+      SIGNIN_WARMUP_REDIRECT: ${{ vars.SIGNIN_WARMUP_REDIRECT }}
+      SIGNIN_IDP_URL: ${{ vars.SIGNIN_IDP_URL }}
+      SIGNIN_IDENTITY: ${{ vars.SIGNIN_IDENTITY }}
+      SIGNIN_EXPECT_HEADER: ${{ vars.SIGNIN_EXPECT_HEADER }}
+    steps:
+      - uses: truvity/ci-actions/public-runners@3152a8b146886d783af7d999cd1b594c4d89d228 # v3.15.0
+        with:
+          runners: ubuntu-latest
+          visibility: ${{ github.event.repository.visibility }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: truvity/ci-actions/setup-devbox@3152a8b146886d783af7d999cd1b594c4d89d228 # v3.15.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # The job's own OIDC token, exchanged for one the test identity provider
+      # accepts. To a file, never printed.
+      - name: The token for the test identity provider
+        run: |
+          umask 077
+          devbox run -- sluisctl token --issuer "$SLUIS_ISSUER" --audience "$SIGNIN_AUDIENCE" | tail -n 1 >"$RUNNER_TEMP/signin.token"
+          test -s "$RUNNER_TEMP/signin.token"
+          echo "::add-mask::$(cat "$RUNNER_TEMP/signin.token")"
+          echo "SIGNIN_TOKEN_FILE=$RUNNER_TEMP/signin.token" >>"$GITHUB_ENV"
+
+      - name: Sign-in tests
+        run: devbox run -- just signin-test
+
+      - name: Remove the token
+        if: always()
+        run: rm -f "$RUNNER_TEMP/signin.token"
