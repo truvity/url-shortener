@@ -4,6 +4,14 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## Unreleased
+
+### Changed
+
+- The page's header shows the signed-in person's e-mail address under the
+  name, when `web.account` is set and the answer has both. It showed the
+  name alone.
+
 ## v1.68.0
 
 ### Added

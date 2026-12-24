@@ -40,9 +40,12 @@ describe("fetchPerson", () => {
     return fetch;
   };
 
-  it("asks with the page's own cookies and takes the name", async () => {
+  it("asks with the page's own cookies and takes the name and the e-mail address", async () => {
     const fetch = stub(answer({ sub: "u1", name: "Ada Example", email: "ada@example.com" }));
-    expect(await fetchPerson(paths.whoamiPath)).toEqual({ label: "Ada Example" });
+    expect(await fetchPerson(paths.whoamiPath)).toEqual({
+      label: "Ada Example",
+      email: "ada@example.com",
+    });
     expect(fetch).toHaveBeenCalledWith(
       paths.whoamiPath,
       expect.objectContaining({ credentials: "same-origin", redirect: "error" }),
@@ -51,9 +54,13 @@ describe("fetchPerson", () => {
 
   it("falls back to the e-mail address, then to nothing", async () => {
     stub(answer({ sub: "u1", name: "", email: "ada@example.com" }));
-    expect(await fetchPerson(paths.whoamiPath)).toEqual({ label: "ada@example.com" });
+    expect(await fetchPerson(paths.whoamiPath)).toEqual({ label: "ada@example.com", email: "" });
+    stub(answer({ sub: "u1", name: "ada@example.com", email: "ada@example.com" }));
+    expect(await fetchPerson(paths.whoamiPath)).toEqual({ label: "ada@example.com", email: "" });
+    stub(answer({ sub: "u1", name: "Ada Example" }));
+    expect(await fetchPerson(paths.whoamiPath)).toEqual({ label: "Ada Example", email: "" });
     stub(answer({ sub: "u1" }));
-    expect(await fetchPerson(paths.whoamiPath)).toEqual({ label: "" });
+    expect(await fetchPerson(paths.whoamiPath)).toEqual({ label: "", email: "" });
   });
 
   it.each([
@@ -87,9 +94,12 @@ describe("fetchPerson", () => {
 });
 
 describe("AccountView", () => {
-  const render = (label: string | undefined) =>
+  const render = (label: string | undefined, email = "") =>
     renderToStaticMarkup(
-      <AccountView person={label === undefined ? undefined : { label }} signOutPath={paths.signOutPath} />,
+      <AccountView
+        person={label === undefined ? undefined : { label, email }}
+        signOutPath={paths.signOutPath}
+      />,
     );
 
   it("shows the name and a link to the sign-out page", () => {
@@ -99,8 +109,14 @@ describe("AccountView", () => {
     expect(html).toMatch(/<a [^>]*href="\/_session\/signout"[^>]*>Sign out/);
   });
 
-  it("renders the name as text, never as markup", () => {
-    expect(render("<img src=x onerror=alert(1)>")).not.toContain("<img");
+  it("shows the e-mail address beside the name, and no empty line without one", () => {
+    expect(render("Ada Example", "ada@example.com")).toContain("ada@example.com");
+    expect(render("Ada Example").match(/<p/g)).toHaveLength(1);
+  });
+
+  it("renders the name and the e-mail address as text, never as markup", () => {
+    const markup = "<img src=x onerror=alert(1)>";
+    expect(render(markup, markup)).not.toContain("<img");
   });
 
   it("shows nothing when nobody is known", () => {
