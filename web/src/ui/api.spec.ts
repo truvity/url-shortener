@@ -64,6 +64,23 @@ describe("the page's view of the back end", () => {
   });
 });
 
+describe("a call that changes something", () => {
+  it("says it comes from the page, so a sign-in proxy does not refuse it", async () => {
+    const headers: unknown[] = [];
+    vi.stubGlobal("fetch", (_input: string, init?: RequestInit) => {
+      headers.push(new Headers(init?.headers).get("x-requested-with"));
+      return Promise.resolve(answer({ limit: null }));
+    });
+
+    await createUrl("https://example.test");
+    await deleteUrl("abc12345");
+    await setQuota("m", 1);
+    await deleteQuota("m");
+
+    expect(headers).toEqual(Array(4).fill("XMLHttpRequest"));
+  });
+});
+
 describe("the page's view of the admin limit", () => {
   type Seen = { url: string; init?: RequestInit };
 
@@ -116,7 +133,10 @@ describe("the page's view of the admin limit", () => {
 
     expect(seen[0]?.url).toBe("/api/admin/quota");
     expect(seen[0]?.init?.method).toBe("PUT");
-    expect(seen[0]?.init?.headers).toEqual({ "content-type": "application/json" });
+    expect(seen[0]?.init?.headers).toEqual({
+      "x-requested-with": "XMLHttpRequest",
+      "content-type": "application/json",
+    });
     expect(JSON.parse(String(seen[0]?.init?.body))).toEqual({
       meter: "url-shortener.links.created",
       ceiling: 5,

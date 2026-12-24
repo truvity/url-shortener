@@ -27,6 +27,14 @@ async function refusal(response: Response): Promise<never> {
   throw new Error(detail);
 }
 
+/**
+ * Sent with every call that changes something. A sign-in proxy in front of the
+ * page may refuse a state-changing request without it, as a defence against
+ * cross-site request forgery: another origin cannot set it without a preflight
+ * this server never answers.
+ */
+const CHANGE = { "x-requested-with": "XMLHttpRequest" } as const;
+
 export async function listUrls(signal?: AbortSignal): Promise<UrlInfo[]> {
   const response = await fetch("/api/urls", { signal });
   if (!response.ok) return refusal(response);
@@ -37,7 +45,7 @@ export async function listUrls(signal?: AbortSignal): Promise<UrlInfo[]> {
 export async function createUrl(longUrl: string, key?: string): Promise<UrlInfo> {
   const response = await fetch("/api/urls", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { ...CHANGE, "content-type": "application/json" },
     body: JSON.stringify({ longUrl, key: key ?? "" }),
   });
   if (!response.ok) return refusal(response);
@@ -45,7 +53,10 @@ export async function createUrl(longUrl: string, key?: string): Promise<UrlInfo>
 }
 
 export async function deleteUrl(key: string): Promise<void> {
-  const response = await fetch(`/api/urls/${encodeURIComponent(key)}`, { method: "DELETE" });
+  const response = await fetch(`/api/urls/${encodeURIComponent(key)}`, {
+    method: "DELETE",
+    headers: CHANGE,
+  });
   if (!response.ok) await refusal(response);
 }
 
@@ -108,7 +119,7 @@ export async function setQuota(
 ): Promise<StoredLimit | null> {
   const response = await fetch("/api/admin/quota", {
     method: "PUT",
-    headers: { "content-type": "application/json" },
+    headers: { ...CHANGE, "content-type": "application/json" },
     body: JSON.stringify(validFrom === undefined ? { meter, ceiling } : { meter, ceiling, validFrom }),
   });
   if (!response.ok) return quotaRefusal(response);
@@ -118,6 +129,7 @@ export async function setQuota(
 export async function deleteQuota(meter: string): Promise<void> {
   const response = await fetch(`/api/admin/quota?meter=${encodeURIComponent(meter)}`, {
     method: "DELETE",
+    headers: CHANGE,
   });
   if (!response.ok) await quotaRefusal(response);
 }
