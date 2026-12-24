@@ -4,6 +4,25 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## Unreleased
+
+### Changed
+
+- The list of links is newest first, from the URL service (`List`) and on the
+  page. It was ordered by short key, so a new link could be beyond the first
+  page of 50 and missing from the page.
+- The page says which short link a create made, with a button to copy it.
+- The page leaves out expired links and the synthetic traffic's links unless
+  "Show probe and expired links" is on (`ListRequest.live_only`, off by
+  default).
+
+### Fixed
+
+- Creating and retiring a link from the page sends `X-Requested-With`, so a
+  sign-in proxy that requires it accepts the request.
+- A 401, a 403, a sign-in page or no answer at all gives a message that says
+  what to do.
+
 ## v1.68.1
 
 ### Changed

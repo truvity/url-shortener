@@ -390,6 +390,7 @@ export async function serve(
         pageSize: Number(url.searchParams.get("pageSize") ?? 0),
         pageToken: url.searchParams.get("pageToken") ?? "",
         includeDeleted: url.searchParams.get("includeDeleted") === "true",
+        liveOnly: url.searchParams.get("liveOnly") === "true",
       });
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ urls: answer.urls.map(present), nextPageToken: answer.nextPageToken }));

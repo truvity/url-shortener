@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -213,21 +214,31 @@ func (c *Client) GetURL(ctx context.Context, urlKey string) (*URLInfo, error) {
 // Ordering by a unique column and resuming after the last one seen has
 // neither problem.
 //
-// `url_key` is the cursor because it is unique and the table is ordered by
-// it. Created-at would read better and is not unique, so two rows sharing a
-// timestamp would either repeat or vanish at a page boundary.
-func (c *Client) ListURLs(ctx context.Context, limit int, after string, includeDeleted bool) ([]URLInfo, error) {
+// The order is (created_at desc, url_key asc): the newest first, so a link
+// just made is on the first page, and the unique key settles rows that share
+// a timestamp, which would otherwise repeat or vanish at a page boundary.
+// The cursor is still a key; the query looks up its creation time.
+//
+// With liveOnly an entry whose expires_at has passed is left out.
+func (c *Client) ListURLs(ctx context.Context, limit int, after string, includeDeleted, liveOnly bool) ([]URLInfo, error) {
 	var urls []models.URL
 	// The query is built inside the unit: a gorm chain that has been run
 	// carries its clauses, so a second run of the same value is not the
 	// same query.
 	if err := c.read(ctx, func(ctx context.Context) error {
-		query := c.db.WithContext(ctx).Model(&models.URL{}).Order("url_key asc").Limit(limit)
+		query := c.db.WithContext(ctx).Model(&models.URL{}).
+			Order("created_at desc").Order("url_key asc").Limit(limit)
 		if after != "" {
-			query = query.Where("url_key > ?", after)
+			query = query.Where(
+				"created_at < (SELECT created_at FROM urls.urls WHERE url_key = @key) OR "+
+					"(created_at = (SELECT created_at FROM urls.urls WHERE url_key = @key) AND url_key > @key)",
+				sql.Named("key", after))
 		}
 		if !includeDeleted {
 			query = query.Where("deleted_at IS NULL")
+		}
+		if liveOnly {
+			query = query.Where("expires_at IS NULL OR expires_at > ?", time.Now())
 		}
 		urls = nil
 		return query.Find(&urls).Error
