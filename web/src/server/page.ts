@@ -7,7 +7,7 @@
  * configuration file and the page, so it puts the PUBLIC part of the `faro`
  * block into the HTML as a JSON data block the bundle reads at start-up.
  */
-import type { Faro } from "./config.ts";
+import type { Account, Faro } from "./config.ts";
 
 /** Same-origin by default: the gateway routes this path to the collector. */
 export const DEFAULT_COLLECTOR = "/faro/collect";
@@ -44,13 +44,24 @@ function safeJson(value: unknown): string {
     .replaceAll(String.fromCharCode(0x2029), "\\u2029");
 }
 
-/** The HTML with the config block added before the first module script; unchanged when telemetry is off. */
-export function withTelemetryConfig(html: string, faro: Faro | undefined): string {
-  const shown = publicFaro(faro);
-  if (!shown) return html;
-  const block = `<script type="application/json" id="faro-config">${safeJson(shown)}</script>`;
+/** The HTML with a JSON data block added before the first script. */
+function withBlock(html: string, id: string, value: unknown): string {
+  const block = `<script type="application/json" id="${id}">${safeJson(value)}</script>`;
   const at = html.indexOf("<script");
   return at === -1
     ? html.replace("</head>", `${block}</head>`)
     : `${html.slice(0, at)}${block}\n    ${html.slice(at)}`;
+}
+
+/** The HTML with the telemetry config block; unchanged when telemetry is off. */
+export function withTelemetryConfig(html: string, faro: Faro | undefined): string {
+  const shown = publicFaro(faro);
+  return shown ? withBlock(html, "faro-config", shown) : html;
+}
+
+/** The HTML with the account paths; unchanged when `account` is not configured. A fixed list of keys. */
+export function withAccountConfig(html: string, account: Account | undefined): string {
+  if (!account) return html;
+  const { whoamiPath, signOutPath } = account;
+  return withBlock(html, "account-config", { whoamiPath, signOutPath });
 }

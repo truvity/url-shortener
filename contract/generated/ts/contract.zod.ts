@@ -649,6 +649,8 @@ export const Web_shape = {
   csp: z.lazy(() => WebCsp).optional(),
   /** Browser telemetry (Grafana Faro). Absent, or `enabled: false`, means the page sends nothing and the Faro libraries are never downloaded. Every field here is written into the page for every visitor to read: `apiKey` is a PUBLIC identifier of this app at the collector (one key per app, rotatable, paired with the collector's origin allow-list), not a secret, and no credential may be put in this block. */
   faro: z.lazy(() => WebFaro).optional(),
+  /** Who is signed in, shown in the page's header with a way to sign out. Only for an install behind something that signs people in on this page's own origin; absent (the default) the page shows neither. Both paths are written into the page. Display only: it grants nothing. */
+  account: z.lazy(() => WebAccount).optional(),
   /** Where the built page is. A path rather than an embedded bundle, because the assets are the one thing in this image that a CDN might serve instead. */
   assets: z.lazy(() => WebAssets),
 };
@@ -691,6 +693,16 @@ export const WebFaro_shape = {
 };
 export const WebFaro = z.strictObject(WebFaro_shape);
 export type WebFaro = z.infer<typeof WebFaro>;
+
+/** Who is signed in, shown in the page's header with a way to sign out. Only for an install behind something that signs people in on this page's own origin; absent (the default) the page shows neither. Both paths are written into the page. Display only: it grants nothing. */
+export const WebAccount_shape = {
+  /** The path on this origin that answers, as JSON with `sub`, `name` and `email`, who is signed in. */
+  whoamiPath: z.string(),
+  /** The path on this origin of the page that signs out; the header links to it. */
+  signOutPath: z.string(),
+};
+export const WebAccount = z.strictObject(WebAccount_shape);
+export type WebAccount = z.infer<typeof WebAccount>;
 
 /** Where the built page is. A path rather than an embedded bundle, because the assets are the one thing in this image that a CDN might serve instead. */
 export const WebAssets_shape = {

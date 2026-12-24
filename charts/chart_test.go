@@ -2014,6 +2014,56 @@ func TestBrowserTelemetryIsOffByDefaultAndRendersWhenEnabled(t *testing.T) {
 	}
 }
 
+// The header's account corner is off unless asked for: a default render has no
+// `account` key, and with both paths the front end's file carries them and still
+// satisfies the schema the binary validates against.
+func TestTheSignedInAccountIsOffByDefaultAndRendersWhenBothPathsAreSet(t *testing.T) {
+	type account struct {
+		WhoamiPath  string `yaml:"whoamiPath"`
+		SignOutPath string `yaml:"signOutPath"`
+	}
+	read := func(args ...string) *account {
+		t.Helper()
+		out, err := render(t, defaults(append([]string{"--set", "images.web.tag=dev"}, args...)...)...)
+		if err != nil {
+			t.Fatalf("the chart does not render: %v\n%s", err, out)
+		}
+		data := conformance.ConfigMapData(t, []byte(out), "web.yaml")
+		conformance.ValidDocument(t, data, config.Read("web.json"))
+		var web struct{ Account *account }
+		unmarshalYAML(t, data, &web)
+		return web.Account
+	}
+
+	if got := read(); got != nil {
+		t.Errorf("a default render carries web.yaml account = %+v", *got)
+	}
+	got := read("--set", "web.account.whoamiPath=/_session/whoami", "--set", "web.account.signOutPath=/_session/signout")
+	if got == nil || *got != (account{WhoamiPath: "/_session/whoami", SignOutPath: "/_session/signout"}) {
+		t.Errorf("web.yaml's account is %+v, want the two session paths", got)
+	}
+}
+
+func TestAnAccountPathThatIsHalfGivenOrLeavesTheOriginIsRefused(t *testing.T) {
+	ok := "/_session/whoami"
+	for name, paths := range map[string][2]string{
+		"no sign-out":       {ok, ""},
+		"no whoami":         {"", ok},
+		"another origin":    {ok, "https://elsewhere.example/signout"},
+		"protocol relative": {ok, "//elsewhere.example/signout"},
+		"backslash":         {ok, `/\\elsewhere.example`},
+		"query":             {ok, "/signout?next=x"},
+		"relative":          {"whoami", ok},
+	} {
+		out, err := render(t, defaults("--set", "images.web.tag=dev",
+			"--set-string", "web.account.whoamiPath="+paths[0],
+			"--set-string", "web.account.signOutPath="+paths[1])...)
+		if err == nil {
+			t.Errorf("%s: rendered, want a refusal:\n%s", name, out)
+		}
+	}
+}
+
 // The admin endpoints of the front end are off unless asked for: a default
 // render has no `admin` key at all, so nothing changes for anyone who does not
 // set it, and the front end reads the absence as off.

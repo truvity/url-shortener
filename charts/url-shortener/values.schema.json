@@ -881,6 +881,15 @@
             "sampleRate": { "type": "number", "minimum": 0, "maximum": 1 }
           }
         },
+        "account": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Who is signed in, and a sign-out link, in the page's header. Off while both paths are empty; set both or neither.",
+          "properties": {
+            "whoamiPath": { "type": "string", "pattern": "^((/[A-Za-z0-9._~-]+)+/?)?$" },
+            "signOutPath": { "type": "string", "pattern": "^((/[A-Za-z0-9._~-]+)+/?)?$" }
+          }
+        },
         "admin": {
           "type": "object",
           "additionalProperties": false,

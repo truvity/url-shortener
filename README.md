@@ -258,6 +258,28 @@ TLS mode the client would refuse (`require`, an unknown one, `verify-full`
 without a root), no database root, and per-component settings that clash or
 name no component. Each fails for its own reason, checked.
 
+### Who is signed in
+
+The page has no sign-in of its own, and by default says nothing about one.
+Behind something that signs people in **on the page's own origin**, it can show
+the person's name (else the e-mail address) and a "Sign out" link in its header:
+
+```yaml
+web:
+  account:
+    whoamiPath: /_session/whoami    # JSON: sub, name, email
+    signOutPath: /_session/signout  # the page that signs out
+```
+
+Those are the paths of [truvity/session](https://github.com/truvity/session),
+whose sign-out page asks for one more press, so signing out is two clicks. Set
+both or neither; each is a plain path on the same origin (no scheme, no `//`,
+no backslash, no query), so the Content-Security-Policy's `'self'` covers it.
+Routing those paths is the platform's job. The page asks with the browser's own
+cookies, and on a 401, another error or an answer of another shape it shows
+nothing and works as before. It is display only: it authorises nothing, and the
+name and address are neither logged nor sent to telemetry.
+
 ### Browser telemetry
 
 The page can report errors, web vitals and traces to a Grafana Faro collector

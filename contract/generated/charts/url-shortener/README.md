@@ -125,6 +125,8 @@
 | `web.csp.mode` | CspMode | `"report-only"` |  |
 | `web.csp.connectSrc` | list of HttpOrigin | `[]` |  |
 | `web.csp.reportUri` | ReportUri | `""` |  |
+| `web.account.whoamiPath` | string | `""` |  |
+| `web.account.signOutPath` | string | `""` |  |
 | `web.faro.enabled` | boolean | `false` |  |
 | `web.faro.collectorUrl` | CollectorUrl | `"/faro/collect"` |  |
 | `web.faro.apiKey` | PublicKey | `""` |  |

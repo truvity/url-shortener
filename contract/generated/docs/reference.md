@@ -604,6 +604,7 @@ Document `https://example.com/url-shortener/schemas/web.json`.
 | `urls` | WebUrls | yes |  |  | The service that owns the URL tables. An address and nothing else: which protocol the caller speaks is in its code, and whether the connection is authenticated is the tls block's business. |  |
 | `csp` | WebCsp | no |  |  | The Content-Security-Policy this server sends with every response. Absent means report-only with no extra origins: the header is sent, nothing is blocked, so turning it on cannot break a page. |  |
 | `faro` | WebFaro | no |  |  | Browser telemetry (Grafana Faro). Absent, or `enabled: false`, means the page sends nothing and the Faro libraries are never downloaded. Every field here is written into the page for every visitor to read: `apiKey` is a PUBLIC identifier of this app at the collector (one key per app, rotatable, paired with the collector's origin allow-list), not a secret, and no credential may be put in this block. |  |
+| `account` | WebAccount | no |  |  | Who is signed in, shown in the page's header with a way to sign out. Only for an install behind something that signs people in on this page's own origin; absent (the default) the page shows neither. Both paths are written into the page. Display only: it grants nothing. |  |
 | `assets` | WebAssets | yes |  |  | Where the built page is. A path rather than an embedded bundle, because the assets are the one thing in this image that a CDN might serve instead. |  |
 
 ### `WebUrls`
@@ -636,6 +637,15 @@ Browser telemetry (Grafana Faro). Absent, or `enabled: false`, means the page se
 | `appName` | NonEmptyString | no | `"url-shortener-web"` | at least 1 character | The app name the collector sees. |  |
 | `environment` | string | no |  |  | A label for where this install runs, for example `devel`. |  |
 | `sampleRate` | Ratio | no | `1` | from 0 to 1 | The fraction of browser SESSIONS that report anything, 0 to 1. |  |
+
+### `WebAccount`
+
+Who is signed in, shown in the page's header with a way to sign out. Only for an install behind something that signs people in on this page's own origin; absent (the default) the page shows neither. Both paths are written into the page. Display only: it grants nothing.
+
+| Field | Type | Required | Default | Constraints | Description | Set at install |
+|---|---|---|---|---|---|---|
+| `whoamiPath` | string | yes |  |  | The path on this origin that answers, as JSON with `sub`, `name` and `email`, who is signed in. |  |
+| `signOutPath` | string | yes |  |  | The path on this origin of the page that signs out; the header links to it. |  |
 
 ### `WebAssets`
 

@@ -4,6 +4,16 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## Unreleased
+
+### Added
+
+- **Who is signed in, and a "Sign out" link, in the page's header, off by
+  default** (`web.account` in `charts/url-shortener`; `account` in
+  `web.yaml`). Set `whoamiPath` and `signOutPath`, both or neither, to paths on
+  the page's own origin. Display only. With neither set the render and the
+  page are unchanged.
+
 ## v1.67.0
 
 ### Added
