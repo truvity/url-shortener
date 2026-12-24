@@ -71,6 +71,24 @@
         }
       }
     },
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Who is signed in, shown in the page's header with a way to sign out. Only for an install behind something that signs people in on this page's own origin; absent (the default) the page shows neither. Both paths are written into the page. Display only: it grants nothing.",
+      "required": ["whoamiPath", "signOutPath"],
+      "properties": {
+        "whoamiPath": {
+          "type": "string",
+          "pattern": "^(/[A-Za-z0-9._~-]+)+/?$",
+          "description": "The path on this origin that answers, as JSON with `sub`, `name` and `email`, who is signed in."
+        },
+        "signOutPath": {
+          "type": "string",
+          "pattern": "^(/[A-Za-z0-9._~-]+)+/?$",
+          "description": "The path on this origin of the page that signs out; the header links to it."
+        }
+      }
+    },
     "admin": {
       "type": "object",
       "additionalProperties": false,

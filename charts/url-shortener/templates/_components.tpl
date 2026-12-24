@@ -331,6 +331,15 @@ checkWebAccountForLimits): the grant is the account, not the component. */ -}}
 {{- $_ := set $cfg "faro" $faro -}}
 {{- end -}}
 {{- end -}}
+{{- /* Who is signed in and the sign-out link: rendered only when both paths are given, so the default render has no `account` key. One without the other is a mistake, not a half feature. */ -}}
+{{- with $v.web.account -}}
+{{- if or .whoamiPath .signOutPath -}}
+{{- if not (and .whoamiPath .signOutPath) -}}
+{{- fail "web.account.whoamiPath and web.account.signOutPath go together: set both or neither" -}}
+{{- end -}}
+{{- $_ := set $cfg "account" (dict "whoamiPath" .whoamiPath "signOutPath" .signOutPath) -}}
+{{- end -}}
+{{- end -}}
 {{- /* The admin endpoints: rendered only when switched on, so the default render has no `admin` key and the front end reads that as off. */ -}}
 {{- with $v.web.admin -}}
 {{- if .enabled -}}{{- $_ := set $cfg "admin" (dict "enabled" true) -}}{{- end -}}

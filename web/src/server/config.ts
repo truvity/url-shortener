@@ -51,7 +51,18 @@ export interface Admin {
   enabled?: boolean;
 }
 
+/**
+ * Same-origin paths of whatever signs people in front of this service: where
+ * the page asks who is signed in, and the page that signs out. Absent shows
+ * neither; see ../ui/account.ts.
+ */
+export interface Account {
+  whoamiPath: string;
+  signOutPath: string;
+}
+
 export interface Web {
+  account?: Account;
   listen: { address: string };
   probes: { address: string };
   log?: { level: string };

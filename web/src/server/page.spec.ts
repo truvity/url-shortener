@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { collectorOrigin, publicFaro, withTelemetryConfig } from "./page.ts";
+import { collectorOrigin, publicFaro, withAccountConfig, withTelemetryConfig } from "./page.ts";
 
 const HTML =
   '<html><head><title>t</title></head><body><script type="module" src="/a.js"></script></body></html>';
@@ -45,6 +45,27 @@ describe("withTelemetryConfig", () => {
       "environment",
       "sampleRate",
     ]);
+  });
+});
+
+describe("withAccountConfig", () => {
+  const account = { whoamiPath: "/_session/whoami", signOutPath: "/_session/signout" };
+
+  it("leaves the page untouched when account is not configured", () => {
+    expect(withAccountConfig(HTML, undefined)).toBe(HTML);
+  });
+
+  it("writes the two paths, and only those, before the first script", () => {
+    const out = withAccountConfig(HTML, { ...account, extra: "x" } as never);
+    expect(out.indexOf('id="account-config"')).toBeLessThan(out.indexOf('src="/a.js"'));
+    const json = /id="account-config">(.*?)<\/script>/.exec(out)?.[1] ?? "";
+    expect(JSON.parse(json)).toEqual(account);
+  });
+
+  it("sits beside the telemetry block", () => {
+    const out = withAccountConfig(withTelemetryConfig(HTML, faro), account);
+    expect(out).toContain('id="faro-config"');
+    expect(out).toContain('id="account-config"');
   });
 });
 

@@ -30,7 +30,7 @@ import { ADMIN_PAGE, type AdminOptions, authorizeAdmin, handleAdmin } from "./ad
 import { readBody } from "./body.ts";
 import { read, type Web } from "./config.ts";
 import { header as cspHeader } from "./csp.ts";
-import { collectorOrigin, withTelemetryConfig } from "./page.ts";
+import { collectorOrigin, withAccountConfig, withTelemetryConfig } from "./page.ts";
 import { quotaFailure } from "./quota.ts";
 import { limitsClient, urlsClient } from "./urls.ts";
 
@@ -152,7 +152,7 @@ async function main(): Promise<void> {
       // route that forgot it would be the one without a policy.
       res.setHeader(csp.name, csp.value);
     }
-    void traced(req, res, () => serve(req, res, cfg.assets.directory, urls, cfg.faro, admin));
+    void traced(req, res, () => serve(req, res, cfg.assets.directory, urls, cfg.faro, admin, cfg.account));
   });
 
   // Probes on their OWN listener. The port that serves the page is the port
@@ -345,6 +345,7 @@ export async function serve(
   urls: ReturnType<typeof urlsClient>,
   faro?: Web["faro"],
   admin?: AdminOptions,
+  account?: Web["account"],
 ): Promise<void> {
   const url = new URL(req.url ?? "/", "http://localhost");
 
@@ -446,7 +447,11 @@ export async function serve(
   if (existsSync(file)) {
     res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" });
     const body = readFileSync(file);
-    res.end(extname(file) === ".html" ? withTelemetryConfig(body.toString("utf8"), faro) : body);
+    res.end(
+      extname(file) === ".html"
+        ? withAccountConfig(withTelemetryConfig(body.toString("utf8"), faro), account)
+        : body,
+    );
     return;
   }
   res.writeHead(404, { "content-type": "text/plain" }).end("not found");

@@ -585,6 +585,18 @@ web:
     # The fraction of browser sessions that report anything, 0 to 1.
     sampleRate: 1
 
+  # Who is signed in, and a "Sign out" link, in the page's header. OFF by
+  # default, and then the page shows neither. For an install behind something
+  # that signs people in ON THIS PAGE'S OWN ORIGIN: `whoamiPath` answers who
+  # is signed in (JSON with `sub`, `name`, `email`) and `signOutPath` is the
+  # page that signs out; with truvity/session they are `/_session/whoami` and
+  # `/_session/signout`. Set both or neither. Each is a plain path on this
+  # origin: no scheme, no `//`, no backslash, no query. Display only; it
+  # grants nothing, and the route in front is the platform's to configure.
+  account:
+    whoamiPath: ""
+    signOutPath: ""
+
   # The admin endpoints of the front end (`/api/admin/`: the customer's link
   # limit), OFF by default, and then every request to them is refused.
   #
