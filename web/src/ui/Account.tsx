@@ -15,7 +15,7 @@ const SCREEN_READER_ONLY = {
   whiteSpace: "nowrap",
 } as const;
 
-/** The name and the way out, or nothing when nobody is known. */
+/** The name, the e-mail address and the way out, or nothing when nobody is known. */
 export function AccountView({
   person,
   signOutPath,
@@ -31,12 +31,19 @@ export function AccountView({
       sx={{ display: "flex", alignItems: "center", gap: 1.5, minWidth: 0 }}
     >
       {person.label !== "" && (
-        <Typography variant="body2" noWrap title={person.label} sx={{ minWidth: 0, maxWidth: "16rem" }}>
-          <Box component="span" sx={SCREEN_READER_ONLY}>
-            Signed in as{" "}
-          </Box>
-          {person.label}
-        </Typography>
+        <Box sx={{ minWidth: 0, maxWidth: "16rem", textAlign: "right" }}>
+          <Typography variant="body2" noWrap title={person.label}>
+            <Box component="span" sx={SCREEN_READER_ONLY}>
+              Signed in as{" "}
+            </Box>
+            {person.label}
+          </Typography>
+          {person.email !== "" && (
+            <Typography variant="caption" component="p" color="text.secondary" noWrap title={person.email}>
+              {person.email}
+            </Typography>
+          )}
+        </Box>
       )}
       {/* A link, not a button: the sign-out page is what signs out. */}
       <Button href={signOutPath} variant="outlined" size="small" sx={{ flexShrink: 0 }}>

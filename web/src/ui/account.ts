@@ -23,6 +23,8 @@ export interface AccountConfig {
 export interface Person {
   /** The name, else the e-mail address; empty when the answer has neither. */
   label: string;
+  /** The e-mail address, when `label` is a name; empty when there is none to add. */
+  email: string;
 }
 
 function isSameOriginPath(value: unknown): value is string {
@@ -71,7 +73,10 @@ export async function fetchPerson(whoamiPath: string, signal?: AbortSignal): Pro
     if (typeof body?.sub !== "string" || body.sub === "") return undefined;
     const { name, email } = body;
     if (!optionalText(name) || !optionalText(email)) return undefined;
-    return { label: name?.trim() || email?.trim() || "" };
+    const shownName = name?.trim() ?? "";
+    const shownEmail = email?.trim() ?? "";
+    if (shownName === "" || shownName === shownEmail) return { label: shownEmail, email: "" };
+    return { label: shownName, email: shownEmail };
   } catch {
     return undefined;
   }

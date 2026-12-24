@@ -262,7 +262,7 @@ name no component. Each fails for its own reason, checked.
 
 The page has no sign-in of its own, and by default says nothing about one.
 Behind something that signs people in **on the page's own origin**, it can show
-the person's name (else the e-mail address) and a "Sign out" link in its header:
+the person's name and e-mail address and a "Sign out" link in its header:
 
 ```yaml
 web:
