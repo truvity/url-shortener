@@ -394,6 +394,12 @@ e2e-test:
     set +a
     go test ./e2e/suite/... -count=1 -v -timeout 20m
 
+# Sign in to a deployed site as a test identity (docs/signin-testing.md). Reads
+# SIGNIN_* from the environment; does nothing without SIGNIN_SITE_URL.
+[doc("Sign-in tests against a deployed site (SIGNIN_SITE_URL)")]
+signin-test:
+    go test ./e2e/signin/... -count=1 -v -timeout 10m
+
 # Clear the lane's data and keep its infrastructure: the application and the
 # database release are recycled (the database is dropped and made again empty,
 # the schema migrated again). Needs dist/charts, as `up reuse` does.
