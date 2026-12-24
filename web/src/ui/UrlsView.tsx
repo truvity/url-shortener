@@ -2,8 +2,10 @@ import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import Link from "@mui/material/Link";
 import Paper from "@mui/material/Paper";
+import Switch from "@mui/material/Switch";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
@@ -13,7 +15,9 @@ import TableRow from "@mui/material/TableRow";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
-import { createUrl, deleteUrl, listUrls, type UrlInfo } from "./api.ts";
+import { createUrl, deleteUrl, listUrls, type UrlPage } from "./api.ts";
+import { CreatedNotice } from "./CreatedNotice.tsx";
+import { shortUrl, visibleRows } from "./links.ts";
 
 /** Exactly what the service will accept, so the refusal arrives here. */
 const KEY_SHAPE = /^[a-zA-Z0-9]{8}$/;
@@ -27,7 +31,9 @@ const KEY_SHAPE = /^[a-zA-Z0-9]{8}$/;
  */
 export function UrlsView(): React.JSX.Element {
   const [reload, setReload] = useState(0);
-  const [urls, setUrls] = useState<UrlInfo[] | null>(null);
+  const [page, setPage] = useState<UrlPage | null>(null);
+  const [createdKey, setCreatedKey] = useState("");
+  const [showProbes, setShowProbes] = useState(false);
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
   const [longUrl, setLongUrl] = useState("");
@@ -42,17 +48,18 @@ export function UrlsView(): React.JSX.Element {
     // any more does not set state on a component that is gone.
     const cancel = new AbortController();
     setError("");
-    listUrls(cancel.signal)
-      .then(setUrls)
+    listUrls(cancel.signal, !showProbes)
+      .then(setPage)
       .catch((e: Error) => {
         if (e.name !== "AbortError") setError(String(e.message));
       });
     return () => cancel.abort();
-  }, [reload]);
+  }, [reload, showProbes]);
 
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     setActionError("");
+    setCreatedKey("");
     const key = customKey.trim();
     // The service's rule, checked here too. Not instead of there — the
     // service still refuses — but so a typo answers immediately rather
@@ -63,7 +70,8 @@ export function UrlsView(): React.JSX.Element {
     }
     setBusy(true);
     try {
-      await createUrl(longUrl.trim(), key || undefined);
+      const created = await createUrl(longUrl.trim(), key || undefined);
+      setCreatedKey(created.key);
       setLongUrl("");
       setCustomKey("");
       refresh();
@@ -85,29 +93,35 @@ export function UrlsView(): React.JSX.Element {
     }
   };
 
-  const rows = useMemo(
-    () =>
-      (urls ?? []).filter(
-        (u) => !filter || `${u.key} ${u.longUrl}`.toLowerCase().includes(filter.toLowerCase()),
-      ),
-    [urls, filter],
+  const rows = useMemo(() => visibleRows(page?.urls ?? [], filter, showProbes), [page, filter, showProbes]);
+
+  // Shown over a failed listing too: the create it reports did happen.
+  const created = createdKey && (
+    <CreatedNotice
+      key={createdKey}
+      url={shortUrl(createdKey, window.location.origin)}
+      onClose={() => setCreatedKey("")}
+    />
   );
 
   if (error) {
     return (
-      <Alert
-        severity="error"
-        action={
-          <Button color="inherit" onClick={refresh}>
-            Retry
-          </Button>
-        }
-      >
-        {error}
-      </Alert>
+      <>
+        {created}
+        <Alert
+          severity="error"
+          action={
+            <Button color="inherit" onClick={refresh}>
+              Retry
+            </Button>
+          }
+        >
+          {error}
+        </Alert>
+      </>
     );
   }
-  if (urls === null) return <Typography color="text.secondary">Loading…</Typography>;
+  if (page === null) return <Typography color="text.secondary">Loading…</Typography>;
 
   return (
     <>
@@ -140,6 +154,8 @@ export function UrlsView(): React.JSX.Element {
         </Box>
       </Paper>
 
+      {created}
+
       {actionError && (
         <Alert severity="error" sx={{ mb: 2 }} onClose={() => setActionError("")}>
           {actionError}
@@ -150,6 +166,10 @@ export function UrlsView(): React.JSX.Element {
         <Typography variant="h6" sx={{ flex: 1 }}>
           Short URLs
         </Typography>
+        <FormControlLabel
+          label="Show probe and expired links"
+          control={<Switch checked={showProbes} onChange={(e) => setShowProbes(e.target.checked)} />}
+        />
         <TextField
           placeholder="filter…"
           value={filter}
@@ -216,6 +236,11 @@ export function UrlsView(): React.JSX.Element {
           </TableBody>
         </Table>
       </TableContainer>
+      {page.more && (
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+          Only the newest links are shown.
+        </Typography>
+      )}
     </>
   );
 }

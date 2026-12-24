@@ -362,8 +362,11 @@ type ListRequest struct {
 	// Include keys that have been retired. Off by default: a retired key
 	// still exists and still refuses, so listing them is a deliberate ask.
 	IncludeDeleted bool `protobuf:"varint,3,opt,name=include_deleted,json=includeDeleted,proto3" json:"include_deleted,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Leave out keys whose expiry has passed. Off by default: an expired key
+	// is still the owner's entry.
+	LiveOnly      bool `protobuf:"varint,4,opt,name=live_only,json=liveOnly,proto3" json:"live_only,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListRequest) Reset() {
@@ -413,6 +416,13 @@ func (x *ListRequest) GetPageToken() string {
 func (x *ListRequest) GetIncludeDeleted() bool {
 	if x != nil {
 		return x.IncludeDeleted
+	}
+	return false
+}
+
+func (x *ListRequest) GetLiveOnly() bool {
+	if x != nil {
+		return x.LiveOnly
 	}
 	return false
 }
@@ -954,12 +964,13 @@ const file_urlshortener_v1_urls_proto_rawDesc = "" +
 	"GetRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\"5\n" +
 	"\vGetResponse\x12&\n" +
-	"\x03url\x18\x01 \x01(\v2\x14.urlshortener.v1.UrlR\x03url\"r\n" +
+	"\x03url\x18\x01 \x01(\v2\x14.urlshortener.v1.UrlR\x03url\"\x8f\x01\n" +
 	"\vListRequest\x12\x1b\n" +
 	"\tpage_size\x18\x01 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
 	"page_token\x18\x02 \x01(\tR\tpageToken\x12'\n" +
-	"\x0finclude_deleted\x18\x03 \x01(\bR\x0eincludeDeleted\"`\n" +
+	"\x0finclude_deleted\x18\x03 \x01(\bR\x0eincludeDeleted\x12\x1b\n" +
+	"\tlive_only\x18\x04 \x01(\bR\bliveOnly\"`\n" +
 	"\fListResponse\x12(\n" +
 	"\x04urls\x18\x01 \x03(\v2\x14.urlshortener.v1.UrlR\x04urls\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x9d\x01\n" +

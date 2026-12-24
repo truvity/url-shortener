@@ -15,16 +15,48 @@ export interface UrlInfo {
   deleted: boolean;
 }
 
+const SIGN_IN_AGAIN = "Reload the page and sign in again.";
+
 /** A refusal the SERVICE wrote, not one this file invented. */
 async function refusal(response: Response): Promise<never> {
-  let detail = `${response.status}`;
+  let message = "";
   try {
-    const body = (await response.json()) as { error?: string };
-    if (body.error) detail = body.error;
+    message = ((await response.json()) as { error?: string }).error ?? "";
   } catch {
     // A non-JSON body is not worth a second failure on top of the first.
   }
-  throw new Error(detail);
+  const { status } = response;
+  if (status === 401)
+    throw new Error(`You are not signed in, or your session has ended (401). ${SIGN_IN_AGAIN}`);
+  if (status === 403) {
+    throw new Error(`The request was refused (403${message ? `: ${message}` : ""}). ${SIGN_IN_AGAIN}`);
+  }
+  throw new Error(message || `The server could not do that (${status}). Try again.`);
+}
+
+/** `fetch` that says something a person can act on when no answer arrives. */
+async function send(input: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init);
+  } catch (error) {
+    // A sign-in redirect to another origin ends here too: the browser does
+    // not let the page see it.
+    if (error instanceof TypeError) {
+      throw new Error(
+        "No answer from the server. Check your connection, or reload the page to sign in again.",
+      );
+    }
+    throw error;
+  }
+}
+
+/** The body of a success. Anything but JSON is usually a sign-in page. */
+async function answered<T>(response: Response): Promise<T> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new Error(`The server answered with a page instead of data. ${SIGN_IN_AGAIN}`);
+  }
 }
 
 /**
@@ -35,29 +67,39 @@ async function refusal(response: Response): Promise<never> {
  */
 const CHANGE = { "x-requested-with": "XMLHttpRequest" } as const;
 
-export async function listUrls(signal?: AbortSignal): Promise<UrlInfo[]> {
-  const response = await fetch("/api/urls", { signal });
+/** One page of links, newest first, and whether older ones were left out. */
+export interface UrlPage {
+  urls: UrlInfo[];
+  more: boolean;
+}
+
+export async function listUrls(signal?: AbortSignal, liveOnly = false): Promise<UrlPage> {
+  const response = await send(liveOnly ? "/api/urls?liveOnly=true" : "/api/urls", { signal });
   if (!response.ok) return refusal(response);
-  const body = (await response.json()) as { urls: UrlInfo[] };
-  return body.urls;
+  const body = await answered<{ urls: UrlInfo[]; nextPageToken?: string }>(response);
+  return { urls: body.urls, more: Boolean(body.nextPageToken) };
 }
 
 export async function createUrl(longUrl: string, key?: string): Promise<UrlInfo> {
-  const response = await fetch("/api/urls", {
+  const response = await send("/api/urls", {
     method: "POST",
     headers: { ...CHANGE, "content-type": "application/json" },
     body: JSON.stringify({ longUrl, key: key ?? "" }),
   });
   if (!response.ok) return refusal(response);
-  return (await response.json()) as UrlInfo;
+  return answered<UrlInfo>(response);
 }
 
 export async function deleteUrl(key: string): Promise<void> {
-  const response = await fetch(`/api/urls/${encodeURIComponent(key)}`, {
+  const response = await send(`/api/urls/${encodeURIComponent(key)}`, {
     method: "DELETE",
     headers: CHANGE,
   });
   if (!response.ok) await refusal(response);
+  // A success has no body; a page here is a sign-in that answered instead.
+  if (response.headers.get("content-type")?.startsWith("text/html")) {
+    throw new Error(`The server answered with a page instead of data. ${SIGN_IN_AGAIN}`);
+  }
 }
 
 /** The one meter there is today; the server answers for it when none is named. */

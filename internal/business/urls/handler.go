@@ -417,7 +417,7 @@ func (h *Handler) List(
 	// One more than asked for, to learn whether another page exists
 	// without counting the table. A COUNT(*) for that answer reads every
 	// row to report a number the caller only needs as a yes or no.
-	infos, err := h.store.ListURLs(ctx, size+1, req.Msg.GetPageToken(), req.Msg.GetIncludeDeleted())
+	infos, err := h.store.ListURLs(ctx, size+1, req.Msg.GetPageToken(), req.Msg.GetIncludeDeleted(), req.Msg.GetLiveOnly())
 	if err != nil {
 		return nil, storeError("list", err)
 	}

@@ -308,7 +308,7 @@ func TestReadsSurviveASwitchover(t *testing.T) {
 			_, err := c.FindURLByLongURL(t.Context(), "https://example.test")
 			return err
 		},
-		"ListURLs":     func(c *store.Client) error { _, err := c.ListURLs(t.Context(), 10, "k", false); return err },
+		"ListURLs":     func(c *store.Client) error { _, err := c.ListURLs(t.Context(), 10, "k", false, true); return err },
 		"GetURLString": func(c *store.Client) error { _, err := c.GetURLString(t.Context(), "abc"); return err },
 	}
 	for name, read := range reads {

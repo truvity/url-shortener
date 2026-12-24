@@ -79,6 +79,9 @@ message ListRequest {
   // Include keys that have been retired. Off by default: a retired key
   // still exists and still refuses, so listing them is a deliberate ask.
   bool include_deleted = 3;
+  // Leave out keys whose expiry has passed. Off by default: an expired key
+  // is still the owner's entry.
+  bool live_only = 4;
 }
 message ListResponse {
   repeated Url urls = 1;
