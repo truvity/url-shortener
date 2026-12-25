@@ -11,7 +11,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
-	atoompostgres "github.com/truvity/atoom/store/postgres"
+	atoompostgres "atoom.id/store/postgres"
 	"github.com/truvity/quota"
 	"github.com/truvity/quota/limitstest"
 

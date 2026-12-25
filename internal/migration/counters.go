@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	atoompostgres "github.com/truvity/atoom/store/postgres"
+	atoompostgres "atoom.id/store/postgres"
 	"gorm.io/gorm"
 )
 

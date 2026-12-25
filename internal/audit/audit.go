@@ -23,9 +23,8 @@ import (
 	"strings"
 	"time"
 
+	"atoom.id/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
 	"connectrpc.com/connect"
-
-	"github.com/truvity/atoom/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
 	"github.com/truvity/audit/emitter"
 )
 
