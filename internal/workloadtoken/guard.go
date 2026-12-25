@@ -12,8 +12,8 @@ import (
 	"net/http"
 	"strings"
 
+	"atoom.id/socket/jwks"
 	"github.com/gofiber/fiber/v3"
-	"github.com/truvity/atoom/socket/jwks"
 	"github.com/truvity/policy/transport"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"

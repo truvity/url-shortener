@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"atoom.id/socket/jwks"
 	"github.com/gofiber/fiber/v3"
-	"github.com/truvity/atoom/socket/jwks"
 	"github.com/truvity/policy/transport"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"

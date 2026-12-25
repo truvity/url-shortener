@@ -10,12 +10,11 @@ import (
 	"sync"
 	"time"
 
+	"atoom.id/common/call"
+	"atoom.id/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
+	natstransport "atoom.id/transport/nats"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
-
-	"github.com/truvity/atoom/common/call"
-	"github.com/truvity/atoom/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
-	natstransport "github.com/truvity/atoom/transport/nats"
 	"github.com/truvity/policy/transport"
 
 	"github.com/truvity/url-shortener/internal/config"

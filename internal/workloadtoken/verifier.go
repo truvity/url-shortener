@@ -27,7 +27,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/truvity/atoom/socket/jwks"
+	"atoom.id/socket/jwks"
 
 	"github.com/truvity/url-shortener/internal/config"
 )

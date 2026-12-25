@@ -27,7 +27,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/truvity/atoom/socket/jwks"
+	"atoom.id/socket/jwks"
 )
 
 // DefaultKid is the `kid` an issuer's keys and tokens carry.

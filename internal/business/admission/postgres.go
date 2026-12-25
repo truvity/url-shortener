@@ -6,12 +6,11 @@ import (
 	"log/slog"
 	"sync"
 
+	"atoom.id/common/call"
+	"atoom.id/socket"
+	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
+	atoompostgres "atoom.id/store/postgres"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/truvity/atoom/common/call"
-	"github.com/truvity/atoom/socket"
-	"github.com/truvity/atoom/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
-	atoompostgres "github.com/truvity/atoom/store/postgres"
 
 	"github.com/truvity/quota"
 	"github.com/truvity/quota/atoomstore"

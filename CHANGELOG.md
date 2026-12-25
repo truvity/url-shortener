@@ -4,6 +4,16 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## Unreleased
+
+### Changed
+
+- The service takes atoom v0.27.1, under its `atoom.id/` module paths, with
+  quota v0.5.1 and the audit emitter v0.30.0, which are built on the same
+  paths. The database schema, the counters and the messages sent are unchanged,
+  so instances of the old and the new version can run side by side during a
+  rollout.
+
 ## v1.68.2
 
 ### Changed
