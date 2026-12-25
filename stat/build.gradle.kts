@@ -45,7 +45,7 @@ extra["kotlin-serialization.version"] = "1.11.0"
 // NoClassDefFoundError out of `autoConfiguredOpenTelemetrySdk` (v1.56.0: the
 // starter at 2.34.0 on an SDK pinned at 1.65.0); OpenTelemetryStartupTest
 // starts the context and fails the build instead.
-extra["opentelemetry.version"] = "1.68.0"
+extra["opentelemetry.version"] = "1.69.1"
 
 kotlin {
     jvmToolchain(21)
