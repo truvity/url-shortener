@@ -1,7 +1,6 @@
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Chip from "@mui/material/Chip";
 import Paper from "@mui/material/Paper";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
@@ -12,14 +11,19 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { type FormEvent, useEffect, useState } from "react";
 import { deleteQuota, getQuota, localToIsoUtc, type QuotaInfo, setQuota } from "./api.ts";
+import { when } from "./format.ts";
+import { PageHeader } from "./Frame.tsx";
+import { Failed, Loading } from "./states.tsx";
 
 /** What the service accepts as a ceiling: an integer a JSON number carries exactly. */
 const MAX_CEILING = Number.MAX_SAFE_INTEGER;
 
-/** An ISO 8601 UTC instant as a person reads it, or a dash. */
-function when(iso: string | null | undefined): string {
-  return iso ? new Date(iso).toLocaleString() : "—";
-}
+/** Where a ceiling comes from, in words. */
+const SOURCE: Record<QuotaInfo["source"], string> = {
+  default: "The default",
+  stored: "Set on this page",
+  unknown: "Not known",
+};
 
 /**
  * The customer's link limit: what is used, the ceiling and where it comes
@@ -109,37 +113,38 @@ export function QuotaView(): React.JSX.Element {
     }
   };
 
+  const header = (
+    <PageHeader
+      title="Link limit"
+      help="How many links may be made in a period, and how many have been."
+      parent={{ href: "/", name: "Short links" }}
+    />
+  );
+
   if (error) {
     return (
-      <Alert
-        severity="error"
-        action={
-          <Button color="inherit" onClick={refresh}>
-            Retry
-          </Button>
-        }
-      >
-        {error}
-      </Alert>
+      <>
+        {header}
+        <Failed message={error} onRetry={refresh} />
+      </>
     );
   }
-  if (quota === null) return <Typography color="text.secondary">Loading…</Typography>;
+  if (quota === null) {
+    return (
+      <>
+        {header}
+        <Loading what="the limit" />
+      </>
+    );
+  }
 
   const stored = quota.limit;
   const rows: [string, React.ReactNode][] = [
     ["Meter", quota.meter],
     ["Period", quota.period],
-    [
-      "Used (approximate)",
-      <Chip
-        key="u"
-        label={quota.used}
-        variant="outlined"
-        title="A counter for admission, not for billing"
-      />,
-    ],
+    ["Used (approximate)", quota.used],
     ["Ceiling", quota.ceiling],
-    ["Source", quota.source],
+    ["Source", SOURCE[quota.source]],
     ["Resets at", when(quota.resetsAt)],
   ];
   if (stored) {
@@ -148,9 +153,7 @@ export function QuotaView(): React.JSX.Element {
 
   return (
     <>
-      <Typography variant="h6" component="h2" sx={{ mb: 1 }}>
-        Link limit
-      </Typography>
+      {header}
       <Alert severity={quota.mode === "admin" ? "warning" : "info"} sx={{ mb: 2 }}>
         Quota mode: <strong>{quota.mode}</strong>.
         {quota.mode === "admin"
@@ -163,7 +166,7 @@ export function QuotaView(): React.JSX.Element {
           <TableBody>
             {rows.map(([label, value]) => (
               <TableRow key={label}>
-                <TableCell component="th" scope="row" sx={{ width: 220 }}>
+                <TableCell component="th" scope="row" sx={{ width: { sm: 220 }, color: "text.secondary" }}>
                   {label}
                 </TableCell>
                 <TableCell>{value}</TableCell>
@@ -185,13 +188,13 @@ export function QuotaView(): React.JSX.Element {
       )}
 
       <Paper variant="outlined" sx={{ p: 2 }}>
-        <Typography variant="subtitle1" sx={{ mb: 1.5 }}>
+        <Typography variant="h2" sx={{ mb: 1.5 }}>
           Set the ceiling
         </Typography>
         <Box
           component="form"
           onSubmit={submit}
-          sx={{ display: "flex", gap: 1.5, flexWrap: "wrap", alignItems: "center" }}
+          sx={{ display: "flex", gap: 1.5, flexWrap: "wrap", alignItems: "flex-start" }}
         >
           <TextField
             label="Ceiling (links per period)"
@@ -199,7 +202,7 @@ export function QuotaView(): React.JSX.Element {
             value={ceiling}
             onChange={(e) => setCeiling(e.target.value)}
             slotProps={{ htmlInput: { inputMode: "numeric" } }}
-            sx={{ width: 220 }}
+            sx={{ flex: "1 1 13rem", maxWidth: { sm: "14rem" } }}
           />
           <TextField
             label="Valid from (optional)"
@@ -208,12 +211,12 @@ export function QuotaView(): React.JSX.Element {
             onChange={(e) => setValidFrom(e.target.value)}
             slotProps={{ inputLabel: { shrink: true } }}
             helperText="Your local time; empty means now"
-            sx={{ width: 260 }}
+            sx={{ flex: "1 1 15rem", maxWidth: { sm: "17rem" } }}
           />
-          <Button type="submit" variant="contained" disabled={busy}>
+          <Button type="submit" variant="contained" disabled={busy} sx={{ height: 56 }}>
             {busy ? "Working…" : "Set ceiling"}
           </Button>
-          <Button color="error" onClick={reset} disabled={busy || stored === null}>
+          <Button color="error" onClick={reset} disabled={busy || stored === null} sx={{ height: 56 }}>
             Back to default
           </Button>
         </Box>

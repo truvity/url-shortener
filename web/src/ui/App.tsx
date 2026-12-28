@@ -1,16 +1,17 @@
-import Box from "@mui/material/Box";
-import Container from "@mui/material/Container";
 import CssBaseline from "@mui/material/CssBaseline";
-import Typography from "@mui/material/Typography";
+import { ThemeProvider } from "@mui/material/styles";
+import { useEffect } from "react";
 import { Account } from "./Account.tsx";
+import { Frame } from "./Frame.tsx";
 import { QuotaView } from "./QuotaView.tsx";
+import { theme } from "./theme/theme.ts";
 import { UrlsView } from "./UrlsView.tsx";
 
 /** The one admin page. The server serves it only to a request its guard admits. */
 const ADMIN_QUOTA_PATH = "/admin/quota";
 
 /**
- * The shell: a heading, who is signed in (when told), and the view.
+ * The shell: the frame, who is signed in (when told), and the view.
  *
  * There is deliberately no sign-in here. Whether this page is reached
  * through something that authenticates is the PLATFORM's decision, made at
@@ -28,23 +29,16 @@ const ADMIN_QUOTA_PATH = "/admin/quota";
  * admits), and the calls it makes are guarded again.
  */
 export function App(): React.JSX.Element {
+  const admin = window.location.pathname === ADMIN_QUOTA_PATH;
+  useEffect(() => {
+    document.title = `${admin ? "Link limit" : "Short links"} · URL Shortener`;
+  }, [admin]);
   return (
-    <>
+    <ThemeProvider theme={theme}>
       {/* Normalises the browser's defaults, so the page looks the same
           whatever is rendering it. */}
       <CssBaseline />
-      <Container maxWidth="md" sx={{ py: 4 }}>
-        <Box
-          component="header"
-          sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 2, mb: 3 }}
-        >
-          <Typography variant="h4" component="h1" sx={{ flex: 1, fontWeight: 600 }}>
-            🔗 URL Shortener
-          </Typography>
-          <Account />
-        </Box>
-        {window.location.pathname === ADMIN_QUOTA_PATH ? <QuotaView /> : <UrlsView />}
-      </Container>
-    </>
+      <Frame account={<Account />}>{admin ? <QuotaView /> : <UrlsView />}</Frame>
+    </ThemeProvider>
   );
 }

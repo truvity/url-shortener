@@ -148,7 +148,7 @@ async function quotaRefusal(response: Response): Promise<never> {
 
 export async function getQuota(meter?: string, signal?: AbortSignal): Promise<QuotaInfo> {
   const query = meter === undefined ? "" : `?meter=${encodeURIComponent(meter)}`;
-  const response = await fetch(`/api/admin/quota${query}`, { signal });
+  const response = await send(`/api/admin/quota${query}`, { signal });
   if (!response.ok) return quotaRefusal(response);
   return (await response.json()) as QuotaInfo;
 }
@@ -159,7 +159,7 @@ export async function setQuota(
   ceiling: number,
   validFrom?: string,
 ): Promise<StoredLimit | null> {
-  const response = await fetch("/api/admin/quota", {
+  const response = await send("/api/admin/quota", {
     method: "PUT",
     headers: { ...CHANGE, "content-type": "application/json" },
     body: JSON.stringify(validFrom === undefined ? { meter, ceiling } : { meter, ceiling, validFrom }),
@@ -169,7 +169,7 @@ export async function setQuota(
 }
 
 export async function deleteQuota(meter: string): Promise<void> {
-  const response = await fetch(`/api/admin/quota?meter=${encodeURIComponent(meter)}`, {
+  const response = await send(`/api/admin/quota?meter=${encodeURIComponent(meter)}`, {
     method: "DELETE",
     headers: CHANGE,
   });

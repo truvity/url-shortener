@@ -280,6 +280,25 @@ cookies, and on a 401, another error or an answer of another shape it shows
 nothing and works as before. It is display only: it authorises nothing, and the
 name and address are neither logged nor sent to telemetry.
 
+### The page's design
+
+The front end adopts
+[the UI contract](https://github.com/truvity/policy/blob/master/docs/contracts/ui.md),
+version 1.0, and is its worked example:
+
+| Read | For |
+|---|---|
+| [`web/src/ui/theme/tokens.css`](web/src/ui/theme/tokens.css) | every colour, size and duration; the neutral default theme, light and dark |
+| [`web/src/ui/theme/theme.ts`](web/src/ui/theme/theme.ts) | the component library's theme, built from those tokens and holding no value |
+| [`web/src/ui/Frame.tsx`](web/src/ui/Frame.tsx), [`states.tsx`](web/src/ui/states.tsx) | the frame and page header; loading, empty and failed |
+| [`tokens.spec.ts`](web/src/ui/theme/tokens.spec.ts), [`frame.spec.tsx`](web/src/ui/frame.spec.tsx) | what the tests hold: names, contrast, fixed values, markup |
+
+Another look is another file with the same token names.
+
+One SHOULD of the contract is not met. The component library creates style
+elements at run time, so the Content-Security-Policy's `style-src` carries
+`'unsafe-inline'`; `script-src` does not. A per-response nonce would close it.
+
 ### Browser telemetry
 
 The page can report errors, web vitals and traces to a Grafana Faro collector
