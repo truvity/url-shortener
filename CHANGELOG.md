@@ -4,6 +4,22 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## v1.69.0
+
+### Changed
+
+- The page follows the UI contract of truvity/policy: a top bar, a title and a
+  line of help on each view, a light and a dark scheme that follow the system,
+  a skip link, loading and empty states that say what is happening, dates with
+  the month as a word, and a list of links that stacks on a phone instead of
+  scrolling sideways. The admin page links back to the links. No key of the
+  configuration or of a chart changes.
+
+### Fixed
+
+- The admin page says that no answer came, instead of the browser's own error,
+  when the server cannot be reached.
+
 ## v1.68.3
 
 ### Changed

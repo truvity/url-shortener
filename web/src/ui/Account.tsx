@@ -39,7 +39,7 @@ export function AccountView({
             {person.label}
           </Typography>
           {person.email !== "" && (
-            <Typography variant="caption" component="p" color="text.secondary" noWrap title={person.email}>
+            <Typography variant="caption" component="p" color="textSecondary" noWrap title={person.email}>
               {person.email}
             </Typography>
           )}

@@ -1,26 +1,23 @@
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Chip from "@mui/material/Chip";
 import FormControlLabel from "@mui/material/FormControlLabel";
-import Link from "@mui/material/Link";
 import Paper from "@mui/material/Paper";
 import Switch from "@mui/material/Switch";
-import Table from "@mui/material/Table";
-import TableBody from "@mui/material/TableBody";
-import TableCell from "@mui/material/TableCell";
-import TableContainer from "@mui/material/TableContainer";
-import TableHead from "@mui/material/TableHead";
-import TableRow from "@mui/material/TableRow";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { createUrl, deleteUrl, listUrls, type UrlPage } from "./api.ts";
 import { CreatedNotice } from "./CreatedNotice.tsx";
+import { PageHeader } from "./Frame.tsx";
+import { LinkTable } from "./LinkTable.tsx";
 import { shortUrl, visibleRows } from "./links.ts";
+import { Empty, Failed, Loading } from "./states.tsx";
 
 /** Exactly what the service will accept, so the refusal arrives here. */
 const KEY_SHAPE = /^[a-zA-Z0-9]{8}$/;
+
+const KEY_RULE = "A custom key is exactly 8 letters or digits.";
 
 /**
  * The shortener's whole surface: create, list with click counts, retire.
@@ -36,6 +33,7 @@ export function UrlsView(): React.JSX.Element {
   const [showProbes, setShowProbes] = useState(false);
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
+  const [keyError, setKeyError] = useState("");
   const [longUrl, setLongUrl] = useState("");
   const [customKey, setCustomKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -59,13 +57,14 @@ export function UrlsView(): React.JSX.Element {
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     setActionError("");
+    setKeyError("");
     setCreatedKey("");
     const key = customKey.trim();
     // The service's rule, checked here too. Not instead of there — the
     // service still refuses — but so a typo answers immediately rather
     // than after a round trip.
     if (key && !KEY_SHAPE.test(key)) {
-      setActionError("A custom key is exactly 8 letters or digits.");
+      setKeyError(KEY_RULE);
       return;
     }
     setBusy(true);
@@ -83,7 +82,7 @@ export function UrlsView(): React.JSX.Element {
   };
 
   const remove = async (key: string): Promise<void> => {
-    if (!window.confirm(`Retire /r/${key}?`)) return;
+    if (!window.confirm(`Retire /r/${key}? The short link stops working.`)) return;
     setActionError("");
     try {
       await deleteUrl(key);
@@ -104,32 +103,36 @@ export function UrlsView(): React.JSX.Element {
     />
   );
 
+  const header = (
+    <PageHeader title="Short links" help="Make a short link and see how often it is followed." />
+  );
+
   if (error) {
     return (
       <>
+        {header}
         {created}
-        <Alert
-          severity="error"
-          action={
-            <Button color="inherit" onClick={refresh}>
-              Retry
-            </Button>
-          }
-        >
-          {error}
-        </Alert>
+        <Failed message={error} onRetry={refresh} />
       </>
     );
   }
-  if (page === null) return <Typography color="text.secondary">Loading…</Typography>;
+  if (page === null) {
+    return (
+      <>
+        {header}
+        <Loading what="the links" />
+      </>
+    );
+  }
 
   return (
     <>
+      {header}
       <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
         <Box
           component="form"
           onSubmit={submit}
-          sx={{ display: "flex", gap: 1.5, flexWrap: "wrap", alignItems: "center" }}
+          sx={{ display: "flex", gap: 1.5, flexWrap: "wrap", alignItems: "flex-start" }}
         >
           <TextField
             label="Long URL"
@@ -137,18 +140,19 @@ export function UrlsView(): React.JSX.Element {
             required
             value={longUrl}
             onChange={(e) => setLongUrl(e.target.value)}
-            sx={{ flex: 1, minWidth: 260 }}
+            sx={{ flex: "1 1 16rem" }}
             placeholder="https://example.com"
           />
           <TextField
-            label="Custom key (optional)"
+            label="Custom key"
             value={customKey}
             onChange={(e) => setCustomKey(e.target.value)}
             slotProps={{ htmlInput: { maxLength: 8 } }}
-            sx={{ width: 180 }}
-            placeholder="abc12345"
+            error={keyError !== ""}
+            helperText={keyError || "Optional: 8 letters or digits"}
+            sx={{ flex: "1 1 12rem", maxWidth: { sm: "14rem" } }}
           />
-          <Button type="submit" variant="contained" disabled={busy}>
+          <Button type="submit" variant="contained" disabled={busy} sx={{ height: 56 }}>
             {busy ? "Shortening…" : "Shorten"}
           </Button>
         </Box>
@@ -162,82 +166,36 @@ export function UrlsView(): React.JSX.Element {
         </Alert>
       )}
 
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
-        <Typography variant="h6" sx={{ flex: 1 }}>
-          Short URLs
+      <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1.5, mb: 1.5 }}>
+        <Typography variant="h2" sx={{ flex: "1 0 auto" }}>
+          All links
         </Typography>
         <FormControlLabel
           label="Show probe and expired links"
           control={<Switch checked={showProbes} onChange={(e) => setShowProbes(e.target.checked)} />}
         />
         <TextField
-          placeholder="filter…"
+          label="Filter links"
+          size="small"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          sx={{ width: 200 }}
+          sx={{ flex: "1 1 12rem", maxWidth: { sm: "16rem" } }}
         />
       </Box>
 
-      <TableContainer component={Paper} variant="outlined">
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell>Short</TableCell>
-              <TableCell>Target</TableCell>
-              <TableCell align="right">Clicks</TableCell>
-              <TableCell>Created</TableCell>
-              <TableCell />
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {rows.map((u) => (
-              <TableRow key={u.key} hover>
-                <TableCell>
-                  <Link href={`/r/${u.key}`} sx={{ fontFamily: "monospace" }}>
-                    /r/{u.key}
-                  </Link>
-                </TableCell>
-                <TableCell
-                  sx={{
-                    maxWidth: 420,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  <Typography variant="body2" color="text.secondary" title={u.longUrl}>
-                    {u.longUrl}
-                  </Typography>
-                </TableCell>
-                <TableCell align="right">
-                  <Chip label={u.clicks} variant="outlined" />
-                </TableCell>
-                <TableCell>
-                  <Typography variant="body2" color="text.secondary">
-                    {u.createdAt ? new Date(u.createdAt).toLocaleString() : "—"}
-                  </Typography>
-                </TableCell>
-                <TableCell align="right">
-                  <Button color="error" onClick={() => remove(u.key)}>
-                    Retire
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-            {rows.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={5}>
-                  <Typography color="text.secondary">
-                    {filter ? "Nothing matches." : "No short URLs yet — create one above."}
-                  </Typography>
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </TableContainer>
+      <Paper variant="outlined">
+        {rows.length > 0 ? (
+          <LinkTable rows={rows} onRetire={remove} />
+        ) : filter ? (
+          <Empty title="Nothing matches">
+            <Button onClick={() => setFilter("")}>Clear the filter</Button>
+          </Empty>
+        ) : (
+          <Empty title="No short links yet">Paste a long address above to make the first one.</Empty>
+        )}
+      </Paper>
       {page.more && (
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+        <Typography variant="body2" color="textSecondary" sx={{ mt: 1 }}>
           Only the newest links are shown.
         </Typography>
       )}
