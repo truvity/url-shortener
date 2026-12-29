@@ -92,7 +92,7 @@ func TestVerifierRefuses(t *testing.T) {
 		{"wrong issuer", mod(func(c *workloadtokentest.Claims) { c.Issuer = "https://other.example.com" }), jwks.ErrIssuer},
 		{"forged signature", issuer.Forged(t, goodClaims()), jwks.ErrSignature},
 		{"algorithm not configured", issuer.SignedAs(t, "ES384", goodClaims()), jwks.ErrAlgorithm},
-		{"a typ the issuer is not configured for", mod(func(c *workloadtokentest.Claims) { c.Type = "JWT" }), jwks.ErrType},
+		{"a typ the issuer is not configured for", mod(func(c *workloadtokentest.Claims) { c.Type = "dpop+jwt" }), jwks.ErrType},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res, err := verify(v, tc.token)
@@ -141,7 +141,11 @@ func TestIssuerSettingsReachTheVerifier(t *testing.T) {
 		{"cap of 600 s admits 500 s", func(i *config.WorkloadTokenIssuer) { i.MaxLifetimeSeconds = 600 }, long, nil},
 		{"cap of 600 s refuses 700 s", func(i *config.WorkloadTokenIssuer) { i.MaxLifetimeSeconds = 600 },
 			func(c *workloadtokentest.Claims) { c.Expiry = now.Add(700 * time.Second) }, jwks.ErrLifetime},
-		{"default types refuse JWT", func(*config.WorkloadTokenIssuer) {}, typed, jwks.ErrType},
+		{"default types admit no typ", func(*config.WorkloadTokenIssuer) {}, func(*workloadtokentest.Claims) {}, nil},
+		{"default types admit JWT", func(*config.WorkloadTokenIssuer) {}, typed, nil},
+		{"default types admit at+jwt", func(*config.WorkloadTokenIssuer) {}, func(c *workloadtokentest.Claims) { c.Type = "at+jwt" }, nil},
+		{"default types refuse dpop+jwt", func(*config.WorkloadTokenIssuer) {}, func(c *workloadtokentest.Claims) { c.Type = "dpop+jwt" }, jwks.ErrType},
+		{"types absent are not widened", func(i *config.WorkloadTokenIssuer) { i.Types = []string{config.TypeAbsent} }, typed, jwks.ErrType},
 		{"types JWT admit JWT", func(i *config.WorkloadTokenIssuer) { i.Types = []string{config.TypeJWT} }, typed, nil},
 		{"types JWT refuse no typ", func(i *config.WorkloadTokenIssuer) { i.Types = []string{config.TypeJWT} }, func(*workloadtokentest.Claims) {}, jwks.ErrType},
 		{"types absent and at+jwt admit no typ", func(i *config.WorkloadTokenIssuer) { i.Types = []string{config.TypeAbsent, config.TypeATJWT} }, func(*workloadtokentest.Claims) {}, nil},

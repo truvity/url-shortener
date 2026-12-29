@@ -218,6 +218,7 @@ type Keys struct {
 	CAFile string
 
 	failing atomic.Bool
+	hang    atomic.Pointer[chan struct{}]
 	fetches atomic.Int32
 }
 
@@ -231,6 +232,12 @@ func NewKeys(t testing.TB, issuer *Issuer) *Keys {
 			return
 		}
 		k.fetches.Add(1)
+		if release := k.hang.Load(); release != nil {
+			select {
+			case <-*release:
+			case <-r.Context().Done():
+			}
+		}
 		if k.failing.Load() {
 			http.Error(w, "away", http.StatusServiceUnavailable)
 			return
@@ -250,6 +257,16 @@ func NewKeys(t testing.TB, issuer *Issuer) *Keys {
 // Fail makes the endpoint answer 503, as an issuer that is away does, or serve
 // again.
 func (k *Keys) Fail(away bool) { k.failing.Store(away) }
+
+// Hang makes the endpoint answer nothing until the test ends, as an issuer
+// behind a dropping network does.
+func (k *Keys) Hang(t testing.TB) {
+	release := make(chan struct{})
+	k.hang.Store(&release)
+	// Cleanups run last first: the handlers are let go before the server
+	// waits for them.
+	t.Cleanup(func() { close(release) })
+}
 
 // Fetches counts the requests the endpoint has had, answered or not.
 func (k *Keys) Fetches() int { return int(k.fetches.Load()) }

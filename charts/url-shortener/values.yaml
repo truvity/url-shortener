@@ -500,7 +500,10 @@ tls:
 #   off   (the default) nothing is read; the listener is as it was.
 #   dual  a request is admitted when its certificate passed `tls.peers` OR it
 #         carries a valid token from an allowed caller. A certificate that is
-#         presented is still judged at the handshake, as ever.
+#         presented is still judged at the handshake, as ever. A call the
+#         certificate admits has its token checked too, which decides nothing:
+#         url_shortener_workload_token_shadow_total (result, reason) counts
+#         what `token` would accept and refuse. Read it before the switch.
 #   token a request is admitted only with a valid token from an allowed caller.
 #         `urls` still refuses LimitsService to a caller with no certificate,
 #         so the front end (which presents one) must send the token as well
@@ -531,8 +534,8 @@ workloadToken:
   #     maxLifetimeSeconds: 600  # cap on exp - iat; 300 by default. 600 is
   #                              # recommended for a cluster issuer, whose
   #                              # projected tokens are asked for 600 s.
-  #     types: []                # typ headers; empty means absent, which is
-  #                              # what a ServiceAccount token carries
+  #     types: []                # typ headers; empty means absent, JWT and
+  #                              # at+jwt. A list accepts only what it names.
   issuers: []
   # The callers admitted, EXACTLY, as (issuer, subject) pairs: a cluster's
   # subject names no cluster, so the issuer is half of the identity. No

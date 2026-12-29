@@ -47,6 +47,8 @@ type Guard struct {
 	log       *slog.Logger
 	component string
 	checks    metric.Int64Counter
+	shadows   metric.Int64Counter
+	shadowLog logLimiter
 }
 
 // NewGuard builds the guard for a configuration that Validate accepted. It
@@ -64,17 +66,24 @@ func NewGuardWith(provider metric.MeterProvider, cfg config.WorkloadToken, v Ver
 	if v == nil {
 		return nil, ErrNoVerifier
 	}
-	checks, err := provider.Meter("github.com/truvity/url-shortener").Int64Counter(CheckMetric,
+	meter := provider.Meter("github.com/truvity/url-shortener")
+	checks, err := meter.Int64Counter(CheckMetric,
 		metric.WithUnit("{check}"),
 		metric.WithDescription("Workload-token checks on the peer listener, by result (accepted or refused) and reason."))
 	if err != nil {
 		return nil, fmt.Errorf("workload token counter: %w", err)
 	}
+	shadows, err := meter.Int64Counter(ShadowMetric,
+		metric.WithUnit("{check}"),
+		metric.WithDescription("Workload-token checks in mode dual of calls a certificate had already admitted, by result and reason. They decide nothing."))
+	if err != nil {
+		return nil, fmt.Errorf("workload token shadow counter: %w", err)
+	}
 	callers := make(map[config.WorkloadTokenCaller]struct{}, len(cfg.Callers))
 	for _, c := range cfg.Callers {
 		callers[c] = struct{}{}
 	}
-	return &Guard{mode: cfg.Mode, verifier: v, callers: callers, log: log, component: component, checks: checks}, nil
+	return &Guard{mode: cfg.Mode, verifier: v, callers: callers, log: log, component: component, checks: checks, shadows: shadows}, nil
 }
 
 // Setup builds the guard of a binary at start-up, and refuses to start when the
@@ -154,8 +163,9 @@ func (g *Guard) ServerTLS(base *tls.Config) *tls.Config {
 // says a client certificate was presented and passed the handshake (so it is
 // in `tls.peers`). It returns how the request was admitted, or the refusal.
 //
-// Mode `dual`: a verified certificate admits, and no token is read; otherwise
-// the token must be valid and its (issuer, subject) an allowed caller.
+// Mode `dual`: a verified certificate admits, and the token is only checked in
+// its shadow, which decides nothing; otherwise the token must be valid and its
+// (issuer, subject) an allowed caller.
 // Mode `token`: only a valid token from an allowed caller admits; a
 // certificate is neither needed nor enough.
 func (g *Guard) Check(r *http.Request, certVerified bool) (string, error) {
@@ -192,6 +202,7 @@ func (g *Guard) check(r *http.Request, certVerified bool) (string, *Caller, erro
 	}
 	if g.mode == config.WorkloadTokenDual && certVerified {
 		g.count(ctx, "accepted", ViaCertificate)
+		g.shadow(r)
 		return ViaCertificate, nil, nil
 	}
 	res, err := g.verifier.VerifyRequest(r, Header)
@@ -203,7 +214,8 @@ func (g *Guard) check(r *http.Request, certVerified bool) (string, *Caller, erro
 		// The token is genuine, so these two are verified, unlike the claimed
 		// ones of a token that failed.
 		return "", nil, g.refuse(ctx, jwks.ErrCaller,
-			slog.String("issuer", clip(caller.Issuer)), slog.String("subject", clip(caller.Subject)))
+			slog.String("issuer", clip(caller.Issuer)), slog.String("subject", clip(caller.Subject)),
+			slog.String("claimed_typ", clip(claimedType(r.Header.Get(Header)))))
 	}
 	g.count(ctx, "accepted", ViaToken)
 	g.log.InfoContext(ctx, "accepted a call: workload token",
@@ -213,7 +225,7 @@ func (g *Guard) check(r *http.Request, certVerified bool) (string, *Caller, erro
 }
 
 // claimedAttrs are the log attributes of a token that was refused before its
-// identity could be trusted: the issuer and subject it CLAIMS, named so that
+// identity could be trusted: the issuer, subject and `typ` it CLAIMS, named so that
 // they cannot be taken for a verified identity. A token that is malformed (or
 // absent) is not read at all: it is the caller's bytes, up to the size of a
 // header, from a caller nobody has authenticated.
@@ -223,7 +235,37 @@ func (g *Guard) claimedAttrs(err error, r *http.Request) []any {
 		return nil
 	}
 	w := claimed(r.Header.Get(Header))
-	return []any{slog.String("claimed_iss", clip(w.issuer)), slog.String("claimed_sub", clip(w.subject))}
+	return []any{slog.String("claimed_iss", clip(w.issuer)), slog.String("claimed_sub", clip(w.subject)),
+		slog.String("claimed_typ", clip(claimedType(r.Header.Get(Header))))}
+}
+
+// claimedType is the `typ` of a token's header, without verifying anything.
+// Empty when there is none or it cannot be read.
+func claimedType(header string) string {
+	var h struct {
+		Typ string `json:"typ"`
+	}
+	if !segment(header, 0, &h) {
+		return ""
+	}
+	return h.Typ
+}
+
+// segment decodes part n of a token into v, and says whether it could.
+func segment(header string, n int, v any) bool {
+	token := strings.TrimSpace(header)
+	if rest, ok := strings.CutPrefix(token, "Bearer "); ok {
+		token = strings.TrimSpace(rest)
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[n])
+	if err != nil {
+		return false
+	}
+	return json.Unmarshal(b, v) == nil
 }
 
 // who is the issuer and subject a token claims.
@@ -234,23 +276,11 @@ type who struct{ issuer, subject string }
 // they are the caller's words, which is why the log clips them. Anything it
 // cannot read is empty.
 func claimed(header string) who {
-	token := strings.TrimSpace(header)
-	if rest, ok := strings.CutPrefix(token, "Bearer "); ok {
-		token = strings.TrimSpace(rest)
-	}
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return who{}
-	}
-	b, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return who{}
-	}
 	var c struct {
 		Iss string `json:"iss"`
 		Sub string `json:"sub"`
 	}
-	if json.Unmarshal(b, &c) != nil {
+	if !segment(header, 1, &c) {
 		return who{}
 	}
 	return who{c.Iss, c.Sub}
@@ -329,14 +359,14 @@ func (g *Guard) Fiber() fiber.Handler {
 		if !fc.IsTLS() {
 			return c.Next()
 		}
-		verified := false
-		if st := fc.TLSConnectionState(); st != nil {
-			verified = len(st.VerifiedChains) > 0
-		}
+		st := fc.TLSConnectionState()
+		verified := st != nil && len(st.VerifiedChains) > 0
 		r, err := http.NewRequestWithContext(c.Context(), c.Method(), "/", nil)
 		if err != nil {
 			return c.SendStatus(http.StatusInternalServerError)
 		}
+		// Who the certificate names, for the log of a shadow check.
+		r.TLS = st
 		// EVERY value of the header goes across, as net/http would show them:
 		// a header sent twice is refused as malformed, not read from its
 		// first value.

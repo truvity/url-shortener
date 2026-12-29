@@ -204,6 +204,17 @@ func (r *rig) otherCert() *http.Client { return r.auth.Client(r.auth.Identity(ns
 // count reads the counter back: how many checks had this result and reason.
 func (r *rig) count(result, reason string) int64 {
 	r.t.Helper()
+	return r.countOf(workloadtoken.CheckMetric, result, reason)
+}
+
+// shadow reads the shadow counter back.
+func (r *rig) shadow(result, reason string) int64 {
+	r.t.Helper()
+	return r.countOf(workloadtoken.ShadowMetric, result, reason)
+}
+
+func (r *rig) countOf(name, result, reason string) int64 {
+	r.t.Helper()
 	var rm metricdata.ResourceMetrics
 	if err := r.reader.Collect(context.Background(), &rm); err != nil {
 		r.t.Fatal(err)
@@ -211,7 +222,7 @@ func (r *rig) count(result, reason string) int64 {
 	var n int64
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
-			if m.Name != workloadtoken.CheckMetric {
+			if m.Name != name {
 				continue
 			}
 			sum, _ := m.Data.(metricdata.Sum[int64])
@@ -250,7 +261,7 @@ func TestDualAdmitsACertificateOrAToken(t *testing.T) {
 	wantStatus(t, "neither", got, err, 401)
 
 	// A certificate the listener admits is enough: a token that would be
-	// refused is not even read.
+	// refused changes nothing about the decision.
 	got, err = r.get(r.webCert(), "not-a-token")
 	wantStatus(t, "certificate and a bad token", got, err, 200)
 
@@ -333,7 +344,7 @@ func TestWhatARefusedTokenLooksLike(t *testing.T) {
 				// token with no subject is genuine, and not an allowed caller.
 				{"no subject", mod(func(c *workloadtokentest.Claims) { c.Subject = "" }), 403, "caller"},
 				{"unknown kid", r.issuer.WithKid("rotated").Token(t, good), 401, "kid"},
-				{"a typ the issuer is not configured for", mod(func(c *workloadtokentest.Claims) { c.Type = "JWT" }), 401, "typ"},
+				{"a typ the issuer is not configured for", mod(func(c *workloadtokentest.Claims) { c.Type = "dpop+jwt" }), 401, "typ"},
 				{"garbage", "not-a-token", 401, "malformed"},
 			}
 			for _, tc := range cases {
@@ -345,7 +356,7 @@ func TestWhatARefusedTokenLooksLike(t *testing.T) {
 			}
 			logged := r.log.String()
 			for _, want := range []string{"reason=audience", "reason=caller", "reason=expired", "reason=lifetime", "reason=typ", "reason=issuer",
-				"subject=" + other, "issuer=" + issuerURL, "claimed_iss=https://other.example.com", "claimed_sub=" + web} {
+				"subject=" + other, "issuer=" + issuerURL, "claimed_iss=https://other.example.com", "claimed_sub=" + web, "claimed_typ=dpop+jwt"} {
 				if !strings.Contains(logged, want) {
 					t.Errorf("the log lacks %q:\n%s", want, logged)
 				}
