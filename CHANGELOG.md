@@ -4,6 +4,34 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## v1.70.0
+
+### Added
+
+- **A release that needs no certificate.** `workloadToken.peerListener` gives
+  `urls` and `redirect` a second peer listener: plain HTTP on port 8444, at the
+  Services `<release>-urls-peer` and `<release>-redirect-peer`, admitting by a
+  workload token only. Once `web`, `stat` and the prober call it, `tls.mode` can
+  be `off` while `workloadToken.mode` is `token`, and then none of the workloads
+  mounts a certificate. The default is `off`, and the render of an existing
+  install does not change.
+- Without a certificate the token says who calls: `LimitsService` admits this
+  release's front end by its issuer and subject, and the prober's calls are
+  recorded as the prober's and never metered. `workloadToken.ownIssuer` names
+  the issuer of the release's own accounts, needed only when more than one is
+  listed.
+- `networkPolicy.redirect`: the public port of `redirect` from the gateway, its
+  peer ports from the prober and named callers alone. The peer listener needs
+  this policy and that of `urls`, and the render is refused without them.
+- To move a running install, take one step at a time, each after the pods of the
+  one before are gone: (0) this version with the values unchanged and
+  `workloadToken.mode: token`; (1) `workloadToken.peerListener.mode: serve` with
+  `networkPolicy.urls` and `networkPolicy.redirect` enabled; (2)
+  `workloadToken.peerListener.mode: call`; (3) `tls.mode: off`. The way back is
+  the same list upwards, and an older version comes only after step 0. The
+  callers then no longer verify who answers them, and this chart no longer
+  encrypts those calls: see `workloadToken` in values.yaml.
+
 ## v1.69.2
 
 ### Fixed
