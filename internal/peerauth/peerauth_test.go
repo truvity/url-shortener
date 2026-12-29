@@ -15,6 +15,7 @@ import (
 	"github.com/truvity/url-shortener/internal/gen/urlshortener/v1/urlshortenerv1connect"
 	"github.com/truvity/url-shortener/internal/peerauth"
 	"github.com/truvity/url-shortener/internal/peerauth/peerauthtest"
+	"github.com/truvity/url-shortener/internal/workloadtoken"
 )
 
 const ns = "shop"
@@ -159,6 +160,66 @@ func TestWithoutTheMiddlewareNoOneIsAdmitted(t *testing.T) {
 
 	if got := connect.CodeOf(call(t, srv, a.Client(a.Identity(ns, "shop-web")))); got != connect.CodePermissionDenied {
 		t.Errorf("web without the middleware = %v, want permission_denied", got)
+	}
+}
+
+// Without TLS the caller is the one the workload token's guard verified, and it
+// is admitted by its issuer AND its subject.
+func TestWithoutTLSTheVerifiedTokenDecides(t *testing.T) {
+	const issuer = "https://issuer.example.com"
+	granted := peerauth.Caller{Issuer: issuer, Subject: "system:serviceaccount:shop:shop-web"}
+	for name, tc := range map[string]struct {
+		caller  *peerauth.Caller
+		callers []peerauth.Caller
+		ok      bool
+	}{
+		"the caller":            {&granted, []peerauth.Caller{granted}, true},
+		"the subject elsewhere": {&peerauth.Caller{Issuer: "https://other.example.com", Subject: granted.Subject}, []peerauth.Caller{granted}, false},
+		"another subject":       {&peerauth.Caller{Issuer: issuer, Subject: "system:serviceaccount:shop:shop-stat"}, []peerauth.Caller{granted}, false},
+		"nobody verified":       {nil, []peerauth.Caller{granted}, false},
+		"nobody granted":        {&granted, nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// `limits.peers` names the same account: it says nothing here.
+			path, h := urlshortenerv1connect.NewMetaServiceHandler(meta{},
+				connect.WithInterceptors(peerauth.Interceptor([]peerauth.Peer{web}, slog.New(slog.DiscardHandler), tc.callers...)))
+			identify := peerauth.Identify(peerauthtest.TrustDomain)(h)
+			mux := http.NewServeMux()
+			mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+				if tc.caller != nil {
+					r = r.WithContext(workloadtoken.WithCaller(r.Context(), *tc.caller))
+				}
+				identify.ServeHTTP(w, r)
+			})
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+
+			err := call(t, srv, srv.Client())
+			if tc.ok && err != nil {
+				t.Errorf("%v, want it admitted", err)
+			}
+			if !tc.ok && connect.CodeOf(err) != connect.CodePermissionDenied {
+				t.Errorf("%v, want permission_denied", err)
+			}
+		})
+	}
+}
+
+// Over TLS the certificate decides alone, whatever a token says: a token does
+// not add a caller to a listener that `limits.peers` closed to it.
+func TestOverTLSATokenDecidesNothing(t *testing.T) {
+	a := peerauthtest.New(t)
+	granted := peerauth.Caller{Issuer: "https://issuer.example.com", Subject: "system:serviceaccount:shop:shop-web"}
+	path, h := urlshortenerv1connect.NewMetaServiceHandler(meta{},
+		connect.WithInterceptors(peerauth.Interceptor([]peerauth.Peer{web}, slog.New(slog.DiscardHandler), granted)))
+	identify := peerauth.Identify(peerauthtest.TrustDomain)(h)
+	mux := http.NewServeMux()
+	mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+		identify.ServeHTTP(w, r.WithContext(workloadtoken.WithCaller(r.Context(), granted)))
+	})
+	srv := a.Server(mux)
+	if got := connect.CodeOf(call(t, srv, a.Client(a.Identity(ns, "shop-stat")))); got != connect.CodePermissionDenied {
+		t.Errorf("stat's certificate with web's token = %v, want permission_denied", got)
 	}
 }
 

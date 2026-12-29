@@ -1,5 +1,5 @@
-// Package peerauth decides which verified mTLS peers may call one service of
-// the `urls` listener.
+// Package peerauth decides which verified peers may call one service of the
+// `urls` listener.
 //
 // The listener admits every account in `tls.peers`: the release's own `web`
 // and `stat`, the prober, and whoever an operator added. That is the right
@@ -14,6 +14,13 @@
 // spiffe://<trust domain>/ns/<namespace>/sa/<account>. Nothing a caller can
 // write into a header, a body or a query is read, so nothing a caller can
 // forge decides anything.
+//
+// A call that did not come over TLS has no certificate. On the listener without
+// certificates the workload token's guard has already verified who the caller is
+// and put it into the request context ([workloadtoken.CallerFrom]), and that is
+// what is read here: the issuer and the subject of a token that verified, never
+// the header. The two never mix: over TLS the certificate decides alone, as it
+// always did, and without TLS the token does.
 //
 // It is two small pieces, because a Connect interceptor sees no TLS state and
 // an HTTP middleware cannot answer in the caller's protocol:
@@ -36,31 +43,40 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"connectrpc.com/connect"
 
 	"github.com/truvity/policy/transport"
+
+	"github.com/truvity/url-shortener/internal/workloadtoken"
 )
 
 // Peer is an account, as `tls.peers` names it.
 type Peer = transport.Peer
 
+// Caller is an account as its workload token names it: an issuer and a subject.
+type Caller = workloadtoken.Caller
+
 type ctxKey struct{}
 
-// result is what Identify records: the peer, or the reason there is none.
+// result is what Identify records: the peer of a certificate, or the caller of
+// a token, or the reason there is neither.
 type result struct {
-	peer Peer
-	err  error
+	peer   Peer
+	caller *Caller
+	err    error
 }
 
-// Identify records, for every request, the identity of the verified mTLS peer.
-// trustDomain is `tls.trustDomain`: a certificate of another domain is no
-// identity here.
+// Identify records, for every request, the identity of the verified peer: that
+// of its certificate, or, without TLS, that of the workload token its guard
+// verified. trustDomain is `tls.trustDomain`: a certificate of another domain is
+// no identity here.
 //
-// A request over cleartext (the listener's cleartext side while the transport
-// is permissive, or a transport that is off) has no peer. That is recorded,
-// not skipped: [Interceptor] then refuses it.
+// A request over cleartext that no guard admitted by a token (the listener's
+// public side while the transport is permissive, or a transport that is off) has
+// no peer. That is recorded, not skipped: [Interceptor] then refuses it.
 func Identify(trustDomain string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -71,6 +87,9 @@ func Identify(trustDomain string) func(http.Handler) http.Handler {
 
 func peerOf(r *http.Request, trustDomain string) result {
 	if r.TLS == nil {
+		if caller, ok := workloadtoken.CallerFrom(r.Context()); ok {
+			return result{caller: &caller}
+		}
 		return result{err: errors.New("the connection is not authenticated")}
 	}
 	// VerifiedChains is set only for a chain the TLS stack verified against the
@@ -84,15 +103,17 @@ func peerOf(r *http.Request, trustDomain string) result {
 }
 
 // Interceptor refuses, with permission_denied, every call whose verified peer
-// is not in allowed. An empty list refuses everyone, which is the right default
-// for a service nobody has been granted. The refusal tells the caller nothing
-// about the list; the log says who was refused and why.
-func Interceptor(allowed []Peer, log *slog.Logger) connect.Interceptor {
-	return interceptor{allowed: append([]Peer(nil), allowed...), log: log}
+// is not in allowed, and every call known by its workload token whose issuer and
+// subject are not one of callers. An empty list refuses everyone it is about,
+// which is the right default for a service nobody has been granted. The refusal
+// tells the caller nothing about the lists; the log says who was refused and why.
+func Interceptor(allowed []Peer, log *slog.Logger, callers ...Caller) connect.Interceptor {
+	return interceptor{allowed: slices.Clone(allowed), callers: slices.Clone(callers), log: log}
 }
 
 type interceptor struct {
 	allowed []Peer
+	callers []Caller
 	log     *slog.Logger
 }
 
@@ -107,6 +128,16 @@ func (i interceptor) check(ctx context.Context, procedure string) error {
 	if res.err != nil {
 		i.log.WarnContext(ctx, "refused a call: no usable peer identity",
 			slog.String("procedure", procedure), slog.String("reason", res.err.Error()))
+		return refusal()
+	}
+	if res.caller != nil {
+		if slices.Contains(i.callers, *res.caller) {
+			return nil
+		}
+		i.log.WarnContext(ctx, "refused a call: the caller is not admitted to this service",
+			slog.String("procedure", procedure),
+			slog.String("issuer", res.caller.Issuer),
+			slog.String("subject", res.caller.Subject))
 		return refusal()
 	}
 	for _, p := range i.allowed {

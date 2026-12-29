@@ -206,31 +206,44 @@ func run() error {
 		subject:   cfg.Events.RequestSubject,
 	})
 
-	app := fiber.New()
-	// Every request carries its caller as the transport named it, for its
-	// record: the prober's account on the authenticated listener is recorded
-	// and never metered; the public route reaches the cleartext one, unknown.
-	app.Use(func(c fiber.Ctx) error {
-		c.SetContext(audit.WithCaller(c.Context(), audit.CallerOf(c.RequestCtx().TLSConnectionState(), cfg.Audit.Prober)))
-		return c.Next()
-	})
-	// The guard comes FIRST: a caller it refuses must not continue a trace
-	// (the tracing below trusts the incoming context) nor add to the request
-	// metrics. Only what arrived over TLS is the guard's; the cleartext
-	// listener is as it was. With the mode off there is no guard and nothing
-	// is added.
-	if guard != nil {
-		app.Use(guard.Fiber())
+	routes := func(app *fiber.App) {
+		humaAPI := humafiber.New(app, huma.DefaultConfig("URL Shortener", version))
+		redirect.RegisterHumaRoutes(ctx, log, humaAPI, manager, requestLog)
+		app.Get(api.PathVersion, api.NewVersionHandler("redirect", &api.Version{Version: version, Commit: commit}))
 	}
-	// A span per request, and the incoming trace continued.
-	app.Use(api.Tracing())
-	// The request duration histogram, by route template and status.
-	app.Use(api.RequestMetrics("redirect"))
-	humaAPI := humafiber.New(app, huma.DefaultConfig("URL Shortener", version))
-	redirect.RegisterHumaRoutes(ctx, log, humaAPI, manager, requestLog)
-	app.Get(api.PathVersion, api.NewVersionHandler("redirect", &api.Version{Version: version, Commit: commit}))
+
+	// Only what arrived over TLS is the guard's; the cleartext listener is the
+	// public one and stays anonymous. With the mode off there is no guard and
+	// nothing is added.
+	var transportGuard fiber.Handler
+	if guard != nil {
+		transportGuard = guard.Fiber()
+	}
+	app := newApp(transportGuard, audit.ProberOf(cfg.Audit), routes)
 
 	// --- serving ---
+
+	// The peer listener without certificates, beside whatever the transport
+	// serves: plain HTTP, admitting by a workload token alone. An application
+	// of its own, because in Fiber a listener cannot be told from another by the
+	// request, and this one must never answer as the public one does.
+	if cfg.WorkloadToken.PeerAddress != "" {
+		peer := newApp(guard.TokenFiber(), audit.ProberOf(cfg.Audit), routes)
+		group.Go(func() error {
+			<-groupCtx.Done()
+			log.InfoContext(groupCtx, "draining", slog.String("server", "api-peer"))
+			return peer.ShutdownWithTimeout(runtime.Drain(cfg.Drain.Seconds))
+		})
+		group.Go(func() error {
+			log.InfoContext(ctx, "listening",
+				slog.String("address", cfg.WorkloadToken.PeerAddress),
+				slog.String("transport", "workload token"))
+			if err := peer.Listen(cfg.WorkloadToken.PeerAddress, fiber.ListenConfig{DisableStartupMessage: true}); err != nil {
+				return fmt.Errorf("serve peers: %w", err)
+			}
+			return nil
+		})
+	}
 
 	group.Go(func() error {
 		<-groupCtx.Done()
@@ -281,6 +294,33 @@ func run() error {
 		return nil
 	})
 	return group.Wait()
+}
+
+// newApp is one application of this service: a guard (nil adds none), who the
+// caller is for the audit records, a trace and metrics, and the routes.
+//
+// The guard comes FIRST: a caller it refuses must not continue a trace (the
+// tracing trusts the incoming context) nor add to the request metrics, and the
+// caller of a request without TLS is what the guard verified.
+//
+// Every request carries its caller for its record: the prober's account, as its
+// certificate or its workload token names it, is recorded and never metered; the
+// public route reaches the cleartext listener, where nobody is known.
+func newApp(guard fiber.Handler, prober audit.Prober, routes func(*fiber.App)) *fiber.App {
+	app := fiber.New()
+	if guard != nil {
+		app.Use(guard)
+	}
+	app.Use(func(c fiber.Ctx) error {
+		c.SetContext(audit.WithCaller(c.Context(), prober.Of(c.Context(), c.RequestCtx().TLSConnectionState())))
+		return c.Next()
+	})
+	// A span per request, and the incoming trace continued.
+	app.Use(api.Tracing())
+	// The request duration histogram, by route template and status.
+	app.Use(api.RequestMetrics("redirect"))
+	routes(app)
+	return app
 }
 
 // subjectPublisher binds a publisher to one subject, because the business
