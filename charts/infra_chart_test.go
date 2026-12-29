@@ -1175,3 +1175,39 @@ func TestTheCountersDatabaseSwitchIsAnExplicitBoolean(t *testing.T) {
 		t.Errorf("the second instance rendered although databases.atom.enabled is false:\n%s", out)
 	}
 }
+
+// The pods the egress rules are for belong to the application release, whose
+// instance label is the install name. A selector on this release's own name
+// matches no pod where the two releases are named apart, and nothing says so.
+func TestTheStoreEgressSelectsTheApplicationsPods(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"the release's own name by default": {nil, "instance: example"},
+		"the install name where one is set": {[]string{"--set", "installName=other"}, "instance: other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := renderInfra(t, infraDefaults(append([]string{"-f", filepath.Join("testdata", "infra-everything.yaml"), "--set", "installName="}, tc.args...)...)...)
+			if err != nil {
+				t.Fatalf("the chart does not render: %v\n%s", err, out)
+			}
+
+			found := 0
+			for _, doc := range strings.Split(out, "\n---") {
+				if !strings.Contains(doc, "-egress\n") || !strings.Contains(doc, "kind: ApplicationNetworkPolicy") {
+					continue
+				}
+				found++
+				_, selector, _ := strings.Cut(doc, "podSelector:")
+				selector, _, _ = strings.Cut(selector, "policyTypes:")
+				if !strings.Contains(selector, tc.want+"\n") {
+					t.Errorf("selector does not carry %q:%s", tc.want, selector)
+				}
+			}
+			if found != 2 {
+				t.Errorf("found %d egress policies, want the store's and the identity check's:\n%s", found, out)
+			}
+		})
+	}
+}

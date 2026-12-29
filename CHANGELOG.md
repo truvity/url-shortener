@@ -4,6 +4,16 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## v1.69.1
+
+### Fixed
+
+- **The infra chart's egress rules select the application's pods.** The rules
+  for the object store and for the identity check selected pods by the infra
+  release's own name. Where the two charts are installed under different names
+  they matched no pod. They now use `installName`, as the rest of the chart
+  does. With one name for both releases nothing changes.
+
 ## v1.69.0
 
 ### Changed

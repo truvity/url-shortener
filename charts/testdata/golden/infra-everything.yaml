@@ -66,7 +66,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/instance: example
+      app.kubernetes.io/instance: example-install
     matchExpressions:
       - key: app.kubernetes.io/component
         operator: In
@@ -91,7 +91,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/instance: example
+      app.kubernetes.io/instance: example-install
       app.kubernetes.io/component: log-identity-check
   policyTypes: [Egress]
   egress:

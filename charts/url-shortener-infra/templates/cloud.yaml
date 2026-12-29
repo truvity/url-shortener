@@ -225,7 +225,9 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- /* The pod is the application release's, so its instance label is
+             the install name, not this release's own. */}}
+      app.kubernetes.io/instance: {{ include "url-shortener-infra.installName" . }}
     matchExpressions:
       - key: app.kubernetes.io/component
         operator: In
@@ -254,7 +256,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/instance: {{ include "url-shortener-infra.installName" . }}
       app.kubernetes.io/component: log-identity-check
   policyTypes: [Egress]
   egress:
