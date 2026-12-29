@@ -23,7 +23,7 @@
     "workloadToken": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Lets a caller of the PEER (authenticated) listener prove who it is with a cloud-issued JWT, such as a projected ServiceAccount token, sent in the `Workload-Token` header. The token carries ONE audience (this service's own) and a subject `system:serviceaccount:<namespace>:<account>`. `off` (the default) keeps today's behaviour. `dual` admits a request whose client certificate passed the `tls.peers` check OR that carries a valid token from an allowed caller. `token` admits only a valid token from an allowed caller. The public listener is never affected. Needs `tls.mode` permissive or strict, and, once the mode is not off, an audience, an own subject, at least one issuer and at least one caller.",
+      "description": "Lets a caller of the PEER (authenticated) listener prove who it is with a cloud-issued JWT, such as a projected ServiceAccount token, sent in the `Workload-Token` header. The token carries ONE audience (this service's own) and a subject `system:serviceaccount:<namespace>:<account>`. `off` (the default) keeps today's behaviour. `dual` admits a request whose client certificate passed the `tls.peers` check OR that carries a valid token from an allowed caller. `token` admits only a valid token from an allowed caller. The public listener is never affected. Needs `tls.mode` permissive or strict, or `peerAddress`, and, once the mode is not off, an audience, an own subject, at least one issuer and at least one caller.",
       "properties": {
         "mode": {
           "enum": [
@@ -117,17 +117,22 @@
               }
             }
           }
+        },
+        "peerAddress": {
+          "type": "string",
+          "pattern": "^[^\\s:]*:[0-9]+$",
+          "description": "The address of a second peer listener, in plain HTTP, that admits by a workload token only, whatever the mode: it needs no certificate on either side. With `tls.mode` off it is the only peer listener, the mode has to be `token`, and the address of `listen` admits by token only as well. Absent serves none."
         }
       }
     },
     "limits": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Who may call LimitsService, which reads and sets the customer's link limit. Narrower than `tls.peers`, which admits every component that may reach the listener: only the front end changes a limit. Each entry is an ACCOUNT, matched against the identity in the caller's verified certificate. Absent or empty admits no one; with the transport off there is no certificate and the service refuses every call.",
+      "description": "Who may call LimitsService, which reads and sets the customer's link limit. Narrower than `tls.peers`, which admits every component that may reach the listener: only the front end changes a limit. Each entry is an ACCOUNT: one of `peers` is matched against the identity in the caller's verified certificate, one of `callers` against the verified workload token of a call that arrived without TLS. Absent or empty admits no one.",
       "properties": {
         "peers": {
           "type": "array",
-          "description": "The accounts admitted to LimitsService.",
+          "description": "The accounts admitted to LimitsService by their certificate.",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -143,6 +148,28 @@
               "serviceAccount": {
                 "type": "string",
                 "minLength": 1
+              }
+            }
+          }
+        },
+        "callers": {
+          "type": "array",
+          "description": "The accounts admitted to LimitsService by their workload token, on the listener of `workloadToken.peerAddress`: (issuer, subject) pairs, each exact and each one of `workloadToken.callers`.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "issuer",
+              "subject"
+            ],
+            "properties": {
+              "issuer": {
+                "type": "string",
+                "minLength": 1
+              },
+              "subject": {
+                "type": "string",
+                "pattern": "^system:serviceaccount:[^:*?]+:[^:*?]+$"
               }
             }
           }
@@ -230,6 +257,25 @@
             }
           },
           "description": "The account the release's prober runs as. A call whose transport identity names it is recorded as the prober's, with no usage. Absent when the release runs no prober."
+        },
+        "proberCaller": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "issuer",
+            "subject"
+          ],
+          "properties": {
+            "issuer": {
+              "type": "string",
+              "minLength": 1
+            },
+            "subject": {
+              "type": "string",
+              "pattern": "^system:serviceaccount:[^:*?]+:[^:*?]+$"
+            }
+          },
+          "description": "The same account as its workload token names it, for a call that arrived without TLS on the listener of `workloadToken.peerAddress`. Absent when there is no such listener or the release runs no prober."
         }
       },
       "if": {

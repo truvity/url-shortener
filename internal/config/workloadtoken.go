@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/truvity/policy/transport"
@@ -58,6 +59,11 @@ type (
 		// wildcards: an EKS subject carries no cluster, so the issuer is
 		// half of the identity.
 		Callers []WorkloadTokenCaller `json:"callers"`
+		// PeerAddress is a SECOND listener for the same callers: plain HTTP,
+		// admitting by a workload token only, whatever Mode is. It is what
+		// makes a component reachable by its peers without a certificate.
+		// Empty serves none.
+		PeerAddress string `json:"peerAddress"`
 	}
 
 	// WorkloadTokenIssuer is one issuer a token may come from.
@@ -89,6 +95,10 @@ type (
 		// TokenFile is read afresh for every request, so a rotated
 		// (projected) token is picked up without a restart.
 		TokenFile string `json:"tokenFile"`
+		// PlainHTTP also sends the token to the configured addresses when they
+		// are http: the peer listener of a release without certificates. False
+		// (the default) sends it to https only.
+		PlainHTTP bool `json:"plainHTTP"`
 	}
 )
 
@@ -150,19 +160,29 @@ func ParseSubject(sub string) (namespace, account string, err error) {
 
 // Validate refuses a workload-token block that would start a service which
 // cannot do what the file says, or that admits more than it should. tlsMode is
-// the component's `tls.mode`: there is no peer listener to guard without one.
+// the component's `tls.mode`: with the transport off the only peer listener is
+// the one PeerAddress names, and it admits by token alone, so the mode has to
+// say so.
 func (w WorkloadToken) Validate(tlsMode transport.Mode) error {
 	switch w.Mode {
 	case "", WorkloadTokenOff:
+		if w.PeerAddress != "" {
+			return errors.New("workloadToken.peerAddress needs workloadToken.mode dual or token: that listener admits by a workload token only, and with the mode off nothing verifies one")
+		}
 		return nil
 	case WorkloadTokenDual, WorkloadTokenToken:
 	default:
 		return fmt.Errorf("workloadToken.mode %q is not off, dual or token", w.Mode)
 	}
-	if tlsMode == "" || tlsMode == transport.Off {
-		return fmt.Errorf("workloadToken.mode %q needs tls.mode permissive or strict: with the transport off there is no peer listener to guard", w.Mode)
-	}
 	var errs []error
+	if tlsMode == "" || tlsMode == transport.Off {
+		if w.PeerAddress == "" {
+			return fmt.Errorf("workloadToken.mode %q needs tls.mode permissive or strict, or workloadToken.peerAddress: with neither there is no peer listener to guard", w.Mode)
+		}
+		if w.Mode != WorkloadTokenToken {
+			errs = append(errs, fmt.Errorf("workloadToken.mode %q needs tls.mode permissive or strict: with the transport off no caller has a certificate, and the mode is token", w.Mode))
+		}
+	}
 	if w.Audience == "" {
 		errs = append(errs, errors.New("workloadToken.audience is required once the mode is not off"))
 	}
@@ -228,6 +248,22 @@ func (w WorkloadToken) Validate(tlsMode transport.Mode) error {
 		}
 		if account == "default" {
 			errs = append(errs, fmt.Errorf("workloadToken.callers[%d]: %q is a namespace's default ServiceAccount, which every pod without an account of its own runs as", n, c.Subject))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// validateLimits refuses a caller of LimitsService that the listener would not
+// admit in the first place: such an entry is a mistake in one of the two lists,
+// and says so at start-up instead of as a refused call.
+func (w WorkloadToken) validateLimits(l Limits) error {
+	var errs []error
+	for n, c := range l.Callers {
+		if w.PeerAddress == "" {
+			return errors.New("limits.callers needs workloadToken.peerAddress: a caller is known by its token only on that listener")
+		}
+		if !slices.Contains(w.Callers, c) {
+			errs = append(errs, fmt.Errorf("limits.callers[%d]: %q of %q is not one of workloadToken.callers", n, c.Subject, c.Issuer))
 		}
 	}
 	return errors.Join(errs...)
