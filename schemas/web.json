@@ -106,8 +106,14 @@
           "type": "string",
           "minLength": 1,
           "description": "The file holding the token, read afresh for every request so a projected token that rotates is picked up without a restart."
+        },
+        "plainHTTP": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also send the token to `urls.address` when that is an http address: the peer listener of a release without certificates, which admits by this token only. It goes to that origin and to no other. False sends it to an https address only."
         }
-      }
+      },
+      "dependentRequired": { "plainHTTP": ["tokenFile"] }
     },
     "assets": {
       "type": "object",

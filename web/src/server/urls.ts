@@ -12,7 +12,7 @@ import { createClient, type Client, type Interceptor } from "@connectrpc/connect
 import { context, propagation, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
 import { createGrpcTransport } from "@connectrpc/connect-node";
 
-import type { Tls } from "./config.ts";
+import type { Tls, WorkloadToken } from "./config.ts";
 import { type Report, tlsOptions } from "./tls.ts";
 import { LimitsService } from "../gen/urlshortener/v1/limits_pb.ts";
 import { UrlsService } from "../gen/urlshortener/v1/urls_pb.ts";
@@ -28,16 +28,17 @@ import { UrlsService } from "../gen/urlshortener/v1/urls_pb.ts";
  * With `tls` on, the connection presents the mounted identity and trusts the
  * platform's bundle (tls.ts); Node's own roots would never include it.
  *
- * With `tokenFile` set, every call to an https address also carries the
- * workload token in that file (see {@link workloadToken}).
+ * With a `token` file, every call to an https address also carries the
+ * workload token in it, and with `plainHTTP` so does a call to `address` when
+ * that is http (see {@link workloadToken}).
  */
 export function urlsClient(
   address: string,
   tls?: Tls,
   report?: Report,
-  tokenFile?: string,
+  token?: WorkloadToken,
 ): Client<typeof UrlsService> {
-  return createClient(UrlsService, transport(address, tls, report, tokenFile));
+  return createClient(UrlsService, transport(address, tls, report, token));
 }
 
 /**
@@ -46,28 +47,31 @@ export function urlsClient(
  * interceptor. It is a second client rather than a second connection kind
  * because `urls` serves both on one listener.
  *
- * `urls` admits this service to the front end's account alone (its
- * `limits.peers`), read from the certificate this client presents. Nothing
- * here chooses the customer: the service has no field for one.
+ * `urls` admits this service to the front end's account alone, read from the
+ * certificate this client presents (its `limits.peers`) or, without one, from
+ * its workload token (its `limits.callers`). Nothing here chooses the
+ * customer: the service has no field for one.
  */
 export function limitsClient(
   address: string,
   tls?: Tls,
   report?: Report,
-  tokenFile?: string,
+  token?: WorkloadToken,
 ): Client<typeof LimitsService> {
-  return createClient(LimitsService, transport(address, tls, report, tokenFile));
+  return createClient(LimitsService, transport(address, tls, report, token));
 }
 
 function transport(
   address: string,
   tls?: Tls,
   report?: Report,
-  tokenFile?: string,
+  token?: WorkloadToken,
 ): ReturnType<typeof createGrpcTransport> {
   return createGrpcTransport({
     baseUrl: address,
-    interceptors: tokenFile ? [tracing, workloadToken(tokenFile)] : [tracing],
+    interceptors: token?.tokenFile
+      ? [tracing, workloadToken(token.tokenFile, token.plainHTTP ? address : undefined)]
+      : [tracing],
     nodeOptions: tlsOptions(tls, report),
   });
 }
@@ -82,14 +86,19 @@ export const WORKLOAD_TOKEN_HEADER = "Workload-Token";
  * The file is read afresh for every call, because a projected ServiceAccount
  * token rotates well inside its lifetime and a process that read it once would
  * send an expired one. A call to anything but https goes without: a bearer
- * credential does not travel in cleartext. An unreadable or empty file fails
- * the call, loudly, rather than sending it without a token to a listener that
- * will refuse it for the wrong stated reason. The same contract as the Go
- * components' workloadtoken.Transport.
+ * credential does not travel in cleartext. The one exception is `plain`, the
+ * address of a peer listener without certificates: a call to that origin
+ * (scheme, host and port), and to no other over http, carries the token. An
+ * unreadable or empty file fails the call, loudly, rather than sending it
+ * without a token to a listener that will refuse it for the wrong stated
+ * reason. The same contract as the Go components' workloadtoken.Transport and
+ * PlainTransport.
  */
-export function workloadToken(tokenFile: string): Interceptor {
+export function workloadToken(tokenFile: string, plain?: string): Interceptor {
+  const origin = plain === undefined ? undefined : new URL(plain).origin;
   return (next) => async (req) => {
-    if (new URL(req.url).protocol !== "https:") return next(req);
+    const url = new URL(req.url);
+    if (url.protocol !== "https:" && url.origin !== origin) return next(req);
     let token: string;
     try {
       token = (await readFile(tokenFile, "utf8")).trim();
