@@ -1,0 +1,3 @@
+# The text of the ConfigMap's `note` key. Nothing reads it: it is there to be
+# seen on the cluster, and changed to see a values change arrive.
+note: "url-shortener ships this chart beside the product."

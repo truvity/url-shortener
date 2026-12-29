@@ -4,6 +4,14 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## v1.71.0
+
+### Added
+
+- A third chart, `url-shortener-notes`, released at the same version as the
+  pair: one ConfigMap with a note, for a platform that installs a further chart
+  beside the product. Nothing else changes, and nothing has to install it.
+
 ## v1.70.0
 
 ### Added

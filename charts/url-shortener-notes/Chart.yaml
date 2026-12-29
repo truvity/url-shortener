@@ -1,0 +1,10 @@
+apiVersion: v2
+name: url-shortener-notes
+description: >-
+  A further chart of the product, installed beside it: one ConfigMap with a
+  note. It is the smallest thing a delivery platform can release and promote
+  with the product as a chart of its own.
+type: application
+# Both are the placeholder a release stamps.
+version: 0.0.0
+appVersion: "0.0.0"
