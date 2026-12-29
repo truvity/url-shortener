@@ -73,8 +73,8 @@ type (
 		// MaxLifetimeSeconds caps exp - iat. Zero means 300.
 		MaxLifetimeSeconds int `json:"maxLifetimeSeconds"`
 		// Types are the `typ` headers accepted from this issuer: `absent`
-		// (no typ header), `JWT` or `at+jwt`. Empty means `absent`, which
-		// is what a cluster issuer's ServiceAccount tokens carry.
+		// (no typ header), `JWT` or `at+jwt`. Empty means all three
+		// ([DefaultTypes]); a list that names some accepts only those.
 		Types []string `json:"types"`
 	}
 
@@ -120,10 +120,14 @@ const (
 	TypeATJWT  = "at+jwt"
 )
 
+// DefaultTypes are the `typ` headers accepted from an issuer that names none:
+// issuers differ in what they write, and all three name a plain JWT.
+var DefaultTypes = []string{TypeAbsent, TypeJWT, TypeATJWT}
+
 // TypeList is the `typ` headers accepted from this issuer.
 func (i WorkloadTokenIssuer) TypeList() []string {
 	if len(i.Types) == 0 {
-		return []string{TypeAbsent}
+		return DefaultTypes
 	}
 	return i.Types
 }

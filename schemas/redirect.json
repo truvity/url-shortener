@@ -92,7 +92,7 @@
                     "at+jwt"
                   ]
                 },
-                "description": "The `typ` headers accepted from this issuer. Empty means `absent`: a cluster issuer's ServiceAccount tokens carry none."
+                "description": "The `typ` headers accepted from this issuer. Empty means all three: `absent`, `JWT` and `at+jwt`. A list accepts only what it names."
               }
             }
           }

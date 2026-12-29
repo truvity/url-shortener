@@ -4,6 +4,24 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## v1.69.2
+
+### Fixed
+
+- **A workload token may say `typ: JWT` or `at+jwt`.** An issuer whose `types`
+  list is empty or absent now accepts a token with no `typ`, `JWT` or `at+jwt`;
+  before, only one with none, so a caller of an issuer that writes a `typ` was
+  refused with reason `typ`. A list that names types accepts only those.
+- **`dual` shows what `token` would refuse.** A call admitted by its
+  certificate has its `Workload-Token` checked too. The call is admitted
+  whatever the check finds, and the check adds at most 100 ms to it. The new
+  counter `url_shortener_workload_token_shadow_total` (`result`, `reason`;
+  a call without a token is `no_token`) holds the results, and a refusal is
+  logged at WARN, once a minute for each reason and caller. The counter of
+  decisions, `url_shortener_workload_token_checks_total`, is unchanged.
+- The log line of a refused token carries `claimed_typ` beside `claimed_iss`
+  and `claimed_sub`.
+
 ## v1.69.1
 
 ### Fixed

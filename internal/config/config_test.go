@@ -322,8 +322,23 @@ func TestWorkloadTokenDecodes(t *testing.T) {
 		w.Issuers[0].Lifetime() != 600 || w.Callers[0].Subject != "system:serviceaccount:shop:shop-web" {
 		t.Errorf("the block did not decode: %+v", w)
 	}
-	if got := w.Issuers[0].TypeList(); len(got) != 1 || got[0] != config.TypeAbsent {
-		t.Errorf("types default to %v, want absent", got)
+	for _, tc := range []struct {
+		name  string
+		types []string
+		want  string
+	}{
+		{"no list", nil, "absent JWT at+jwt"},
+		{"an empty list", []string{}, "absent JWT at+jwt"},
+		{"an explicit list is not widened", []string{config.TypeAbsent}, "absent"},
+		{"an explicit list of two", []string{config.TypeJWT, config.TypeATJWT}, "JWT at+jwt"},
+	} {
+		is := config.WorkloadTokenIssuer{Types: tc.types}
+		if got := strings.Join(is.TypeList(), " "); got != tc.want {
+			t.Errorf("%s: TypeList = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if got := strings.Join(w.Issuers[0].TypeList(), " "); got != "absent JWT at+jwt" {
+		t.Errorf("types of the decoded file default to %q", got)
 	}
 
 	writeFixture(t, "testdata/redirect-workload-token.yaml", `listen:

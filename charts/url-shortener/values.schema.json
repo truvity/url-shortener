@@ -1246,7 +1246,7 @@
                     "at+jwt"
                   ]
                 },
-                "description": "The typ headers accepted. Empty means absent, which is what a ServiceAccount token carries."
+                "description": "The typ headers accepted. Empty means all three: absent, JWT and at+jwt. A list accepts only what it names."
               }
             }
           }
