@@ -29,9 +29,10 @@ func Transport(base http.RoundTripper, tokenFile string) http.RoundTripper {
 }
 
 // PlainTransport is Transport for a release without certificates: the token
-// also goes to the ONE http origin (scheme, host and port) of address, the peer
-// listener that admits by it. A request to any other http origin, one a
-// redirect named included, still goes without.
+// goes to the ONE origin (scheme, host and port) of address, the peer listener
+// that admits by it. A request to any other origin goes without, https
+// included: no certificate vouches for who answered, so a redirect from there
+// must not say where the token goes next.
 //
 // base may be nil, and then it is a transport of its own that reads no proxy
 // from the environment: http.DefaultTransport would hand a cleartext request,
@@ -47,14 +48,14 @@ func PlainTransport(base http.RoundTripper, tokenFile, address string) (http.Rou
 	if base == nil {
 		base = &http.Transport{}
 	}
-	return tokenTransport{base: base, file: tokenFile, plain: originOf(u)}, nil
+	return tokenTransport{base: base, file: tokenFile, only: originOf(u)}, nil
 }
 
 type tokenTransport struct {
 	base http.RoundTripper
 	file string
-	// plain is the origin a token may go to over http; the zero value is none.
-	plain origin
+	// only is the one origin a token may go to; the zero value is any https one.
+	only origin
 }
 
 type origin struct{ scheme, host, port string }
@@ -68,7 +69,11 @@ func originOf(u *url.URL) origin {
 }
 
 func (t tokenTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.URL.Scheme != "https" && (t.plain == origin{} || originOf(r.URL) != t.plain) {
+	admitted := r.URL.Scheme == "https"
+	if t.only != (origin{}) {
+		admitted = originOf(r.URL) == t.only
+	}
+	if !admitted {
 		return t.base.RoundTrip(r)
 	}
 	b, err := os.ReadFile(t.file)

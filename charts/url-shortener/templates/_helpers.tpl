@@ -982,6 +982,9 @@ come up with every call refused, or with the port open to the namespace.
 {{- end -}}
 {{- end -}}
 {{- $port := int $peer.port -}}
+{{- if or (lt $port 1024) (gt $port 65535) -}}
+{{- fail (printf "workloadToken.peerListener.port must be a port from 1024 to 65535, not %d" $port) -}}
+{{- end -}}
 {{- if has $port (list 7070 8080 (int .Values.tls.port)) -}}
 {{- fail (printf "workloadToken.peerListener.port %d is taken: 8080 is the ordinary listener, 7070 the probes, and tls.port the authenticated one" $port) -}}
 {{- end -}}
