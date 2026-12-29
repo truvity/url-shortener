@@ -8,6 +8,8 @@
 package config
 
 import (
+	"errors"
+
 	"github.com/truvity/policy/transport"
 
 	"github.com/truvity/policy/config"
@@ -104,6 +106,11 @@ type (
 		// transport identity names it is recorded as the prober's and
 		// carries no usage. Nil when the release runs no prober.
 		Prober *transport.Peer `json:"prober"`
+		// ProberCaller is the same account as a workload token names it, for
+		// a call that arrived on the listener without certificates
+		// (WorkloadToken.PeerAddress). Nil when there is no such listener or
+		// the release runs no prober.
+		ProberCaller *WorkloadTokenCaller `json:"proberCaller"`
 	}
 
 	// Drain is how long the service may take to finish in-flight work.
@@ -175,10 +182,15 @@ type (
 	// `web` may change a limit. The list is accounts, as `tls.peers` is, and it
 	// is matched against the identity in the caller's verified certificate.
 	// Absent or empty admits no one, so a release that was never granted the
-	// service exposes nothing; with the transport off there is no certificate
-	// to match, and the service refuses every call.
+	// service exposes nothing.
+	//
+	// A call on the listener without certificates (WorkloadToken.PeerAddress)
+	// has none to match: there it is the verified workload token, matched
+	// against Callers by issuer AND subject. Neither list says anything about
+	// the other's listener, and an empty one admits no one on its own.
 	Limits struct {
-		Peers []transport.Peer `json:"peers"`
+		Peers   []transport.Peer      `json:"peers"`
+		Callers []WorkloadTokenCaller `json:"callers"`
 	}
 
 	// Urls owns the URL tables and serves the RPC boundary over them.
@@ -260,7 +272,8 @@ type (
 		Redirect   Client `json:"redirect"`
 		TLS        TLS    `json:"tls"`
 		// WorkloadToken is the token this prober sends, on its calls to an
-		// https address, as `Workload-Token`. Absent sends none.
+		// https address (and, with PlainHTTP, to the two configured http
+		// ones), as `Workload-Token`. Absent sends none.
 		WorkloadToken ProberWorkloadToken `json:"workloadToken"`
 	}
 )
@@ -289,7 +302,7 @@ func LoadUrls(path string) (Urls, error) {
 	if err := config.Load(path, Read("urls.json"), &c); err != nil {
 		return c, err
 	}
-	return c, c.WorkloadToken.Validate(c.TLS.Mode)
+	return c, errors.Join(c.WorkloadToken.Validate(c.TLS.Mode), c.WorkloadToken.validateLimits(c.Limits))
 }
 
 // LoadProber reads the prober's configuration file and validates it against
