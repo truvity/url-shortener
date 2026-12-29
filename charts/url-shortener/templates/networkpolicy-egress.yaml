@@ -3,8 +3,9 @@
 {{- $mode := (.Values.workloadToken | default dict).mode | default "off" -}}
 {{- if and $egress.enabled (ne $mode "off") -}}
 {{- $verifiers := list -}}
+{{- $peerListener := include "url-shortener.peerListener" . -}}
 {{- range (list "urls" "redirect") -}}
-{{- if ne (include "url-shortener.tlsMode" (dict "root" $ "component" .)) "off" -}}
+{{- if or $peerListener (ne (include "url-shortener.tlsMode" (dict "root" $ "component" .)) "off") -}}
 {{- $verifiers = append $verifiers . -}}
 {{- end -}}
 {{- end -}}
@@ -14,10 +15,10 @@ Where the components that check workload tokens may connect to fetch the
 issuers' keys, on the network.
 
 With `workloadToken.mode` dual or token, `urls` and `redirect` (each whose peer
-listener is on: its transport is not off) read each issuer's discovery document
-and key set over HTTPS, and read them again when a token names a key they have
-not seen. This allows exactly that: egress on TCP 443 from those pods to any
-address outside `except`.
+listener is on: its transport is not off, or `workloadToken.peerListener` is)
+read each issuer's discovery document and key set over HTTPS, and read them
+again when a token names a key they have not seen. This allows exactly that:
+egress on TCP 443 from those pods to any address outside `except`.
 
   - A NetworkPolicy cannot name a host, and the issuer's addresses are not
     stable, so the rule is by port and by address range, not by host.

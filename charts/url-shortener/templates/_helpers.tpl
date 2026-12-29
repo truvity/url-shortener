@@ -814,14 +814,15 @@ every component's, so an allow-list can name it alone.
 {{/*
 The audience the PROBER's workload token is projected for, or nothing: the
 prober sends a token only when `prober.workloadToken.audience` names one. The
-token is only ever sent over TLS, so naming an audience with the transport off
+token is only ever sent over TLS or to the peer listener
+(`workloadToken.peerListener.mode: call`), so naming an audience with neither
 is refused rather than rendered as a volume nothing uses.
 */}}
 {{- define "url-shortener.proberTokenAudience" -}}
 {{- $aud := (.Values.prober.workloadToken | default dict).audience -}}
 {{- if and .Values.prober.enabled $aud -}}
-{{- if not (include "url-shortener.tlsOn" .) -}}
-{{- fail "prober.workloadToken.audience needs tls.mode permissive or strict: the token is sent over TLS only, so with the transport off there is nothing for it to reach" -}}
+{{- if not (or (include "url-shortener.tlsOn" .) (include "url-shortener.callsPeerListener" .)) -}}
+{{- fail "prober.workloadToken.audience needs tls.mode permissive or strict, or workloadToken.peerListener.mode call: the token is sent over TLS or to the peer listener only, so with neither there is nothing for it to reach" -}}
 {{- end -}}
 {{- $aud -}}
 {{- end -}}
@@ -858,9 +859,10 @@ The audience the workload token of `web` or `stat` is projected for, or
 nothing: each sends a token to `urls` only when `<component>.workloadToken.audience`
 names one, exactly as the prober does (one key per caller, because each runs as
 its own account and each is switched on on its own). The token is only ever
-sent over TLS, and these two call `urls` over TLS exactly when `urls`'s own
-transport is on, so naming an audience while it is off is refused rather than
-rendered as a volume nothing uses.
+sent over TLS, which these two speak to `urls` exactly when `urls`'s own
+transport is on, or to the peer listener (`workloadToken.peerListener.mode:
+call`), so naming an audience with neither is refused rather than rendered as
+a volume nothing uses.
 
 Takes (dict "root" $ "component" "web"|"stat").
 */}}
@@ -868,8 +870,8 @@ Takes (dict "root" $ "component" "web"|"stat").
 {{- $block := get .root.Values .component | default dict -}}
 {{- $aud := ($block.workloadToken | default dict).audience -}}
 {{- if $aud -}}
-{{- if not (include "url-shortener.urlsClientTLSOn" .root) -}}
-{{- fail (printf "%s.workloadToken.audience needs the transport on for urls (tls.mode or tls.components.urls.mode permissive or strict): the token is sent over TLS only, so with it off there is nothing for it to reach" .component) -}}
+{{- if not (or (include "url-shortener.urlsClientTLSOn" .root) (include "url-shortener.callsPeerListener" .root)) -}}
+{{- fail (printf "%s.workloadToken.audience needs the transport on for urls (tls.mode or tls.components.urls.mode permissive or strict), or workloadToken.peerListener.mode call: the token is sent over TLS or to the peer listener only, so with neither there is nothing for it to reach" .component) -}}
 {{- end -}}
 {{- $aud -}}
 {{- end -}}
@@ -908,10 +910,116 @@ never set it is byte for byte what it was. Takes (dict "root" $ "component" <n>)
 */}}
 {{- define "url-shortener.callerTokenConfig" -}}
 {{- if include "url-shortener.callerTokenAudience" . -}}
-{{- toJson (dict "tokenFile" "/var/run/workload-token/token") -}}
+{{- $token := dict "tokenFile" "/var/run/workload-token/token" -}}
+{{- if include "url-shortener.callsPeerListener" .root -}}{{- $_ := set $token "plainHTTP" true -}}{{- end -}}
+{{- toJson $token -}}
 {{- else -}}
 null
 {{- end -}}
+{{- end -}}
+
+{{/*
+The issuer of THIS release's own accounts: `workloadToken.ownIssuer`, or the
+one issuer listed when there is one. With more than one the chart cannot know
+which signs for its cluster, and a guess would grant LimitsService to an
+account of the same name in another cluster, so it has to be said.
+*/}}
+{{- define "url-shortener.ownIssuer" -}}
+{{- $w := .Values.workloadToken | default dict -}}
+{{- $names := list -}}
+{{- range $w.issuers -}}{{- $names = append $names .issuer -}}{{- end -}}
+{{- if $w.ownIssuer -}}
+{{- if not (has $w.ownIssuer $names) -}}
+{{- fail (printf "workloadToken.ownIssuer: %q is not one of workloadToken.issuers" $w.ownIssuer) -}}
+{{- end -}}
+{{- $w.ownIssuer -}}
+{{- else if eq (len $names) 1 -}}
+{{- first $names -}}
+{{- else -}}
+{{- fail (printf "workloadToken.ownIssuer is required with workloadToken.peerListener once workloadToken.issuers lists %d issuers: it names the one that signs for this release's own accounts" (len $names)) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+One of this release's own accounts as its workload token names it, as JSON:
+{issuer, subject}. Takes (dict "root" $ "account" <ServiceAccount name>).
+*/}}
+{{- define "url-shortener.ownCaller" -}}
+{{- toJson (dict "issuer" (include "url-shortener.ownIssuer" .root) "subject" (printf "system:serviceaccount:%s:%s" .root.Release.Namespace .account)) -}}
+{{- end -}}
+
+{{/*
+The state of the peer listener that needs no certificate
+(`workloadToken.peerListener.mode`): `serve` or `call`, and nothing while it is
+off, which renders nothing at all of it.
+
+  serve  `urls` and `redirect` listen on `peerListener.port` as well: plain
+         HTTP, admitting by a workload token only. Nobody dials it yet.
+  call   `web`, `stat` and the prober dial it, with their token and without a
+         certificate. What else the two serve is still up to `tls`.
+
+The listener has no handshake to stop a stranger, so everything that keeps one
+out is checked here, before anything renders: tokens are on, the network
+policies of both servers are on, and the release's own callers are admitted
+and send the token `urls` asks for. A release that lacks one of these would
+come up with every call refused, or with the port open to the namespace.
+*/}}
+{{- define "url-shortener.peerListener" -}}
+{{- $root := . -}}
+{{- $w := .Values.workloadToken | default dict -}}
+{{- $peer := $w.peerListener | default dict -}}
+{{- $mode := $peer.mode | default "off" -}}
+{{- if ne $mode "off" -}}
+{{- if eq ($w.mode | default "off") "off" -}}
+{{- fail (printf "workloadToken.peerListener.mode %s needs workloadToken.mode dual or token: that listener admits by a workload token only" $mode) -}}
+{{- end -}}
+{{- if and (eq $mode "serve") (eq (include "url-shortener.tlsMode" (dict "root" . "component" "urls")) "off") -}}
+{{- fail "workloadToken.peerListener.mode serve needs the transport on for urls (tls.mode or tls.components.urls.mode permissive or strict): with it off, web and stat have to use the peer listener. Set workloadToken.peerListener.mode to call first, and turn the transport off after that" -}}
+{{- end -}}
+{{- range (list "urls" "redirect") -}}
+{{- if not ((get ($root.Values.networkPolicy | default dict) . | default dict).enabled) -}}
+{{- fail (printf "workloadToken.peerListener.mode %s needs networkPolicy.%s.enabled: the peer listener has no handshake that stops a stranger, so the network has to name who may reach it" $mode .) -}}
+{{- end -}}
+{{- end -}}
+{{- $port := int $peer.port -}}
+{{- if has $port (list 7070 8080 (int .Values.tls.port)) -}}
+{{- fail (printf "workloadToken.peerListener.port %d is taken: 8080 is the ordinary listener, 7070 the probes, and tls.port the authenticated one" $port) -}}
+{{- end -}}
+{{- include "url-shortener.checkWebAccountForLimits" . -}}
+{{- $issuer := include "url-shortener.ownIssuer" . -}}
+{{- $listed := dict -}}
+{{- range $w.callers -}}{{- $_ := set $listed (printf "%s %s" .issuer .subject) true -}}{{- end -}}
+{{- $accounts := dict -}}
+{{- range (list "web" "stat") -}}
+{{- $_ := set $accounts . (include "url-shortener.componentServiceAccountName" (dict "root" $root "component" .)) -}}
+{{- end -}}
+{{- if .Values.prober.enabled -}}{{- $_ := set $accounts "prober" (include "url-shortener.proberServiceAccountName" .) -}}{{- end -}}
+{{- range $caller, $account := $accounts -}}
+{{- $subject := printf "system:serviceaccount:%s:%s" $root.Release.Namespace $account -}}
+{{- if not (hasKey $listed (printf "%s %s" $issuer $subject)) -}}
+{{- fail (printf "workloadToken.peerListener.mode %s: workloadToken.callers does not list %q of %q, so the peer listener would refuse this release's %s" $mode $subject $issuer $caller) -}}
+{{- end -}}
+{{- if eq $mode "call" -}}
+{{- if ne (((get $root.Values $caller).workloadToken | default dict).audience | default "") $w.audience -}}
+{{- fail (printf "workloadToken.peerListener.mode call needs %s.workloadToken.audience to be workloadToken.audience (%q): the token is all this caller shows there" $caller $w.audience) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $mode -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Whether `web`, `stat` and the prober dial the peer listener. */}}
+{{- define "url-shortener.callsPeerListener" -}}
+{{- if eq (include "url-shortener.peerListener" .) "call" }}yes{{ end -}}
+{{- end -}}
+
+{{/*
+The address of the peer listener of `urls` or `redirect`: a Service of its own
+(templates/peer-listener.yaml). Takes (dict "root" $ "component" <n>).
+*/}}
+{{- define "url-shortener.peerListenerAddress" -}}
+{{- printf "http://%s-%s-peer:%d" (include "url-shortener.name" .root) .component (int .root.Values.workloadToken.peerListener.port) -}}
 {{- end -}}
 
 {{/*
@@ -923,9 +1031,14 @@ Refused here, so a bad value is a render error and not a crash loop:
 a mode that is not off without an audience, an issuer or a caller; a caller
 whose issuer is not listed; a caller that is the ServiceAccount of `urls` or
 `redirect` (a component must not admit itself) or any namespace's `default`
-account; and a release whose components both run with the transport off, which
-leaves no peer listener to guard. A component whose own transport is off gets
-no block (it has no peer listener), and the other still does.
+account; and a release whose components both run with the transport off and
+without `workloadToken.peerListener`, which leaves no peer listener to guard. A
+component whose own transport is off gets no block then (it has no peer
+listener), and the other still does.
+
+With `workloadToken.peerListener` on, both get the block and in it the address
+of that listener. A component whose transport is off has nothing but the token
+to go by, so its mode has to be `token`.
 
 Takes (dict "root" $ "component" <n>).
 */}}
@@ -936,8 +1049,13 @@ Takes (dict "root" $ "component" <n>).
 {{- if ne $mode "off" -}}
 {{- $urlsMode := include "url-shortener.tlsMode" (dict "root" $root "component" "urls") -}}
 {{- $redirectMode := include "url-shortener.tlsMode" (dict "root" $root "component" "redirect") -}}
-{{- if and (eq $urlsMode "off") (eq $redirectMode "off") -}}
-{{- fail (printf "workloadToken.mode %s needs tls.mode permissive or strict for urls or redirect: with the transport off there is no peer listener to guard" $mode) -}}
+{{- $peerListener := include "url-shortener.peerListener" $root -}}
+{{- if $peerListener -}}
+{{- if and (ne $mode "token") (or (eq $urlsMode "off") (eq $redirectMode "off")) -}}
+{{- fail (printf "workloadToken.mode %s needs tls.mode permissive or strict for urls and redirect: with the transport off no caller has a certificate, so set workloadToken.mode to token first" $mode) -}}
+{{- end -}}
+{{- else if and (eq $urlsMode "off") (eq $redirectMode "off") -}}
+{{- fail (printf "workloadToken.mode %s needs tls.mode permissive or strict for urls or redirect, or workloadToken.peerListener: with the transport off there is no peer listener to guard" $mode) -}}
 {{- end -}}
 {{- if not $w.audience -}}{{- fail "workloadToken.audience is required once workloadToken.mode is not off" -}}{{- end -}}
 {{- if not $w.issuers -}}{{- fail "workloadToken.issuers needs at least one issuer once workloadToken.mode is not off" -}}{{- end -}}
@@ -962,13 +1080,15 @@ Takes (dict "root" $ "component" <n>).
 {{- if hasKey $own .subject -}}{{- fail (printf "workloadToken.callers: %q is the ServiceAccount of this release's %s: a component must not admit itself" .subject (get $own .subject)) -}}{{- end -}}
 {{- if hasSuffix ":default" .subject -}}{{- fail (printf "workloadToken.callers: %q is a namespace's default ServiceAccount, which every pod without an account of its own runs as" .subject) -}}{{- end -}}
 {{- end -}}
-{{- if ne (include "url-shortener.tlsMode" (dict "root" $root "component" .component)) "off" -}}
-{{- toJson (dict
+{{- if or $peerListener (ne (include "url-shortener.tlsMode" (dict "root" $root "component" .component)) "off") -}}
+{{- $block := dict
   "mode" $mode
   "audience" $w.audience
   "ownSubject" (printf "system:serviceaccount:%s:%s" $root.Release.Namespace (include "url-shortener.componentServiceAccountName" (dict "root" $root "component" .component)))
   "issuers" $issuers
-  "callers" $w.callers) -}}
+  "callers" $w.callers -}}
+{{- if $peerListener -}}{{- $_ := set $block "peerAddress" (printf ":%d" (int $w.peerListener.port)) -}}{{- end -}}
+{{- toJson $block -}}
 {{- else -}}
 null
 {{- end -}}
@@ -1008,9 +1128,10 @@ so the render is what it was before the block existed.
 
 On, what audit needs is refused here rather than at start-up: the customer
 and the scope (no default for either: an install names its own), a broker audience to mint the token
-for, and, while the prober runs, a transport identity on both components it
-calls. The prober is never metered, and the only way a component tells its
-calls apart is the identity the transport names.
+for, and, while the prober runs, an identity on its calls to both components:
+the transport's, or its workload token on the peer listener. The prober is
+never metered, and its identity is the only way a component tells its calls
+apart.
 
 Renders "yes" or nothing.
 */}}
@@ -1027,7 +1148,7 @@ Renders "yes" or nothing.
 {{- if not (include "url-shortener.auditAudience" .) -}}
 {{- fail "audit.nats.audience (or events.auth.audience) is required when audit.enabled: the audit connection authenticates with a projected ServiceAccount token for it" -}}
 {{- end -}}
-{{- if .Values.prober.enabled -}}
+{{- if and .Values.prober.enabled (not (include "url-shortener.callsPeerListener" .)) -}}
 {{- range $c := list "urls" "redirect" -}}
 {{- if eq (include "url-shortener.tlsMode" (dict "root" $ "component" $c)) "off" -}}
 {{- fail (printf "audit.enabled with prober.enabled needs the transport on for %s (tls.mode permissive or strict): the prober is never metered, and without an identity its calls cannot be told apart. Turn the prober off, or audit off" $c) -}}
@@ -1052,7 +1173,12 @@ it. Returns JSON, `null` while audit is off.
 {{- $nats := dict "url" ((($a.nats | default dict).url) | default .Values.events.url) "tokenFile" "/var/run/audit/token" -}}
 {{- $cfg := dict "enabled" true "nats" $nats "stream" $a.stream "subject" $a.subject "customer" $a.customer "scope" $a.scope -}}
 {{- if .Values.prober.enabled -}}
+{{- if include "url-shortener.tlsOn" . -}}
 {{- $_ := set $cfg "prober" (dict "namespace" .Release.Namespace "serviceAccount" (include "url-shortener.proberServiceAccountName" .)) -}}
+{{- end -}}
+{{- if include "url-shortener.peerListener" . -}}
+{{- $_ := set $cfg "proberCaller" (include "url-shortener.ownCaller" (dict "root" . "account" (include "url-shortener.proberServiceAccountName" .)) | fromJson) -}}
+{{- end -}}
 {{- end -}}
 {{- toJson $cfg -}}
 {{- else -}}

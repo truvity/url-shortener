@@ -1,0 +1,36 @@
+{{- if not (include "url-shortener.alertsRemote" .) -}}
+{{- if include "url-shortener.peerListener" . }}
+{{/*
+Where this release's own callers find the peer listeners of `urls` and
+`redirect` (`workloadToken.peerListener`): plain HTTP, admitting by a workload
+token only.
+
+A Service of its own for each, not another port of the component's Service:
+the ordinary Service of `redirect` is what the public route points at, and a
+route that names a port of it by mistake must not find this listener there.
+The target port is a number, because the container port list is service-lib's
+and names the ordinary listener and the probes only.
+
+templates/networkpolicy.yaml says who may reach the port, and the render is
+refused without those policies.
+*/}}
+{{- range (list "urls" "redirect") }}
+{{- $spec := dict "context" $ "name" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "service-lib.fullname" $spec }}-peer
+  labels:
+    {{- include "service-lib.labels" $ | nindent 4 }}
+spec:
+  selector:
+    {{- include "service-lib.selectorLabels" $spec | nindent 4 }}
+  ports:
+    - name: http-peer
+      port: {{ int $.Values.workloadToken.peerListener.port }}
+      targetPort: {{ int $.Values.workloadToken.peerListener.port }}
+      protocol: TCP
+---
+{{- end }}
+{{- end }}
+{{- end }}

@@ -51,6 +51,9 @@ spec:
       # Named only while the transport identity is on: the CSI driver derives
       # this pod's SPIFFE identity from the account it runs as.
       serviceAccountName: {{ include "url-shortener.proberServiceAccountName" . }}
+      {{- else if include "url-shortener.proberTokenAudience" . }}
+      # The subject of the workload token this pod sends.
+      serviceAccountName: {{ include "url-shortener.proberServiceAccountName" . }}
       {{- end }}
       # No Kubernetes API access at all: this workload only speaks HTTP to two
       # Services. The certificate named by serviceAccountName arrives through

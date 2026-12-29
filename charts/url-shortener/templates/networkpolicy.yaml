@@ -14,6 +14,7 @@ and from whatever `networkPolicy.urls.extraFrom` adds, and from nothing else.
     `tls.port` is the authenticated one beside it under `permissive`. Both are
     allowed whatever the mode, so moving the transport between `off`,
     `permissive` and `strict` never has to be ordered against this object.
+    The port of `workloadToken.peerListener` joins them while it is on.
   - The probes listener (:7070) is not here. The kubelet's own probes are not
     held to a NetworkPolicy, and nothing else reaches it: the product pushes
     its metrics over OTLP and nothing is scraped (see templates/alerts.yaml).
@@ -59,6 +60,80 @@ spec:
           port: 8080
         - protocol: TCP
           port: {{ .Values.tls.port }}
+        {{- if include "url-shortener.peerListener" . }}
+        - protocol: TCP
+          port: {{ int .Values.workloadToken.peerListener.port }}
+        {{- end }}
+{{- end }}
+{{- with .Values.networkPolicy.redirect }}
+{{- if .enabled }}
+---
+{{/*
+Who may reach `redirect`, on the network.
+
+Its ordinary listener is the public one: anonymous, cleartext, behind the
+gateway. Its other two are for peers: `tls.port`, which asks for a certificate
+at the handshake, and `workloadToken.peerListener.port`, which has no handshake
+and asks for a workload token in the request. So there are two rules:
+
+  - 8080 from `networkPolicy.redirect.from`, the gateway's data plane, which
+    the chart cannot derive: where the gateway runs is the platform's. `from`
+    may not be empty: a rule with no peers admits EVERY source, and without
+    the rule this policy would cut the gateway off; the render is refused.
+  - 8080, `tls.port` and the peer listener's port from this release's prober,
+    when it is on, and from `networkPolicy.redirect.extraFrom`. With neither
+    there is no such rule, and nobody reaches the two peer ports.
+
+The probes listener is not here, peers are never selected by
+app.kubernetes.io/version, and egress is left as it is, all for the reasons
+given for `urls` above. A NetworkPolicy ADDS to the policies already selecting
+the pod, also as said there.
+*/}}
+{{- if not .from }}
+{{- fail "networkPolicy.redirect.enabled requires a non-empty networkPolicy.redirect.from (the gateway's data plane): this policy isolates the pods, so without it the public route would reach nothing, and an ingress rule with no peers admits every source" }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "url-shortener.name" $ }}-redirect
+  labels:
+    {{- include "url-shortener.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: redirect
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app.kubernetes.io/component: redirect
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- toYaml .from | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- if or $.Values.prober.enabled .extraFrom }}
+    - from:
+        {{- if $.Values.prober.enabled }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ $.Release.Name }}
+              app.kubernetes.io/component: prober
+        {{- end }}
+        {{- with .extraFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: {{ $.Values.tls.port }}
+        {{- if include "url-shortener.peerListener" $ }}
+        - protocol: TCP
+          port: {{ int $.Values.workloadToken.peerListener.port }}
+        {{- end }}
+    {{- end }}
+{{- end }}
 {{- end }}
 {{- with .Values.networkPolicy.web }}
 {{- if .enabled }}

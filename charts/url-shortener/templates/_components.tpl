@@ -42,7 +42,8 @@ What the platform provides a component. Takes (dict "root" $ "component" <n>).
   - `tls.mount` is the release's, not the component's: every workload mounts
     the identity once the transport is on at all, including the ones whose own
     file names no certificate, which is what lets the account that asks for it
-    be granted by one RBAC rule for the release.
+    be granted by one RBAC rule for the release. With the transport off no
+    workload mounts one, whatever `workloadToken.peerListener` says.
 */}}
 {{- define "url-shortener.platform" -}}
 {{- $root := .root -}}
@@ -181,10 +182,14 @@ migrate one CALLER at a time, and this chart wires both ends of this call.
 same question as who may call the URL service and must not share a list with
 it: one is "may this caller in", the other is "is the thing that answered the
 service I meant to reach". It is the URL service's OWN account.
+
+Nothing at all once they dial the peer listener
+(`workloadToken.peerListener.mode: call`): that one speaks plain HTTP, and the
+token is what they show.
 */}}
 {{- define "url-shortener.clientTLS" -}}
 {{- $v := .Values -}}
-{{- if include "url-shortener.urlsClientTLSOn" . -}}
+{{- if and (include "url-shortener.urlsClientTLSOn" .) (not (include "url-shortener.callsPeerListener" .)) -}}
 {{- toJson (dict
   "mode" "strict"
   "certFile" (printf "%s/tls.crt" $v.tls.mountPath)
@@ -202,11 +207,14 @@ null
 Where the URL service is, for the two components that call it. Which PORT
 depends on its mode, because that is what decides where its authenticated
 listener is: under `strict` it is the ordinary port speaking TLS, and under
-`permissive` it is a second one beside the cleartext original.
+`permissive` it is a second one beside the cleartext original. The peer
+listener, once they are told to call it, comes before both.
 */}}
 {{- define "url-shortener.urlsAddress" -}}
 {{- $mode := include "url-shortener.tlsMode" (dict "root" . "component" "urls") -}}
-{{- if eq $mode "strict" -}}
+{{- if include "url-shortener.callsPeerListener" . -}}
+{{ include "url-shortener.peerListenerAddress" (dict "root" . "component" "urls") }}
+{{- else if eq $mode "strict" -}}
 https://{{ include "url-shortener.name" . }}-urls:8080
 {{- else if eq $mode "permissive" -}}
 https://{{ include "url-shortener.name" . }}-urls:{{ .Values.tls.port }}
@@ -284,6 +292,7 @@ its own account; `redirect` and `log` never call it, so they are not admitted.
 {{- end -}}
 {{- $peers = concat $peers ($v.tls.peers.urls | default list) -}}
 {{- $tls := include "url-shortener.servingTLS" (dict "root" $root "component" "urls" "peers" $peers) | fromJson -}}
+{{- $limits := dict -}}
 {{- if $tls -}}
 {{- $_ := set $cfg "tls" $tls -}}
 {{- /* LimitsService, which changes how many links a customer may create, is
@@ -292,11 +301,17 @@ operator added, and none of them may call it. Only this release's own `web` is
 granted, by its account, and it is not configurable: an operator who adds a
 caller to `tls.peers.urls` does not thereby let it set a limit. With the
 transport off there is no certificate to match, so nothing is rendered and the
-service refuses every call. The web account must be the web's alone (see
-checkWebAccountForLimits): the grant is the account, not the component. */ -}}
+service refuses every call that has no workload token to go by. The web account
+must be the web's alone (see checkWebAccountForLimits): the grant is the
+account, not the component. */ -}}
 {{- include "url-shortener.checkWebAccountForLimits" $root -}}
-{{- $_ := set $cfg "limits" (dict "peers" (list (dict "namespace" $root.Release.Namespace "serviceAccount" (include "url-shortener.componentServiceAccountName" (dict "root" $root "component" "web"))))) -}}
+{{- $_ := set $limits "peers" (list (dict "namespace" $root.Release.Namespace "serviceAccount" (include "url-shortener.componentServiceAccountName" (dict "root" $root "component" "web")))) -}}
 {{- end -}}
+{{- /* The same one account on the peer listener, as its token names it: the issuer of this release's cluster and the web's subject. */ -}}
+{{- if include "url-shortener.peerListener" $root -}}
+{{- $_ := set $limits "callers" (list (include "url-shortener.ownCaller" (dict "root" $root "account" (include "url-shortener.componentServiceAccountName" (dict "root" $root "component" "web"))) | fromJson)) -}}
+{{- end -}}
+{{- if $limits -}}{{- $_ := set $cfg "limits" $limits -}}{{- end -}}
 {{- /* Workload tokens on the peer listener: no key at all while the mode is off. */ -}}
 {{- $wt := include "url-shortener.workloadToken" (dict "root" $root "component" "urls") | fromJson -}}
 {{- if $wt -}}{{- $_ := set $cfg "workloadToken" $wt -}}{{- end -}}

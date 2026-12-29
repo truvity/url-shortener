@@ -1,0 +1,75 @@
+# A release that needs no certificate at all: the transport is off, and the
+# peer listener of `urls` and `redirect` (`workloadToken.peerListener`) admits
+# this release's own callers by their workload token. No workload mounts a
+# certificate, and nothing else of the transport renders.
+#
+# It is the last step of the move values.yaml describes;
+# peer_listener_test.go renders the steps before it from the same file.
+#
+# The release is `example` in namespace `default` under `helm template`.
+database:
+  host: pg
+  clusterDomain: cluster.example
+  tls:
+    rootCA:
+      configMapName: pg-ca
+  migration:
+    passwordSecret: owner
+  app:
+    passwordSecret: app
+events:
+  url: nats://nats:4222
+  auth:
+    audience: nats
+archive:
+  bucket:
+    name: archive
+serviceAccount:
+  app:
+    name: archiver
+tls:
+  mode: "off"
+workloadToken:
+  mode: token
+  peerListener:
+    mode: call
+  audience: url-shortener-peer
+  issuers:
+    - issuer: https://oidc.example.com/id/EXAMPLE
+      algorithms: [RS256]
+      maxLifetimeSeconds: 600
+  callers:
+    - issuer: https://oidc.example.com/id/EXAMPLE
+      subject: system:serviceaccount:default:example-prober
+    - issuer: https://oidc.example.com/id/EXAMPLE
+      subject: system:serviceaccount:default:example-web
+    - issuer: https://oidc.example.com/id/EXAMPLE
+      subject: system:serviceaccount:default:example-stat
+prober:
+  enabled: true
+  workloadToken:
+    audience: url-shortener-peer
+web:
+  workloadToken:
+    audience: url-shortener-peer
+stat:
+  workloadToken:
+    audience: url-shortener-peer
+networkPolicy:
+  urls:
+    enabled: true
+  redirect:
+    enabled: true
+    from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: example-gateway-system
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: example-gateway-proxy
+  workloadTokenEgress:
+    enabled: true
+audit:
+  enabled: true
+  customer: internal
+  scope: example
