@@ -161,10 +161,12 @@ func run() error {
 	// A workload token beside the certificate, when the chart projected one:
 	// the peer listener accepts either while its `workloadToken.mode` is
 	// `dual`, and only the token when it is `token`. Read from the file for
-	// EVERY request (it rotates), and sent only to an https address.
-	if file := cfg.WorkloadToken.TokenFile; file != "" {
-		urlsHTTPClient.Transport = workloadtoken.Transport(urlsHTTPClient.Transport, file)
-		redirectClient.Transport = workloadtoken.Transport(redirectClient.Transport, file)
+	// EVERY request (it rotates).
+	if err := sendToken(urlsHTTPClient, cfg.WorkloadToken, cfg.Urls.Address); err != nil {
+		return fmt.Errorf("urls.address: %w", err)
+	}
+	if err := sendToken(redirectClient, cfg.WorkloadToken, cfg.Redirect.Address); err != nil {
+		return fmt.Errorf("redirect.address: %w", err)
 	}
 
 	urlsClient := urlshortenerv1connect.NewUrlsServiceClient(urlsHTTPClient, cfg.Urls.Address)
@@ -208,6 +210,26 @@ func run() error {
 	})
 
 	return group.Wait()
+}
+
+// sendToken makes client send the workload token to the service at address: to
+// an https address only, or, with `plainHTTP`, to that one address over http as
+// well, which is a peer listener without certificates. No token file sends none.
+func sendToken(client *http.Client, cfg config.ProberWorkloadToken, address string) error {
+	switch {
+	case cfg.TokenFile == "":
+		return nil
+	case cfg.PlainHTTP:
+		t, err := workloadtoken.PlainTransport(client.Transport, cfg.TokenFile, address)
+		if err != nil {
+			return err
+		}
+		client.Transport = t
+		return nil
+	default:
+		client.Transport = workloadtoken.Transport(client.Transport, cfg.TokenFile)
+		return nil
+	}
 }
 
 // prober runs the three journeys, forever, and reports each one.
