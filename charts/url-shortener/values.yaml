@@ -512,17 +512,64 @@ tls:
 #
 # With the mode off nothing below is rendered, and the release is byte for
 # byte what it was. A mode that is not off needs `tls.mode` permissive or
-# strict for the component, an audience, at least one issuer and at least one
-# caller; the render is refused otherwise, and so is the process.
+# strict for the component (or `peerListener`, below), an audience, at least one
+# issuer and at least one caller; the render is refused otherwise, and so is the
+# process.
 #
 # A caller from another namespace also needs the network to let it in:
-# `networkPolicy.urls.extraFrom` for `urls` (this chart renders no policy for
-# `redirect`). Where the platform restricts egress, the pods that serve the
+# `networkPolicy.urls.extraFrom` for `urls`, `networkPolicy.redirect.extraFrom`
+# for `redirect`. Where the platform restricts egress, the pods that serve the
 # peer listener also need to reach an issuer's discovery and key hosts on 443:
 # `networkPolicy.workloadTokenEgress` renders that rule (off by default; a
 # NetworkPolicy cannot match a host name, so it is by port and range).
 workloadToken:
   mode: "off"
+  # A peer listener that needs NO CERTIFICATE. `urls` and `redirect` serve
+  # `port` beside what `tls` makes them serve: plain HTTP, admitting by a
+  # workload token only (in `dual` as in `token`), at the Services
+  # `<release>-urls-peer` and `<release>-redirect-peer`. With every caller on
+  # it, `tls.mode` can be off while tokens stay on, and then no workload of this
+  # release mounts a certificate.
+  #
+  #   off    (the default) nothing of it is rendered.
+  #   serve  both serve it; nobody dials it yet.
+  #   call   `web`, `stat` and the prober dial it, with their token and no
+  #          certificate.
+  #
+  # What is lost with the certificates: a caller no longer verifies WHO answers,
+  # and the traffic, the token in it, is not encrypted by this chart. The token
+  # is good for this one audience and for minutes. Use it where the cluster's
+  # network is trusted for that, or encrypts by itself.
+  #
+  # The render is refused unless `mode` is dual or token,
+  # `networkPolicy.urls.enabled` and `networkPolicy.redirect.enabled` are true,
+  # and `callers` lists this release's `web`, `stat` and (when on) prober; for
+  # `call`, each of these also needs its `workloadToken.audience`; with the
+  # transport off, `mode` has to be `token`.
+  #
+  # MOVING A RUNNING INSTALL. One step at a time, and the next only when every
+  # pod of the one before is gone; old and new pods of neighbouring steps work
+  # together, and no other order is safe. The way back is the same list
+  # upwards, also one step at a time.
+  #
+  #   0. This chart version with the values unchanged (`mode: token`, every
+  #      caller sends its token: `url_shortener_workload_token_checks_total`
+  #      shows no refusal).
+  #   1. `peerListener.mode: serve`, with the two network policies.
+  #   2. `peerListener.mode: call`.
+  #   3. `tls.mode: off` (and no `tls.components` that says otherwise). The
+  #      certificates, their volumes and the listeners that use them are gone.
+  #
+  # A caller from outside the release moves between 1 and 3: it is listed in
+  # `callers`, named in `extraFrom`, and dials the `-peer` Service.
+  peerListener:
+    mode: "off"
+    port: 8444
+  # Which of `issuers` signs for THIS release's own accounts. Only read with
+  # `peerListener`, and only needed when more than one issuer is listed: it is
+  # the issuer half of the one account that may change a limit, and of the
+  # prober, which is never metered.
+  ownIssuer: ""
   # The one audience a token must carry: this service's own. The same value
   # is the audience of the token a caller's pod projects.
   audience: ""
@@ -627,7 +674,8 @@ web:
   # projected ServiceAccount token (600 s, that audience), re-read for every
   # request and sent as `Workload-Token` on the https calls to `urls`, beside
   # the certificate. Empty (the default) sends none and the release is byte for
-  # byte what it was. Needs the transport on for `urls`.
+  # byte what it was. Needs the transport on for `urls`, or
+  # `workloadToken.peerListener.mode: call`, and then goes to that listener.
   #
   # The audience is `urls`'s own (`workloadToken.audience`). With
   # `workloadToken.mode: token` on `urls`, the front end's account
@@ -712,6 +760,18 @@ networkPolicy:
     #       podSelector:
     #         matchLabels:
     #           app.kubernetes.io/name: example-caller
+    extraFrom: []
+  # `redirect`. Ingress only: its public port (8080) from `from`, the gateway's
+  # data plane (the same shape as `web.from` below), and its peer ports
+  # (`tls.port` and that of `workloadToken.peerListener`) from this release's
+  # prober, when it is on, and from `extraFrom` alone. Off by default, and
+  # required with `workloadToken.peerListener`. An empty `from` is refused when
+  # enabled: this policy isolates the pods, so the public route would reach
+  # nothing. An EMPTY selector means ALL here too.
+  redirect:
+    enabled: false
+    from: []
+    # Callers of the peer ports from OUTSIDE this release, as in `urls`.
     extraFrom: []
   # The front end. Ingress only, on the port it serves (8080), from
   # `from` and from nothing else. Off by default, and REQUIRED (enabled, with
@@ -982,7 +1042,8 @@ prober:
   # `/var/run/workload-token/token`, re-read for every request and sent as
   # `Workload-Token` on its https calls. Its certificate is presented as ever,
   # so it works in `dual`. Needs the transport on, since the token is only ever
-  # sent over TLS, and the prober's own account is the caller to list:
+  # sent over TLS, or `workloadToken.peerListener.mode: call`, and then goes to
+  # the peer listeners. The prober's own account is the caller to list:
   # `system:serviceaccount:<namespace>:<release>-prober` unless named above.
   workloadToken:
     audience: ""

@@ -901,7 +901,7 @@
         "workloadToken": {
           "type": "object",
           "additionalProperties": false,
-          "description": "A workload token for the front end's calls to `urls`. With an audience set, the pod gets a projected ServiceAccount token (600 s, that audience), re-read for every request and sent as `Workload-Token` on its https calls to `urls`, beside its certificate. Empty sends none. Needs the transport on for `urls`.",
+          "description": "A workload token for the front end's calls to `urls`. With an audience set, the pod gets a projected ServiceAccount token (600 s, that audience), re-read for every request and sent as `Workload-Token` on its https calls to `urls`, beside its certificate. Empty sends none. Needs the transport on for `urls`, or `workloadToken.peerListener.mode` call, and then goes to that listener.",
           "properties": {
             "audience": { "type": "string" }
           }
@@ -916,7 +916,7 @@
         "workloadToken": {
           "type": "object",
           "additionalProperties": false,
-          "description": "A workload token for the counter's calls to `urls`. With an audience set, the pod gets a projected ServiceAccount token (600 s, that audience), re-read for every request and sent as `Workload-Token` on its https calls to `urls`, beside its certificate. Empty sends none. Needs the transport on for `urls`.",
+          "description": "A workload token for the counter's calls to `urls`. With an audience set, the pod gets a projected ServiceAccount token (600 s, that audience), re-read for every request and sent as `Workload-Token` on its https calls to `urls`, beside its certificate. Empty sends none. Needs the transport on for `urls`, or `workloadToken.peerListener.mode` call, and then goes to that listener.",
           "properties": {
             "audience": { "type": "string" }
           }
@@ -1001,6 +1001,54 @@
             "extraFrom": {
               "type": "array",
               "description": "Callers from outside this release, as NetworkPolicy ingress peers.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "podSelector": {
+                    "type": "object",
+                    "description": "A label selector, passed to Kubernetes verbatim."
+                  },
+                  "namespaceSelector": {
+                    "type": "object",
+                    "description": "A label selector, passed to Kubernetes verbatim."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "redirect": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Ingress to `redirect`: its public port from `from`, and its peer ports from this release's prober, when on, and extraFrom alone. Required (enabled) with workloadToken.peerListener.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "from": {
+              "type": "array",
+              "description": "The gateway's data plane, as NetworkPolicy ingress peers. Must not be empty when enabled: the policy isolates the pods, so the public route would reach nothing. An empty selector means ALL.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "podSelector": {
+                    "type": "object",
+                    "description": "A label selector, passed to Kubernetes verbatim."
+                  },
+                  "namespaceSelector": {
+                    "type": "object",
+                    "description": "A label selector, passed to Kubernetes verbatim."
+                  }
+                }
+              }
+            },
+            "extraFrom": {
+              "type": "array",
+              "description": "Callers of the peer ports from outside this release, as NetworkPolicy ingress peers.",
               "items": {
                 "type": "object",
                 "additionalProperties": false,
@@ -1188,8 +1236,32 @@
     "workloadToken": {
       "type": "object",
       "additionalProperties": false,
-      "description": "A caller of the peer listener may prove who it is with a cloud-issued JWT (such as a projected ServiceAccount token) in the `Workload-Token` header instead of, or beside, its certificate. `off` (the default) renders nothing and keeps the release as it was; `dual` admits a certificate that passed `tls.peers` OR a valid token from an allowed caller; `token` admits only a valid token from an allowed caller. A mode that is not off needs the transport on for the component, an audience, at least one issuer and at least one caller. The public listener is never affected.",
+      "description": "A caller of the peer listener may prove who it is with a cloud-issued JWT (such as a projected ServiceAccount token) in the `Workload-Token` header instead of, or beside, its certificate. `off` (the default) renders nothing and keeps the release as it was; `dual` admits a certificate that passed `tls.peers` OR a valid token from an allowed caller; `token` admits only a valid token from an allowed caller. A mode that is not off needs the transport on for the component (or `peerListener`), an audience, at least one issuer and at least one caller. The public listener is never affected.",
       "properties": {
+        "peerListener": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "A peer listener of `urls` and `redirect` that needs no certificate: plain HTTP, admitting by a workload token only, at the Services `<release>-urls-peer` and `<release>-redirect-peer`. It needs `mode` dual or token (token once the transport is off), networkPolicy.urls and networkPolicy.redirect enabled, and this release's own callers in `callers`. See values.yaml for the order in which a running install moves to it.",
+          "properties": {
+            "mode": {
+              "enum": [
+                "off",
+                "serve",
+                "call"
+              ],
+              "description": "`off` renders nothing of it. `serve`: both serve it beside what `tls` makes them serve, and nobody dials it. `call`: web, stat and the prober dial it, with their token and no certificate."
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1024,
+              "maximum": 65535
+            }
+          }
+        },
+        "ownIssuer": {
+          "type": "string",
+          "description": "Which of `issuers` signs for this release's own accounts. Read with `peerListener` only, and required there when more than one issuer is listed."
+        },
         "mode": {
           "enum": [
             "off",
@@ -1620,7 +1692,7 @@
         "workloadToken": {
           "type": "object",
           "additionalProperties": false,
-          "description": "A workload token for the calls to the peer listener. With an audience set, the pod gets a projected ServiceAccount token (600 s, that audience), re-read for every request and sent as `Workload-Token` on its https calls. Needs the transport on.",
+          "description": "A workload token for the calls to the peer listener. With an audience set, the pod gets a projected ServiceAccount token (600 s, that audience), re-read for every request and sent as `Workload-Token` on its https calls. Needs the transport on, or `workloadToken.peerListener.mode` call, and then goes to the peer listeners.",
           "properties": {
             "audience": {
               "type": "string"

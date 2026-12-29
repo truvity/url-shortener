@@ -27,7 +27,8 @@ data:
     interval: {{ .Values.prober.interval | quote }}
     keyPrefix: {{ .Values.prober.keyPrefix | quote }}
     statSettle: {{ .Values.prober.statSettle | default "60s" | quote }}
-    {{- if include "url-shortener.tlsOn" . }}
+    {{- $peer := include "url-shortener.callsPeerListener" . }}
+    {{- if and (include "url-shortener.tlsOn" .) (not $peer) }}
     tls:
       {{- /*
       `strict` whenever this is on at all: the prober SERVES nothing over this
@@ -54,6 +55,10 @@ data:
     {{- /* The token is projected by prober.yaml, and read afresh per request. */}}
     workloadToken:
       tokenFile: /var/run/workload-token/token
+      {{- if $peer }}
+      {{- /* The two addresses below are http: the peer listeners, which admit by this token. */}}
+      plainHTTP: true
+      {{- end }}
     {{- end }}
     {{- /*
     The Services are {release}-urls and {release}-redirect, the exact names
@@ -61,11 +66,14 @@ data:
     target runs in: off means the ordinary cleartext port; strict means that
     SAME port speaking TLS; permissive means the alternate port named by
     tls.port, because under `permissive` the ordinary port is still cleartext
-    and the authenticated listener is the second one beside it.
+    and the authenticated listener is the second one beside it. The peer
+    listeners (`workloadToken.peerListener.mode: call`) come before all three.
     */}}
     urls:
       {{- $urlsMode := include "url-shortener.tlsMode" (dict "root" . "component" "urls") }}
-      {{- if eq $urlsMode "strict" }}
+      {{- if $peer }}
+      address: {{ include "url-shortener.peerListenerAddress" (dict "root" . "component" "urls") }}
+      {{- else if eq $urlsMode "strict" }}
       address: https://{{ .Release.Name }}-urls:8080
       {{- else if eq $urlsMode "permissive" }}
       address: https://{{ .Release.Name }}-urls:{{ .Values.tls.port }}
@@ -74,7 +82,9 @@ data:
       {{- end }}
     redirect:
       {{- $redirectMode := include "url-shortener.tlsMode" (dict "root" . "component" "redirect") }}
-      {{- if eq $redirectMode "permissive" }}
+      {{- if $peer }}
+      address: {{ include "url-shortener.peerListenerAddress" (dict "root" . "component" "redirect") }}
+      {{- else if eq $redirectMode "permissive" }}
       address: https://{{ .Release.Name }}-redirect:{{ .Values.tls.port }}
       {{- else }}
       address: http://{{ .Release.Name }}-redirect:8080
