@@ -245,13 +245,13 @@ func run() error {
 	//
 	// LimitsService is the one narrower than the listener: only the accounts of
 	// `limits.peers` (the chart grants the release's own web, and nothing else),
-	// read from the certificate the TLS stack verified. With the transport off
-	// there is none, and the service refuses every call.
+	// read from the certificate the TLS stack verified, and, for a call without
+	// TLS, those of `limits.callers`, read from the workload token the guard
+	// verified. A call with neither is refused.
 	//
-	// Every call also carries its caller as the transport named it, for its
+	// Every call also carries its caller as one of the two named it, for its
 	// record: the prober's account is recorded and never metered.
-	mux := audit.Middleware(cfg.Audit.Prober, newMux(log, handler, urls.NewLimits(log, admin, mode),
-		limitsAccess{trustDomain: cfg.TLS.TrustDomain, peers: cfg.Limits.Peers}))
+	mux := audit.Middleware(audit.ProberOf(cfg.Audit), newMux(log, handler, urls.NewLimits(log, admin, mode), accessOf(cfg)))
 
 	// HTTP/2 WITHOUT TLS, alongside HTTP/1.1. A gRPC client in the cluster
 	// needs HTTP/2, and with `tls.mode: off` there is no TLS to negotiate it
@@ -266,9 +266,7 @@ func run() error {
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
 
-	// The guard answers only what arrived over TLS, so the cleartext listener
-	// of `permissive` is as it was. A nil guard returns the mux itself.
-	root := guard.Middleware(mux)
+	root := apiHandler(guard, identity.Mode(), mux)
 
 	api := &http.Server{
 		Addr:              cfg.Listen.Address,
@@ -311,31 +309,73 @@ func run() error {
 			return runtime.ServeTLS(groupCtx, log, "api-tls", authenticated, runtime.Drain(cfg.Drain.Seconds))
 		})
 	}
+
+	// The peer listener without certificates, beside whatever the transport
+	// serves: plain HTTP, admitting by a workload token alone.
+	if cfg.WorkloadToken.PeerAddress != "" {
+		peer := &http.Server{
+			Addr:              cfg.WorkloadToken.PeerAddress,
+			Handler:           guard.TokenMiddleware(mux),
+			Protocols:         protocols,
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		group.Go(func() error {
+			log.InfoContext(ctx, "listening",
+				slog.String("address", cfg.WorkloadToken.PeerAddress),
+				slog.String("transport", "workload token"))
+			return runtime.Serve(groupCtx, log, "api-peer", peer, runtime.Drain(cfg.Drain.Seconds))
+		})
+	}
 	return group.Wait()
 }
 
+// apiHandler guards the listeners of the transport: `listen.address`, and
+// `tls.address` while the transport is permissive.
+//
+// While there is a certificate the guard answers only what arrived over TLS, so
+// the cleartext listener of `permissive` is as it was; a nil guard returns the
+// mux itself. With workload tokens on and the transport OFF there is no such
+// side: this service has no public caller, and its ordinary address must not be
+// the way around the token that the peer listener asks for.
+func apiHandler(guard *workloadtoken.Guard, mode transport.Mode, mux http.Handler) http.Handler {
+	if guard != nil && mode == transport.Off {
+		return guard.TokenMiddleware(mux)
+	}
+	return guard.Middleware(mux)
+}
+
 // limitsAccess is who may call LimitsService: the accounts in peers, as the
-// verified certificate names them in trustDomain.
+// verified certificate names them in trustDomain, and those in callers, as a
+// verified workload token names them on a call without TLS.
 type limitsAccess struct {
 	trustDomain string
 	peers       []peerauth.Peer
+	callers     []peerauth.Caller
+}
+
+func accessOf(cfg config.Urls) limitsAccess {
+	access := limitsAccess{trustDomain: cfg.TLS.TrustDomain, peers: cfg.Limits.Peers}
+	for _, c := range cfg.Limits.Callers {
+		access.callers = append(access.callers, peerauth.Caller{Issuer: c.Issuer, Subject: c.Subject})
+	}
+	return access
 }
 
 // newMux mounts every service this binary serves, on one mux. LimitsService is
 // always there: with quota off its calls answer failed_precondition to an
 // admitted caller. It is internal like the rest of the listener, which only the
-// release's own components reach over mutual TLS; no new listener, no new peer.
+// release's own components reach, by certificate or by workload token.
 //
 // UrlsService and MetaService are open to every peer of the listener, as they
 // were. LimitsService is open to the accounts of `access` alone: the peer is
-// read from the verified client certificate, never from a header, and the check
-// runs before anything of the service does, so a refused caller learns nothing
-// of whether quota is on.
+// read from the verified client certificate or from the workload token the guard
+// verified, never from a header, and the check runs before anything of the
+// service does, so a refused caller learns nothing of whether quota is on.
 func newMux(log *slog.Logger, handler *urls.Handler, limits *urls.LimitsHandler, access limitsAccess) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle(urlshortenerv1connect.NewUrlsServiceHandler(handler, connectOptions(log)...))
 	mux.Handle(urlshortenerv1connect.NewMetaServiceHandler(handler, connectOptions(log)...))
-	options := append(connectOptions(log), connect.WithInterceptors(peerauth.Interceptor(access.peers, log)))
+	options := append(connectOptions(log), connect.WithInterceptors(peerauth.Interceptor(access.peers, log, access.callers...)))
 	path, limitsHandler := urlshortenerv1connect.NewLimitsServiceHandler(limits, options...)
 	mux.Handle(path, peerauth.Identify(access.trustDomain)(limitsHandler))
 	return mux

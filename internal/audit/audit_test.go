@@ -21,6 +21,7 @@ import (
 	"github.com/truvity/url-shortener/internal/audit"
 	"github.com/truvity/url-shortener/internal/audit/audittest"
 	"github.com/truvity/url-shortener/internal/config"
+	"github.com/truvity/url-shortener/internal/workloadtoken"
 )
 
 const key = "abcd1234"
@@ -209,6 +210,43 @@ func TestTheCallerIsWhatTheTransportNamed(t *testing.T) {
 			assert.Equal(t, tc.want, audit.CallerOf(tc.state, tc.prober))
 		})
 	}
+}
+
+// Without TLS the caller is the one the workload token's guard verified, by the rules a certificate's name has. The prober is its
+// issuer AND its subject: the same account name of another cluster is another caller, and is metered.
+func TestWithoutTLSTheCallerIsWhatTheTokenNamed(t *testing.T) {
+	const issuer = "https://issuer.example.com"
+	prober := audit.Prober{
+		Peer:   &transport.Peer{Namespace: "ns", ServiceAccount: "example-prober"},
+		Caller: &config.WorkloadTokenCaller{Issuer: issuer, Subject: "system:serviceaccount:ns:example-prober"},
+	}
+	verified := func(iss, sub string) context.Context {
+		return workloadtoken.WithCaller(context.Background(), workloadtoken.Caller{Issuer: iss, Subject: sub})
+	}
+	for name, tc := range map[string]struct {
+		ctx    context.Context
+		prober audit.Prober
+		want   string
+	}{
+		"nobody verified":                 {context.Background(), prober, audit.CallerUnknown},
+		"the prober's account":            {verified(issuer, "system:serviceaccount:ns:example-prober"), prober, audit.CallerProber},
+		"the prober's name, other issuer": {verified("https://other.example.com", "system:serviceaccount:ns:example-prober"), prober, "example-prober"},
+		"the prober's name elsewhere":     {verified(issuer, "system:serviceaccount:other:example-prober"), prober, "example-prober"},
+		"another account":                 {verified(issuer, "system:serviceaccount:ns:example-web"), prober, "example-web"},
+		"no prober configured":            {verified(issuer, "system:serviceaccount:ns:example-prober"), audit.Prober{}, "example-prober"},
+		"only the certificate's name":     {verified(issuer, "system:serviceaccount:ns:example-prober"), audit.Prober{Peer: prober.Peer}, "example-prober"},
+		"an account named prober":         {verified(issuer, "system:serviceaccount:ns:prober"), prober, audit.CallerUnknown},
+		"not an account":                  {verified(issuer, "alice"), prober, audit.CallerUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.prober.Of(tc.ctx, nil))
+		})
+	}
+
+	// Over TLS nothing changed: the certificate names the caller, a token does not.
+	state := peer("spiffe://example.internal/ns/ns/sa/example-web")
+	assert.Equal(t, "example-web", prober.Of(verified(issuer, "system:serviceaccount:ns:example-prober"), state))
+	assert.Equal(t, audit.CallerUnknown, prober.Of(verified(issuer, "system:serviceaccount:ns:example-prober"), &tls.ConnectionState{}))
 }
 
 // The committed documents are what the table makes: `just check-catalogue` holds the same rule in CI's drift job.
