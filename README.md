@@ -352,7 +352,11 @@ to; see [docs/guides/source-maps.md](https://github.com/truvity/policy/blob/mast
 | [`url-shortener`](charts/url-shortener) | the six components, their configuration, probes, rollout and route, the migration Job, and an optional always-on prober | whoever installs the example |
 | [`url-shortener-infra`](charts/url-shortener-infra) | what one install owns: its database and roles, its stream, and — at `tier: primary` — its store and the identity that reaches it | the same caller, once per install, with the same release name |
 
-A third, [`service-lib`](https://github.com/truvity/policy/blob/master/charts/service-lib), is a **library chart** and is
+A third, [`url-shortener-notes`](charts/url-shortener-notes), is one ConfigMap
+with a note. It needs nothing and nothing needs it: it shows a further chart
+released at the product's version and installed beside it.
+
+Another, [`service-lib`](https://github.com/truvity/policy/blob/master/charts/service-lib), is a **library chart** and is
 installed by nobody: it renders what every component of the first chart shares
 (a Deployment, a ServiceAccount of its own, a Service, the probes, the mounts,
 the telemetry and secret variables) from a `platform` block and a `config`

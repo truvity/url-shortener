@@ -45,7 +45,10 @@ jobs:
       # same release, so the chart that migrates a database cannot be the
       # chart that creates it. The library chart `service-lib` is truvity/policy's
       # and is released there.
-      charts: '["url-shortener", "url-shortener-infra"]'
+      # url-shortener-notes is a third, small chart (one ConfigMap) that a
+      # platform may install beside the pair, at the same version. It declares
+      # no images.
+      charts: '["url-shortener", "url-shortener-infra", "url-shortener-notes"]'
       chart-root: charts
       # The page's source maps, pushed right after GoReleaser in the same job
       # to ghcr.io/<owner>/sourcemaps/url-shortener:<release version>. OFF

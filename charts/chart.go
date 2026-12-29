@@ -10,10 +10,11 @@ package charts
 
 import "embed"
 
-// Files is both charts of the product, exactly as they are published, and the
-// example chart that follows the library convention.
+// Files is both charts of the product and the notes chart beside them, exactly
+// as they are published, and the example chart that follows the library
+// convention.
 //
-// Both, because the split between them is itself part of the contract: the
+// Both of the pair, because the split between them is itself part of the contract: the
 // application chart must not create what its migration migrates, and a test
 // that only ever rendered a subset could not see that hold.
 //
@@ -23,5 +24,5 @@ import "embed"
 // is the smallest chart that follows the library convention, which the library's
 // own tests render.
 //
-//go:embed all:url-shortener all:url-shortener-infra all:testdata/service-example
+//go:embed all:url-shortener all:url-shortener-infra all:url-shortener-notes all:testdata/service-example
 var Files embed.FS
