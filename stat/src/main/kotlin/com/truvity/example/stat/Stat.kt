@@ -17,12 +17,14 @@ import io.nats.client.Nats
 import io.nats.client.Options
 import io.nats.client.api.AckPolicy
 import io.nats.client.api.ConsumerConfiguration
+import java.net.Proxy
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.Executors
 import okhttp3.Call
 import okhttp3.Dispatcher
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -108,11 +110,22 @@ typealias Nats_ = com.truvity.example.stat.Nats
 //
 // [tokenFile] is the workload token sent, as `Workload-Token`, on the calls
 // to an https address (see [WorkloadTokenInterceptor]); null sends none.
-internal fun urlsHttpClientBuilder(tls: Tls?, tokenFile: String? = null): OkHttpClient.Builder {
+//
+// [plainAddress] is the http address it is sent to as well: the peer listener
+// of a release without certificates. The client is then for that listener and
+// nothing else. It follows no redirect, because OkHttp repeats every header but
+// `Authorization` at the address a redirect names, and it uses no proxy.
+internal fun urlsHttpClientBuilder(
+    tls: Tls?,
+    tokenFile: String? = null,
+    plainAddress: String? = null,
+): OkHttpClient.Builder {
+    val plain = plainAddress?.toHttpUrl()
     val builder =
         OkHttpClient.Builder()
             .callTimeout(Duration.ofSeconds(10))
-            .apply { tokenFile?.let { addInterceptor(WorkloadTokenInterceptor(Path.of(it))) } }
+            .apply { tokenFile?.let { addInterceptor(WorkloadTokenInterceptor(Path.of(it), plain)) } }
+            .apply { plain?.let { followRedirects(false).proxy(Proxy.NO_PROXY) } }
             // The call is made on ANOTHER thread, and the current span
             // lives in a thread-local: without this the client span is
             // created with no parent and every click starts a trace of its
@@ -172,8 +185,11 @@ fun urlsClient(
     tls: Tls?,
     openTelemetry: OpenTelemetry,
     tokenFile: String? = null,
-): UrlsServiceClient =
-    urlsServiceClient(address, instrument(urlsHttpClientBuilder(tls, tokenFile).build(), openTelemetry))
+    tokenOverPlainHttp: Boolean = false,
+): UrlsServiceClient {
+    val http = urlsHttpClientBuilder(tls, tokenFile, address.takeIf { tokenOverPlainHttp })
+    return urlsServiceClient(address, instrument(http.build(), openTelemetry))
+}
 
 /** The Connect client over an already-built (and already-instrumented) [http] client. */
 internal fun urlsServiceClient(address: String, http: OkHttpClient): UrlsServiceClient {

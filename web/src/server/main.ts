@@ -119,7 +119,7 @@ async function main(): Promise<void> {
     cfg.urls.address,
     cfg.tls,
     (reason) => logLine("error", "the URL service's certificate was refused", { reason }),
-    cfg.workloadToken?.tokenFile,
+    cfg.workloadToken,
   );
 
   // The admin endpoints exist only when the configuration switches them on:
@@ -133,7 +133,7 @@ async function main(): Promise<void> {
             cfg.urls.address,
             cfg.tls,
             (reason) => logLine("error", "the URL service's certificate was refused", { reason }),
-            cfg.workloadToken?.tokenFile,
+            cfg.workloadToken,
           ),
           log: logLine,
         }

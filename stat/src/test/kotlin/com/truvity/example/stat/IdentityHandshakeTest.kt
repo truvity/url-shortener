@@ -197,6 +197,39 @@ class IdentityHandshakeTest {
     }
 
     @Test
+    fun `without certificates the workload token goes to the one address that was named`() {
+        val seen = CopyOnWriteArrayList<String>()
+        fun listen(name: String, redirect: String? = null) =
+            com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+                createContext("/") { exchange ->
+                    seen += "$name ${exchange.requestHeaders.getFirst(WORKLOAD_TOKEN_HEADER)}"
+                    redirect?.let { exchange.responseHeaders.add("Location", it) }
+                    exchange.sendResponseHeaders(if (redirect == null) 200 else 307, -1)
+                    exchange.close()
+                }
+                start()
+            }
+        val elsewhere = listen("elsewhere")
+        val away = "http://127.0.0.1:${elsewhere.address.port}/"
+        val urls = listen("urls", redirect = away)
+        try {
+            val tokenFile = Files.createTempDirectory("stat-identity").resolve("token").also { Files.writeString(it, "tok\n") }
+            val address = "http://127.0.0.1:${urls.address.port}"
+            val client =
+                urlsHttpClientBuilder(null, tokenFile.toString(), address).protocols(listOf(okhttp3.Protocol.HTTP_1_1)).build()
+            fun call(url: String) = client.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { it.code }
+
+            // The redirect is answered, not followed: the token stays with the listener it is for.
+            assertEquals(307, call("$address/x"))
+            assertEquals(200, call(away))
+            assertEquals(listOf("urls tok", "elsewhere null"), seen.toList())
+        } finally {
+            urls.stop(0)
+            elsewhere.stop(0)
+        }
+    }
+
+    @Test
     fun `a peer with another workload identity is refused at the handshake`() {
         val dir = Files.createTempDirectory("stat-identity")
         val me = Pair(dir, "me", "stat")

@@ -37,10 +37,12 @@ export interface Tls {
 
 /**
  * The workload token sent, as `Workload-Token`, on calls to an https address
- * of the URL service. Absent sends none; see urls.ts.
+ * of the URL service, and, with `plainHTTP`, to its configured http address
+ * too. Absent sends none; see urls.ts.
  */
 export interface WorkloadToken {
   tokenFile?: string;
+  plainHTTP?: boolean;
 }
 
 /**

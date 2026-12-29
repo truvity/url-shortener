@@ -1,4 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http2";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,7 +12,7 @@ import {
 } from "@opentelemetry/sdk-trace-node";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { tracing, WORKLOAD_TOKEN_HEADER, workloadToken } from "./urls.ts";
+import { limitsClient, tracing, urlsClient, WORKLOAD_TOKEN_HEADER, workloadToken } from "./urls.ts";
 
 const exporter = new InMemorySpanExporter();
 const provider = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
@@ -67,7 +69,7 @@ describe("the workload token", () => {
 
   // What the interceptor hands the next link of the chain, as the header
   // that link would put on the wire; null while `next` was never reached.
-  async function send(url: string, tokenFile: string): Promise<string | null | undefined> {
+  async function send(url: string, tokenFile: string, plain?: string): Promise<string | null | undefined> {
     const header = new Headers();
     let seen: string | null | undefined;
     const next = (req: { header: Headers }) => {
@@ -75,7 +77,7 @@ describe("the workload token", () => {
       return Promise.resolve({});
     };
     // biome-ignore lint/suspicious/noExplicitAny: a fake request/next pair for the interceptor, not the real Connect shape.
-    await workloadToken(tokenFile)(next as any)({ url, header } as any);
+    await workloadToken(tokenFile, plain)(next as any)({ url, header } as any);
     return seen;
   }
 
@@ -88,6 +90,46 @@ describe("the workload token", () => {
     // A file that does not exist: reading it would fail the call.
     const absent = join(dir, "absent");
     expect(await send("http://urls:8080/urlshortener.v1.UrlsService/Get", absent)).toBeNull();
+  });
+
+  it("goes over http to the one address that was named, and to no other", async () => {
+    writeFileSync(file, "tok-1");
+    const plain = "http://urls-peer:8444";
+    expect(await send("http://urls-peer:8444/urlshortener.v1.UrlsService/Get", file, plain)).toBe("tok-1");
+    // Another port, another host, a name that only starts the same: none of
+    // them is that listener, and the file is not even read for them.
+    const absent = join(dir, "absent");
+    for (const url of [
+      "http://urls-peer:8080/x",
+      "http://urls:8444/x",
+      "http://urls-peer.example.com:8444/x",
+      "http://urls-peer:8444@example.com/x",
+    ]) {
+      expect(await send(url, absent, plain)).toBeNull();
+    }
+  });
+
+  it("reaches the listener from a client told `plainHTTP`, and only from one", async () => {
+    writeFileSync(file, "tok-1");
+    const seen: (string | string[] | undefined)[] = [];
+    const server = createServer();
+    server.on("stream", (stream, headers) => {
+      seen.push(headers[WORKLOAD_TOKEN_HEADER.toLowerCase()]);
+      stream.respond({ ":status": 401 });
+      stream.end();
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      for (const plainHTTP of [true, false]) {
+        const token = { tokenFile: file, plainHTTP };
+        await expect(urlsClient(address, undefined, undefined, token).get({})).rejects.toThrow();
+        await expect(limitsClient(address, undefined, undefined, token).getUsage({})).rejects.toThrow();
+      }
+      expect(seen).toEqual(["tok-1", "tok-1", undefined, undefined]);
+    } finally {
+      server.close();
+    }
   });
 
   it("is read afresh for every call", async () => {
