@@ -198,6 +198,7 @@ func TestThePeerListenerIsRefusedWithoutWhatGuardsIt(t *testing.T) {
 		"an own issuer nobody lists": {on("--set", "workloadToken.ownIssuer=https://oidc.other.example.com"), "is not one of workloadToken.issuers"},
 		"a shared web account":       {on("--set", "serviceAccount.components.web.name=example-prober"), "web and the prober would both run"},
 		"the ordinary port":          {on("--set", "workloadToken.peerListener.port=8080"), "is taken"},
+		"no port":                    {on("--set", "workloadToken.peerListener.port=null"), "from 1024 to 65535"},
 		"the authenticated port":     {on("--set", "workloadToken.peerListener.port=8443"), "is taken"},
 		"an unknown mode":            {on("--set", "workloadToken.peerListener.mode=on"), "peerListener"},
 		"a broker certificate": {on("--set", "events.tls.enabled=true", "--set", "events.tls.caConfigMap=ca"),

@@ -256,3 +256,35 @@ func TestThePlainTransportUsesNoProxy(t *testing.T) {
 		t.Error("the request went to the proxy of the environment")
 	}
 }
+
+// An https address other than the named one gets no token either: without a
+// certificate at the first origin, whoever answers there may name the next.
+func TestThePlainTransportSendsNoTokenToAnotherHTTPSOrigin(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(file, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saw := map[string]string{}
+	base := roundTripper(func(r *http.Request) (*http.Response, error) {
+		saw[r.URL.Scheme+"://"+r.URL.Host] = r.Header.Get(workloadtoken.Header)
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: r}, nil
+	})
+	rt, err := workloadtoken.PlainTransport(base, file, "http://urls-peer:8444")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range []string{"http://urls-peer:8444", "https://urls-peer:8444", "https://elsewhere"} {
+		resp, err := (&http.Client{Transport: rt}).Get(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+	}
+	if saw["http://urls-peer:8444"] != "secret" || saw["https://urls-peer:8444"] != "" || saw["https://elsewhere"] != "" {
+		t.Errorf("the token went to %v", saw)
+	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
