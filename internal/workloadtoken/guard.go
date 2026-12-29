@@ -38,8 +38,9 @@ const logLimit = 200
 
 // Guard is the decision the peer listener makes for a request that did not
 // come over the public listener. Its zero value is not usable; a nil *Guard
-// means mode `off`, and every method of a nil Guard admits as if it were not
-// there.
+// means mode `off`, and a nil Guard admits as if it were not there, except on
+// the listener without certificates (TokenMiddleware and TokenFiber), which it
+// closes.
 type Guard struct {
 	mode      string
 	verifier  Verifier
@@ -87,8 +88,9 @@ func NewGuardWith(provider metric.MeterProvider, cfg config.WorkloadToken, v Ver
 }
 
 // Setup builds the guard of a binary at start-up, and refuses to start when the
-// configuration cannot be honoured: no transport to guard, a verifier that
-// cannot be built, or (in `token`) issuer keys that cannot be had.
+// configuration cannot be honoured: no peer listener to guard (the transport is
+// off and no `peerAddress` is named), a verifier that cannot be built, or (in
+// `token`) issuer keys that cannot be had.
 //
 // In `dual` an unreachable issuer is a warning: the certificate path keeps
 // serving, and a token is refused with jwks.ErrKeys until the issuer is back.
@@ -99,8 +101,8 @@ func Setup(ctx context.Context, log *slog.Logger, cfg config.WorkloadToken, id *
 	if !cfg.Enabled() {
 		return nil, nil
 	}
-	if id.Mode() == transport.Off {
-		return nil, errors.New("workloadToken.mode is not off but the transport is: there is no peer listener to guard")
+	if id.Mode() == transport.Off && cfg.PeerAddress == "" {
+		return nil, errors.New("workloadToken.mode is not off but the transport is, and no peerAddress is named: there is no peer listener to guard")
 	}
 	v, err := NewVerifier(ctx, cfg)
 	if err != nil {
@@ -348,6 +350,73 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 	})
 }
 
+// The listener without certificates.
+//
+// Middleware and Fiber above pass a request that did not come over TLS: while
+// there is a certificate, cleartext is the PUBLIC listener. TokenMiddleware and
+// TokenFiber are for a listener on which every caller is a peer and none has a
+// certificate, so they are the opposite in both respects: TLS or not, dual or
+// token, a request needs a valid workload token of an allowed caller, and a nil
+// guard refuses everything instead of passing it. Wiring one of them where no
+// guard was configured therefore closes the listener, and never opens it.
+//
+// They also take the token off the request once it has decided: nothing behind
+// the guard needs it, and what is not there cannot be forwarded or logged.
+
+// checkToken decides a request by its token alone.
+func (g *Guard) checkToken(r *http.Request) (*Caller, error) {
+	if g == nil {
+		return nil, jwks.ErrNoToken
+	}
+	_, caller, err := g.check(r, false)
+	return caller, err
+}
+
+// TokenMiddleware guards a net/http handler on a listener without certificates.
+func (g *Guard) TokenMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		caller, err := g.checkToken(r)
+		if err != nil || caller == nil {
+			http.Error(w, http.StatusText(status(err)), status(err))
+			return
+		}
+		r = r.Clone(WithCaller(r.Context(), *caller))
+		r.Header.Del(Header)
+		next.ServeHTTP(w, r)
+	})
+}
+
+// TokenFiber is TokenMiddleware for a Fiber application.
+func (g *Guard) TokenFiber() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		r, err := fiberRequest(c)
+		if err != nil {
+			return c.SendStatus(http.StatusInternalServerError)
+		}
+		caller, err := g.checkToken(r)
+		if err != nil || caller == nil {
+			return c.SendStatus(status(err))
+		}
+		c.RequestCtx().Request.Header.Del(Header)
+		c.SetContext(WithCaller(c.Context(), *caller))
+		return c.Next()
+	}
+}
+
+// fiberRequest is as much of a Fiber request as a check reads: EVERY value of
+// the token's header goes across, as net/http would show them, so a header sent
+// twice is refused as malformed and not read from its first value.
+func fiberRequest(c fiber.Ctx) (*http.Request, error) {
+	r, err := http.NewRequestWithContext(c.Context(), c.Method(), "/", nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range c.RequestCtx().Request.Header.PeekAll(Header) {
+		r.Header.Add(Header, string(v))
+	}
+	return r, nil
+}
+
 // Fiber guards a Fiber application the same way Middleware guards a handler.
 // A nil guard returns a handler that passes everything.
 func (g *Guard) Fiber() fiber.Handler {
@@ -361,18 +430,12 @@ func (g *Guard) Fiber() fiber.Handler {
 		}
 		st := fc.TLSConnectionState()
 		verified := st != nil && len(st.VerifiedChains) > 0
-		r, err := http.NewRequestWithContext(c.Context(), c.Method(), "/", nil)
+		r, err := fiberRequest(c)
 		if err != nil {
 			return c.SendStatus(http.StatusInternalServerError)
 		}
 		// Who the certificate names, for the log of a shadow check.
 		r.TLS = st
-		// EVERY value of the header goes across, as net/http would show them:
-		// a header sent twice is refused as malformed, not read from its
-		// first value.
-		for _, v := range fc.Request.Header.PeekAll(Header) {
-			r.Header.Add(Header, string(v))
-		}
 		_, caller, err := g.check(r, verified)
 		if err != nil {
 			return c.SendStatus(status(err))
