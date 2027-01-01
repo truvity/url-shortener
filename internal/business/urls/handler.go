@@ -10,12 +10,15 @@ package urls
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"gorm.io/gorm"
 
@@ -124,9 +127,10 @@ func (h *Handler) create(
 	}
 
 	// The operation's id: the client's, when it sent one and it is well formed,
-	// otherwise made here, ONCE, at the start. It is what admission counts this
-	// attempt under, and it picks the period. A client that sends the same id
-	// on a retry is counted once; one that sends none is counted again.
+	// otherwise made here, ONCE, at the start. Admission counts this attempt
+	// under it, combined with the key and long_url ([countedID]), and it picks
+	// the period. A client that sends the same three on a retry is counted once;
+	// one that sends no id is counted again.
 	operationID, fromClient, err := h.operationID(req.Msg)
 	if err != nil {
 		return nil, err
@@ -176,7 +180,8 @@ func (h *Handler) create(
 	// (a malformed request, a URL that is already shortened, a key that is
 	// taken), because none of those creates a link, and BEFORE the first write.
 	// A refusal counts nothing and writes nothing.
-	if err := h.admitCreate(ctx, operationID, fromClient); err != nil {
+	counted := countedID(operationID, req.Msg.GetKey(), req.Msg.GetLongUrl())
+	if err := h.admitCreate(ctx, counted, fromClient); err != nil {
 		return nil, err
 	}
 
@@ -237,6 +242,37 @@ func (h *Handler) operationID(msg *v1.CreateRequest) (id string, fromClient bool
 		return "", false, connect.NewError(connect.CodeInternal, err)
 	}
 	return id, false, nil
+}
+
+// countedID is the id the counter is given for a Create: the operation's id
+// combined with what the Create asks for, so that one operation id counts for
+// one link. A retry with the same id, key and long_url gets the same result; one
+// that asks for something else is another operation.
+//
+// The form is fixed, because whoever else computes it has to get the same bytes.
+// SHA-256 is taken of id (its 36-character text), key (as the caller sent it,
+// empty when none was) and longURL, each behind its length in bytes as 8 bytes
+// big-endian. The result is a UUIDv7 that keeps the first 6 bytes of id, which
+// are the time that picks the period, and takes the next 10 from the digest.
+//
+// id has passed [admission.ValidOperationID] or was made here. Text that is no
+// UUID, such as the empty id of a release with admission off, is returned as it
+// is.
+func countedID(id, key, longURL string) string {
+	counted, err := uuid.Parse(id)
+	if err != nil {
+		return id
+	}
+	var input []byte
+	for _, part := range []string{id, key, longURL} {
+		input = binary.BigEndian.AppendUint64(input, uint64(len(part)))
+		input = append(input, part...)
+	}
+	digest := sha256.Sum256(input)
+	copy(counted[6:], digest[:])
+	counted[6] = counted[6]&0x0f | 0x70
+	counted[8] = counted[8]&0x3f | 0x80
+	return counted.String()
 }
 
 // admitCreate asks for admission to create one link and says what a refusal

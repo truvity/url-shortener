@@ -241,7 +241,9 @@ and the platform's logs say who signed in.
 
 **Retries.** A link created from the page carries no operation id, so a
 browser retry of a create that did succeed may count twice. An API client that
-sends its own `operation_id` is counted once per id.
+sends its own `operation_id` is counted once for a retry: the same id with the
+same key and `long_url`. The same id with another key or `long_url` is counted
+again.
 
 ### The chart is held to the same schema
 
