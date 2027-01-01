@@ -5,12 +5,12 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/common v0.27.1
-	atoom.id/socket v0.27.1
-	atoom.id/store v0.27.1
-	atoom.id/store/postgres v0.27.1
-	atoom.id/transport v0.27.1
-	atoom.id/transport/nats v0.27.1
+	atoom.id/common v0.44.0
+	atoom.id/socket v0.44.0
+	atoom.id/store v0.44.0
+	atoom.id/store/postgres v0.44.0
+	atoom.id/transport v0.44.0
+	atoom.id/transport/nats v0.44.0
 	connectrpc.com/connect v1.21.1
 	connectrpc.com/otelconnect v0.10.0
 	github.com/danielgtaylor/huma/v2 v2.41.0
@@ -21,10 +21,10 @@ require (
 	github.com/nats-io/nats.go v1.56.0
 	github.com/neilotoole/slogt/v2 v2.0.0
 	github.com/stretchr/testify v1.12.1
-	github.com/truvity/audit/emitter v0.30.0
+	github.com/truvity/audit/emitter v0.31.0
 	github.com/truvity/cnpg/v2 v2.46.0
 	github.com/truvity/policy v1.59.0
-	github.com/truvity/quota v0.5.1
+	github.com/truvity/quota v0.6.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
@@ -38,9 +38,9 @@ require (
 )
 
 require (
-	atoom.id/driver v0.27.1 // indirect
-	atoom.id/key v0.27.1 // indirect
-	atoom.id/source v0.27.1 // indirect
+	atoom.id/driver v0.44.0 // indirect
+	atoom.id/key v0.44.0 // indirect
+	atoom.id/source v0.44.0 // indirect
 	github.com/antithesishq/antithesis-sdk-go v0.9.0-default-no-op // indirect
 	github.com/aws/aws-sdk-go-v2 v1.48.0 // indirect
 	github.com/aws/aws-sdk-go-v2/config v1.33.20 // indirect
@@ -58,7 +58,6 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sts v1.52.0 // indirect
 	github.com/aws/smithy-go v1.28.9 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
-	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cenkalti/backoff/v7 v7.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
@@ -87,12 +86,13 @@ require (
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/opencontainers/image-spec v1.1.1 // indirect
+	github.com/pandatix/go-abnf v0.5.5 // indirect
 	github.com/philhofer/fwd v1.2.1 // indirect
-	github.com/prometheus/client_golang v1.24.1 // indirect
-	github.com/prometheus/client_model v0.6.2 // indirect
-	github.com/prometheus/common v0.70.1 // indirect
+	github.com/prometheus/client_golang v1.25.0 // indirect
+	github.com/prometheus/client_model v0.6.3 // indirect
+	github.com/prometheus/common v0.74.0 // indirect
 	github.com/prometheus/otlptranslator v1.0.0 // indirect
-	github.com/prometheus/procfs v0.21.1 // indirect
+	github.com/prometheus/procfs v0.23.0 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
 	github.com/tinylib/msgp v1.6.5 // indirect
 	github.com/truvity/ocictl v0.12.0 // indirect
@@ -110,7 +110,7 @@ require (
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.48.0 // indirect
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.48.0 // indirect
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.48.0 // indirect
-	go.opentelemetry.io/otel/exporters/prometheus v0.68.0 // indirect
+	go.opentelemetry.io/otel/exporters/prometheus v0.70.0 // indirect
 	go.opentelemetry.io/otel/exporters/stdout/stdoutlog v0.22.0 // indirect
 	go.opentelemetry.io/otel/exporters/stdout/stdoutmetric v1.46.0 // indirect
 	go.opentelemetry.io/otel/exporters/stdout/stdouttrace v1.46.0 // indirect

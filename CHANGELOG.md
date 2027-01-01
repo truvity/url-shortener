@@ -4,6 +4,23 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## Unreleased
+
+### Security
+
+- **atoom v0.44.0 (was v0.27.1). This is a security fix: please update.** The
+  audit emitter moves to v0.31.0 and quota to v0.6.0 in the same step.
+
+### Changed
+
+- **Nothing to do at upgrade.** No setting is new or has a new default, the
+  database tables of the quota counters are the same, so old and new pods can
+  serve side by side and a rollback works, and the messages sent to the broker
+  are the same.
+- With workload tokens, when an issuer's key set is long overdue for a refresh
+  (older than twice its refresh interval), a request now waits up to 2 seconds
+  for the new one. A token file over 64 KiB is refused.
+
 ## v1.71.2
 
 ### Fixed
