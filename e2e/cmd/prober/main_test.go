@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	v1 "github.com/truvity/url-shortener/internal/gen/urlshortener/v1"
 	"github.com/truvity/url-shortener/internal/gen/urlshortener/v1/urlshortenerv1connect"
@@ -116,5 +120,52 @@ func TestTheProbersLinksExpire(t *testing.T) {
 	}
 	if LinkLifetime > 10*time.Minute {
 		t.Errorf("LinkLifetime %v: a prober link must expire within one hourly sample, and soon", LinkLifetime)
+	}
+}
+
+// A rollout stops the old prober in the middle of a pass: that is not a failure of the service. A failure while the prober
+// runs still is one.
+func TestAJourneyCutShortByTheProbersOwnStopIsNotCounted(t *testing.T) {
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		want int
+	}{
+		"stopped": {stopped, 0},
+		"running": {context.Background(), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reader := sdkmetric.NewManualReader()
+			meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
+			p := &prober{log: slog.New(slog.DiscardHandler)}
+			var err error
+			if p.journeys, err = meter.Int64Counter("probe.journey"); err != nil {
+				t.Fatal(err)
+			}
+			if p.duration, err = meter.Float64Histogram("probe.journey.duration"); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, ok := record(tc.ctx, p, "stat", func() (int, error) { return 0, errors.New("cut") }); ok {
+				t.Error("a journey with an error succeeded")
+			}
+
+			var got metricdata.ResourceMetrics
+			if err := reader.Collect(context.Background(), &got); err != nil {
+				t.Fatal(err)
+			}
+			series := 0
+			for _, s := range got.ScopeMetrics {
+				for _, m := range s.Metrics {
+					if sum, ok := m.Data.(metricdata.Sum[int64]); ok {
+						series += len(sum.DataPoints)
+					}
+				}
+			}
+			if series != tc.want {
+				t.Errorf("%d series of probe.journey, want %d", series, tc.want)
+			}
+		})
 	}
 }
