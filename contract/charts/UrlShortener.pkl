@@ -728,8 +728,15 @@ class AuditSample {
 class Audit {
   enabled: Boolean = false
 
-  /// customer_id of every usage event. Required when enabled.
-  customer: String = ""
+  /// customer_id of every usage event: who pays for the use. 1 to 128 characters of A-Z a-z 0-9 . _ : + = @ ~ * -, no '/', not an e-mail address. Required when enabled.
+  customer: String(
+    isEmpty
+      || (
+        matches(Regex(#"^[A-Za-z0-9._:+=@~*-]{1,128}$"#))
+          && !contains(Regex(#"[^@\s]+@[^@\s]+"#))
+          && !contains(Regex(#"p1\.[0-9]{6}\.[A-Za-z0-9_-]{22}"#))
+      ),
+  ) = ""
 
   /// metadata.log_name of every record: the scope of the audit writer's AuditLog. Required when enabled.
   scope: String = ""

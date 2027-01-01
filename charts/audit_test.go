@@ -205,6 +205,27 @@ func TestAuditNeedsItsCustomer(t *testing.T) {
 	}
 }
 
+// The values schema holds the customer to the form the binaries hold it to (internal/audit tests every value): a wrong one
+// does not render.
+func TestTheAuditCustomerHasOneForm(t *testing.T) {
+	for _, good := range []string{"cust-1", "@team"} {
+		if out, err := render(t, auditOn("--set-string", "audit.customer="+good)...); err != nil {
+			t.Errorf("%q does not render: %v\n%s", good, err, out)
+		}
+	}
+	for name, bad := range map[string]string{
+		"a slash":        "a/b",
+		"129 characters": strings.Repeat("x", 129),
+		"an address":     "name@example.com",
+		"a pseudonym":    "x:p1.202612." + strings.Repeat("A", 22),
+	} {
+		out, err := render(t, auditOn("--set-string", "audit.customer="+bad)...)
+		if err == nil || !strings.Contains(out, "customer") {
+			t.Errorf("%s was not refused for the customer: %v\n%s", name, err, out)
+		}
+	}
+}
+
 // The scope has no default either: it must be the writer's AuditLog scope.
 func TestAuditNeedsItsScope(t *testing.T) {
 	out, err := render(t, auditOn("--set", "audit.scope=")...)

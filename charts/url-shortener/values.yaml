@@ -984,8 +984,10 @@ route:
 # `tls` must be on for both `urls` and `redirect`, or the render is refused.
 audit:
   enabled: false
-  # customer_id of every usage event: the customer of this installation.
-  # Required when enabled, and no default: an install names its own.
+  # customer_id of every usage event: who pays for the use. 1 to 128
+  # characters of A-Z a-z 0-9 . _ : + = @ ~ * -, no '/', not an e-mail
+  # address and holding no pseudonym. Required when enabled, and no default:
+  # an install names its own.
   customer: ""
   # metadata.log_name of every record: the scope of the audit writer's
   # AuditLog for this install. Required when enabled, and no default.

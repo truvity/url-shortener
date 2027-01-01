@@ -519,7 +519,7 @@ class RedirectAudit(_Closed):
     stream: NonEmptyString
     #: The subject a record is published to; the stream captures it.
     subject: NonEmptyString
-    #: The customer of this installation: customer_id of every usage event. Required when enabled.
+    #: customer_id of every usage event: who pays for the use. 1 to 128 characters of A-Z a-z 0-9 . _ : + = @ ~ * -, no '/', not an e-mail address. Required when enabled.
     customer: NonEmptyString | None = None
     #: The scope of the log: metadata.log_name of every record, and the second half of its actor. Required when enabled.
     scope: NonEmptyString | None = None
@@ -565,7 +565,7 @@ class UrlsAudit(_Closed):
     stream: NonEmptyString
     #: The subject a record is published to; the stream captures it.
     subject: NonEmptyString
-    #: The customer of this installation: customer_id of every usage event. Required when enabled.
+    #: customer_id of every usage event: who pays for the use. 1 to 128 characters of A-Z a-z 0-9 . _ : + = @ ~ * -, no '/', not an e-mail address. Required when enabled.
     customer: NonEmptyString | None = None
     #: The scope of the log: metadata.log_name of every record, and the second half of its actor. Required when enabled.
     scope: NonEmptyString | None = None

@@ -41,7 +41,8 @@ type Options struct {
 	Scope string
 	// Component is the emitting component, `urls` or `redirect`: actor.user.uid <component>@<scope>. Required.
 	Component string
-	// Customer is customer_id of every usage event: the customer of this installation. Required.
+	// Customer is customer_id of every usage event: the customer of this installation. Required, in the form
+	// checkCustomer holds.
 	Customer string
 	// Timeout bounds a best-effort emit; zero is DefaultTimeout.
 	Timeout time.Duration
@@ -68,6 +69,9 @@ func New(o Options) (*Auditor, error) {
 	}
 	if o.Customer == "" {
 		return nil, errors.New("audit: no customer: audit.customer is required when audit is enabled")
+	}
+	if err := checkCustomer(o.Customer); err != nil {
+		return nil, err
 	}
 	table, err := Table()
 	if err != nil {

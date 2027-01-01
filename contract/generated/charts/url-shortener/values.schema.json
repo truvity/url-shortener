@@ -1317,7 +1317,7 @@
         },
         "customer": {
           "type": "string",
-          "description": "customer_id of every usage event. Required when enabled.",
+          "description": "customer_id of every usage event: who pays for the use. 1 to 128 characters of A-Z a-z 0-9 . _ : + = @ ~ * -, no '/', not an e-mail address. Required when enabled.",
           "default": ""
         },
         "scope": {

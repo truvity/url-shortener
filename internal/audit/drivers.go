@@ -46,6 +46,10 @@ func Open(cfg config.Audit, component, version string, identity *transport.Ident
 	case cfg.Scope == "":
 		return nil, nil, errors.New("audit: scope is required when audit is enabled")
 	}
+	// New checks it too; here it is refused before the broker is dialled.
+	if err := checkCustomer(cfg.Customer); err != nil {
+		return nil, nil, err
+	}
 	opts, err := runtime.NATSOptions("url-shortener-"+component+"-audit", cfg.NATS.TokenFile)
 	if err != nil {
 		return nil, nil, err
