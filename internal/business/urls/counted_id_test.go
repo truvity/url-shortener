@@ -41,9 +41,8 @@ func TestTheCountedIDOfAnOperationAndItsContent(t *testing.T) {
 	}
 }
 
-// countingHandler is the handler over a real store and the real admission over
-// quota's Memory counter, and a way to read how many links were counted.
-func countingHandler(t *testing.T, srv *pgtest.Server, opts ...Option) (*Handler, func() int64) {
+// migratedDB is a new database with the service's tables.
+func migratedDB(t *testing.T, srv *pgtest.Server) *gorm.DB {
 	t.Helper()
 	ctx := context.Background()
 	db := srv.NewDatabase(t)
@@ -63,7 +62,15 @@ func countingHandler(t *testing.T, srv *pgtest.Server, opts ...Option) (*Handler
 	if err := migration.Run(ctx, quiet(), gdb, "url_shortener_owner", "url_shortener_app"); err != nil {
 		t.Fatal(err)
 	}
-	client, err := store.NewClient(ctx, quiet(), gdb, nil)
+	return gdb
+}
+
+// countingHandler is the handler over a real store and the real admission over
+// quota's Memory counter, and a way to read how many links were counted.
+func countingHandler(t *testing.T, srv *pgtest.Server, opts ...Option) (*Handler, func() int64) {
+	t.Helper()
+	ctx := context.Background()
+	client, err := store.NewClient(ctx, quiet(), migratedDB(t, srv), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,35 +151,40 @@ func TestOneOperationIDCountsForOneLink(t *testing.T) {
 		}
 	})
 
-	// Two inserts of one long_url can collide in the store, and that call
-	// fails; what is held here is that the attempts count once between them.
 	t.Run("the same id and content at once", func(t *testing.T) {
 		h, used := countingHandler(t, srv)
 		id := uuidV7At(time.Now(), 4)
 		var wg sync.WaitGroup
-		errs := make(chan error, 8)
+		keys := make(chan string, 8)
 		start := make(chan struct{})
-		for range cap(errs) {
+		for range cap(keys) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				<-start
-				errs <- send(h, id, "https://example.com/a")
+				res, err := h.Create(context.Background(), connect.NewRequest(
+					&v1.CreateRequest{LongUrl: "https://example.com/a", OperationId: id}))
+				if err != nil {
+					t.Errorf("one of the attempts: %v", err)
+					return
+				}
+				keys <- res.Msg.GetUrl().GetKey()
 			}()
 		}
 		close(start)
 		wg.Wait()
-		close(errs)
-		served := 0
-		for err := range errs {
-			if err == nil {
-				served++
-			} else {
-				t.Logf("one of the attempts: %v", err)
-			}
+		close(keys)
+		served := map[string]int{}
+		for key := range keys {
+			served[key]++
 		}
-		if served == 0 {
-			t.Error("no attempt was served")
+		if len(served) != 1 {
+			t.Errorf("served with %d keys, want 1: %v", len(served), served)
+		}
+		for key, n := range served {
+			if n != cap(keys) {
+				t.Errorf("%d attempts served with %s, want %d", n, key, cap(keys))
+			}
 		}
 		if got := used(); got != 1 {
 			t.Errorf("counted %d, want 1", got)
