@@ -2595,9 +2595,9 @@ __metadata:
   linkType: hard
 
 "tar@npm:^8.0.2":
-  version: 8.1.8
-  resolution: "tar@npm:8.1.8"
-  checksum: 10c0/e32426b6256d49d1247b6c0c9b641252d475281a4cbde9e9addba5049c18336747b7bbf2a30a17672f7247557584f8ba2599b14463aa9eaaab402930a1a038d5
+  version: 8.2.3
+  resolution: "tar@npm:8.2.3"
+  checksum: 10c0/a77d440c82e2bca987b5213d13d93cf631f8b907fc96acdc304d8ff0edb195ab37f042c891bd45f7fe9ce82c692c8ee04f2c7bdb9f370d47e70fbe827a3cc2aa
   languageName: node
   linkType: hard
 
@@ -2652,12 +2652,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ua-parser-js@npm:1.0.41":
-  version: 1.0.41
-  resolution: "ua-parser-js@npm:1.0.41"
+"ua-parser-js@npm:1.0.42":
+  version: 1.0.42
+  resolution: "ua-parser-js@npm:1.0.42"
   bin:
     ua-parser-js: script/cli.js
-  checksum: 10c0/45dc1f7f3ce8248e0e64640d2e29c65c0ea1fc9cb105594de84af80e2a57bba4f718b9376098ca7a5b0ffe240f8995b0fa3714afa9d36861c41370a378f1a274
+  checksum: 10c0/25d47ab02777dc0052fb48d0bae6a678dffc1aa2ea080f65f77598803cf45f25d6be9670a746b0d10282c0196687d316618fdb420a349acdd36caee0f30a3a5d
   languageName: node
   linkType: hard
 
