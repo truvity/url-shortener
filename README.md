@@ -173,6 +173,12 @@ The three modes, for the limit:
 The usage is **approximate**: a counter serves admission, not billing, and can
 be dropped and started again. It is never a bill.
 
+The limit counts attempts. A create that fails after it was admitted stays
+counted, and so does each of several creates of the same new address at the same
+moment. So, among the creates the counter was asked about (those made with
+`on`, the prober's aside), it may show more than there are links, never fewer,
+until it is started again.
+
 When a store behind the counter or the limits gives no answer, `urls` writes the
 cause on a warn line, `quota: a store gave no answer` (an error line, `quota: a
 store refused a call as malformed`, when it is a bug and not an outage), at most
