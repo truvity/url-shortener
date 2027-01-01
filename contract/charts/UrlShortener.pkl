@@ -739,7 +739,7 @@ class Audit {
   ) = ""
 
   /// metadata.log_name of every record: the scope of the audit writer's AuditLog. Required when enabled.
-  scope: String = ""
+  scope: String(isEmpty || matches(Regex(#"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"#))) = ""
 
   stream: V.NonEmptyString = "url-shortener-audit"
 

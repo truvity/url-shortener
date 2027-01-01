@@ -226,6 +226,19 @@ func TestTheAuditCustomerHasOneForm(t *testing.T) {
 	}
 }
 
+// The values schema holds the scope to the emitter's form, which the binaries refuse a wrong one by at start.
+func TestTheAuditScopeHasOneForm(t *testing.T) {
+	if out, err := render(t, auditOn("--set-string", "audit.scope=a.B_c-1")...); err != nil {
+		t.Errorf("a good scope does not render: %v\n%s", err, out)
+	}
+	for _, bad := range []string{"a/b", "-a", "a b", strings.Repeat("x", 65)} {
+		out, err := render(t, auditOn("--set-string", "audit.scope="+bad)...)
+		if err == nil || !strings.Contains(out, "scope") {
+			t.Errorf("%q was not refused for the scope: %v\n%s", bad, err, out)
+		}
+	}
+}
+
 // The scope has no default either: it must be the writer's AuditLog scope.
 func TestAuditNeedsItsScope(t *testing.T) {
 	out, err := render(t, auditOn("--set", "audit.scope=")...)

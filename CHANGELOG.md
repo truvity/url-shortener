@@ -15,9 +15,9 @@ subjects under them are the GitHub Release's own list.
   An ordinary id passes.
 - **Newer libraries:** `github.com/truvity/audit/emitter` 0.34.0 and atoom
   0.45.0. Nothing has to be configured, and the records keep their shape. One
-  thing is stricter: with audit on, an `audit.scope` that is not 1 to 64
-  letters, digits, `.`, `_` or `-`, starting with a letter or digit, now stops
-  `urls` and `redirect` at start.
+  thing is stricter: an `audit.scope` that is not 1 to 64 letters, digits, `.`,
+  `_` or `-`, starting with a letter or digit, does not render, and with audit
+  on it stops `urls` and `redirect` at start.
 
 ## v1.71.4
 
