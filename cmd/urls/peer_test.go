@@ -40,6 +40,8 @@ type release struct {
 	mux    http.Handler
 	// caller is who the last call that reached the mux was recorded as.
 	caller string
+	// exempt says whether the link quota leaves that call uncounted.
+	exempt bool
 }
 
 func newRelease(t *testing.T) *release {
@@ -62,6 +64,7 @@ func newRelease(t *testing.T) *release {
 	}
 	prober := caller("shop-prober")
 	cfg.Audit.ProberCaller = &prober
+	cfg.Quota.ProberCaller = &prober
 	if err := cfg.WorkloadToken.Validate(transport.Off); err != nil {
 		t.Fatal(err)
 	}
@@ -76,8 +79,9 @@ func newRelease(t *testing.T) *release {
 	}
 	inner := newMux(log, urls.New(log, nil, component, func() (string, string) { return "v0", "abc" }),
 		urls.NewLimits(log, admission.Off(), admission.ModeOff), accessOf(cfg))
-	r.mux = audit.Middleware(audit.ProberOf(cfg.Audit), http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	r.mux = callerMiddleware(cfg, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.caller = audit.CallerFrom(req.Context())
+		r.exempt = audit.FromProber(req.Context())
 		inner.ServeHTTP(w, req)
 	}))
 	return r
@@ -137,6 +141,9 @@ func TestAReleaseWithoutCertificatesServesItsOwnCallers(t *testing.T) {
 			}
 			if r.caller != recorded {
 				t.Errorf("%s: %s was recorded as %q, want %q", name, account, r.caller, recorded)
+			}
+			if r.exempt != (account == "shop-prober") {
+				t.Errorf("%s: %s left uncounted = %v", name, account, r.exempt)
 			}
 			// Quota is off, so an admitted caller hears failed_precondition.
 			want := connect.CodePermissionDenied

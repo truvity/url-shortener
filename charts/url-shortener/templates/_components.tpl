@@ -325,6 +325,13 @@ account, not the component. */ -}}
 {{- if and .mode (ne .mode "off") -}}
 {{- $q := dict "mode" .mode -}}
 {{- with .customer -}}{{- $_ := set $q "customer" . -}}{{- end -}}
+{{- /* The release's own prober is not counted, so a mode that counts tells `urls` which account that is, exactly as audit's block does, and refuses a release whose prober it could not tell apart. */ -}}
+{{- if and (eq .mode "on") $root.Values.prober.enabled -}}
+{{- if and (not (include "url-shortener.callsPeerListener" $root)) (eq (include "url-shortener.tlsMode" (dict "root" $root "component" "urls")) "off") -}}
+{{- fail "quota.mode on with prober.enabled needs the transport on for urls (tls.mode permissive or strict): the prober is not counted, and without an identity its calls cannot be told apart. Turn the prober off, or set quota.mode to admin or off" -}}
+{{- end -}}
+{{- range $key, $identity := include "url-shortener.proberIdentity" $root | fromJson -}}{{- $_ := set $q $key $identity -}}{{- end -}}
+{{- end -}}
 {{- $_ := set $cfg "quota" $q -}}
 {{- end -}}
 {{- end -}}

@@ -251,7 +251,9 @@ func run() error {
 	//
 	// Every call also carries its caller as one of the two named it, for its
 	// record: the prober's account is recorded and never metered.
-	mux := audit.Middleware(audit.ProberOf(cfg.Audit), newMux(log, handler, urls.NewLimits(log, admin, mode), accessOf(cfg)))
+	// The quota learns of the prober from its own block, so that it holds with
+	// audit off too: its creates are not counted.
+	mux := callerMiddleware(cfg, newMux(log, handler, urls.NewLimits(log, admin, mode), accessOf(cfg)))
 
 	// HTTP/2 WITHOUT TLS, alongside HTTP/1.1. A gRPC client in the cluster
 	// needs HTTP/2, and with `tls.mode: off` there is no TLS to negotiate it
@@ -327,6 +329,12 @@ func run() error {
 		})
 	}
 	return group.Wait()
+}
+
+// callerMiddleware puts into each request what audit and the link quota know of
+// its caller. It goes behind the workload token's guard, whose caller both read.
+func callerMiddleware(cfg config.Urls, next http.Handler) http.Handler {
+	return audit.Middleware(audit.ProberOf(cfg.Audit), audit.MarkProber(audit.QuotaProberOf(cfg.Quota), next))
 }
 
 // apiHandler guards the listeners of the transport: `listen.address`, and

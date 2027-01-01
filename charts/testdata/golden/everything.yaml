@@ -319,6 +319,9 @@ data:
     quota:
       customer: internal
       mode: "on"
+      prober:
+        namespace: default
+        serviceAccount: given-prober-account
     tls:
       caFile: /var/run/example-identity/ca.crt
       certFile: /var/run/example-identity/tls.crt
@@ -829,7 +832,7 @@ spec:
         # Restart on a configuration change. Without this a `helm upgrade`
         # that only edits the ConfigMap changes nothing at all: the pods keep
         # the file they started with, and the deploy reads as successful.
-        checksum/config: cb80fc6fb22df1663b4c3b5fbcc74a22111fb93d71cef05f7f40b1961debb5cc
+        checksum/config: 0a4255fda84075483e502d60b6cb98c71c09d75ef8a0cf79a015c75222000ff0
     spec:
       serviceAccountName: example-urls
       automountServiceAccountToken: false
