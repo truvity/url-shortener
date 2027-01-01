@@ -1167,6 +1167,25 @@ yes
 {{- end -}}
 
 {{/*
+The release's prober account as a component is told it, for audit and for the
+link quota: `prober` (the certificate's names) while the transport is on, and
+`proberCaller` (the token's) while there is a peer listener. Returns JSON,
+empty while the prober is off.
+*/}}
+{{- define "url-shortener.proberIdentity" -}}
+{{- $id := dict -}}
+{{- if .Values.prober.enabled -}}
+{{- if include "url-shortener.tlsOn" . -}}
+{{- $_ := set $id "prober" (dict "namespace" .Release.Namespace "serviceAccount" (include "url-shortener.proberServiceAccountName" .)) -}}
+{{- end -}}
+{{- if include "url-shortener.peerListener" . -}}
+{{- $_ := set $id "proberCaller" (include "url-shortener.ownCaller" (dict "root" . "account" (include "url-shortener.proberServiceAccountName" .)) | fromJson) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $id -}}
+{{- end -}}
+
+{{/*
 The `audit` block of `urls` and `redirect`, exactly as their schemas describe
 it. Returns JSON, `null` while audit is off.
 */}}
@@ -1175,14 +1194,7 @@ it. Returns JSON, `null` while audit is off.
 {{- $a := .Values.audit -}}
 {{- $nats := dict "url" ((($a.nats | default dict).url) | default .Values.events.url) "tokenFile" "/var/run/audit/token" -}}
 {{- $cfg := dict "enabled" true "nats" $nats "stream" $a.stream "subject" $a.subject "customer" $a.customer "scope" $a.scope -}}
-{{- if .Values.prober.enabled -}}
-{{- if include "url-shortener.tlsOn" . -}}
-{{- $_ := set $cfg "prober" (dict "namespace" .Release.Namespace "serviceAccount" (include "url-shortener.proberServiceAccountName" .)) -}}
-{{- end -}}
-{{- if include "url-shortener.peerListener" . -}}
-{{- $_ := set $cfg "proberCaller" (include "url-shortener.ownCaller" (dict "root" . "account" (include "url-shortener.proberServiceAccountName" .)) | fromJson) -}}
-{{- end -}}
-{{- end -}}
+{{- range $key, $identity := include "url-shortener.proberIdentity" . | fromJson -}}{{- $_ := set $cfg $key $identity -}}{{- end -}}
 {{- toJson $cfg -}}
 {{- else -}}
 null

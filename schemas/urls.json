@@ -195,6 +195,46 @@
           "pattern": "^[!-.0-~]{1,128}$",
           "default": "internal",
           "description": "The scope id of the counter: the installation's own customer. 1 to 128 printable ASCII characters, no space, no slash."
+        },
+        "prober": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "namespace",
+            "serviceAccount"
+          ],
+          "properties": {
+            "namespace": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The namespace the account lives in."
+            },
+            "serviceAccount": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The ServiceAccount the peer runs as."
+            }
+          },
+          "description": "The account the release's prober runs as. With mode `on`, a create whose verified certificate names it is not counted. Absent when the release runs no prober."
+        },
+        "proberCaller": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "issuer",
+            "subject"
+          ],
+          "properties": {
+            "issuer": {
+              "type": "string",
+              "minLength": 1
+            },
+            "subject": {
+              "type": "string",
+              "pattern": "^system:serviceaccount:[^:*?]+:[^:*?]+$"
+            }
+          },
+          "description": "The same account as its workload token names it, for a call that arrived without TLS on the listener of `workloadToken.peerAddress`. Absent when there is no such listener or the release runs no prober."
         }
       }
     },

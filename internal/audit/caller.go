@@ -46,6 +46,33 @@ type Prober struct {
 // ProberOf is the prober a component's audit block names.
 func ProberOf(cfg config.Audit) Prober { return Prober{Peer: cfg.Prober, Caller: cfg.ProberCaller} }
 
+// QuotaProberOf is the prober a component's quota block names. It is read apart from the audit block's, so that the link quota
+// knows the prober also while audit is off.
+func QuotaProberOf(cfg config.Quota) Prober {
+	return Prober{Peer: cfg.Prober, Caller: cfg.ProberCaller}
+}
+
+type fromProberKey struct{}
+
+// FromProber says whether [MarkProber] found the call being served to be the release's prober's.
+func FromProber(ctx context.Context) bool {
+	marked, _ := ctx.Value(fromProberKey{}).(bool)
+	return marked
+}
+
+// MarkProber marks each call whose verified identity is prober's, as [Prober.Of] decides it. A certificate counts only when the
+// TLS stack verified its chain. It goes behind the workload token's guard, whose caller it reads, and leaves the caller a record
+// names (see [Middleware]) as it is.
+func MarkProber(prober Prober, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		verified := r.TLS == nil || len(r.TLS.VerifiedChains) > 0
+		if verified && prober.Of(r.Context(), r.TLS) == CallerProber {
+			r = r.WithContext(context.WithValue(r.Context(), fromProberKey{}, true))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // Of names the caller of one call. Over TLS it is what the certificate names, as [CallerOf] reads it. Without TLS it is the
 // caller the workload token's guard verified and put into ctx, so the guard runs BEFORE this; a call that no guard admitted by a
 // token, which is every call of the public listener, is unknown.

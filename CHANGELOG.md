@@ -4,6 +4,20 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## Unreleased
+
+### Fixed
+
+- **The release's own prober is no longer counted in the link quota.** With
+  `quota.mode: on`, its creates no longer use up the customer's limit. Every
+  other create is counted as before. `urls` knows the prober by its verified
+  identity, and this works with audit off too.
+- **What to do at upgrade: usually nothing.** One case needs a change: with
+  `quota.mode: on`, the prober on, the transport off for `urls` and no peer
+  listener that the prober calls, the chart now refuses to render. Turn the
+  transport on, turn the prober off, or set `quota.mode` to `admin` or `off`.
+  The modes `off` and `admin` render as before.
+
 ## v1.71.3
 
 ### Security

@@ -226,9 +226,11 @@ the `web` Service made outside this chart: the chart cannot see those.
 6. Set `quota.mode` to `admin`, set the limit on the page, and then set the
    mode to `on`.
 
-**Before `on`:** an installation that runs the prober with quota `on` uses up
-the default within minutes, because the prober creates a new link on every pass
-and a new URL always counts. Set a high limit in `admin` mode first.
+**The prober is not counted.** With `on`, a create by the release's own prober
+asks the counter nothing. `urls` knows it by its verified identity alone: the
+certificate of its connection, or its workload token on the peer listener. So
+a release that runs the prober with `on` needs the transport on for `urls` or
+that listener, and the chart refuses to render one that has neither.
 
 **The change record.** `urls` logs every change at INFO with the old and the
 new values: `limit set` (meter, old and new ceiling, `valid_from`) and `limit

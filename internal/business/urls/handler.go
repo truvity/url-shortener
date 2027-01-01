@@ -240,7 +240,8 @@ func (h *Handler) operationID(msg *v1.CreateRequest) (id string, fromClient bool
 }
 
 // admitCreate asks for admission to create one link and says what a refusal
-// is to the caller.
+// is to the caller. A create of the release's own prober ([audit.FromProber])
+// asks the counter nothing and is admitted.
 //
 // Connect has no 402: the code for a ceiling that is reached is
 // resource_exhausted (a gRPC caller sees that code; Connect over HTTP says 429),
@@ -249,7 +250,7 @@ func (h *Handler) operationID(msg *v1.CreateRequest) (id string, fromClient bool
 // store being away is unavailable (503), never exhausted: a customer under its
 // ceiling is not told it is over it because a table did not answer.
 func (h *Handler) admitCreate(ctx context.Context, operationID string, fromClient bool) error {
-	if h.admit == nil {
+	if h.admit == nil || audit.FromProber(ctx) {
 		return nil
 	}
 	d, err := h.admit.Admit(ctx, operationID)

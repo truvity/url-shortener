@@ -172,6 +172,15 @@ type (
 		// Customer is the scope id of the counter: the installation's own
 		// customer. Empty means `internal`.
 		Customer string `json:"customer"`
+		// Prober is the account the release's prober runs as: with mode `on`, a
+		// create whose verified certificate names it is not counted. Nil when
+		// the release runs no prober.
+		Prober *transport.Peer `json:"prober"`
+		// ProberCaller is the same account as a workload token names it, for a
+		// call that arrived on the listener without certificates
+		// (WorkloadToken.PeerAddress). Nil when there is no such listener or
+		// the release runs no prober.
+		ProberCaller *WorkloadTokenCaller `json:"proberCaller"`
 	}
 
 	// Limits is who may call LimitsService, the service that reads and sets
