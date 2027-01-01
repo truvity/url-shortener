@@ -13,6 +13,11 @@ subjects under them are the GitHub Release's own list.
   first usage event. Refused: a `/`, more than 128 characters, a character
   outside `A-Z a-z 0-9 . _ : + = @ ~ * -`, an e-mail address and a pseudonym.
   An ordinary id passes.
+- **Newer libraries:** `github.com/truvity/audit/emitter` 0.34.0 and atoom
+  0.45.0. Nothing has to be configured, and the records keep their shape. One
+  thing is stricter: with audit on, an `audit.scope` that is not 1 to 64
+  letters, digits, `.`, `_` or `-`, starting with a letter or digit, now stops
+  `urls` and `redirect` at start.
 
 ## v1.71.4
 
