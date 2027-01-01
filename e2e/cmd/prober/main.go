@@ -397,10 +397,21 @@ func (p *prober) waitForOneClick(ctx context.Context, key string) (int64, error)
 // that hand back different things (a key, a Location, a click count) —
 // value is discarded on failure by returning T's zero value, which every
 // caller here ignores anyway.
+//
+// A journey that this process's own stop cut short is neither a success nor
+// a failure: it says nothing about the service, and every rollout stops a
+// prober in the middle of a pass. It is logged and not counted.
 func record[T any](ctx context.Context, p *prober, name string, fn func() (T, error)) (T, bool) {
 	start := time.Now()
 	value, err := fn()
 	elapsed := time.Since(start)
+
+	if err != nil && ctx.Err() != nil {
+		p.log.InfoContext(ctx, "probe journey cut short by the prober's own stop",
+			slog.String("journey", name), slog.Float64("duration_seconds", elapsed.Seconds()))
+		var zero T
+		return zero, false
+	}
 
 	result := "success"
 	if err != nil {

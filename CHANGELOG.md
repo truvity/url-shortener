@@ -4,6 +4,15 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## Unreleased
+
+### Fixed
+
+- **An update no longer shows up as one failed probe.** The prober that a
+  rollout stops in the middle of a pass counted its own stop as a failure of
+  the service, usually of the `stat` journey. It now logs it and counts
+  nothing.
+
 ## v1.72.0
 
 ### Changed
