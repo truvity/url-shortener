@@ -6,6 +6,18 @@ subjects under them are the GitHub Release's own list.
 
 ## Unreleased
 
+### Added
+
+- **`urls` says why the quota stores gave no answer.** A warn line, `quota: a
+  store gave no answer`, names the call, the meter, what the caller got and the
+  cause (an error line when the store refused the call as malformed, which is a
+  bug). It is written at most once a minute for each call and outcome. The
+  cause is for the log only; what a caller is told has not changed. For the
+  counters' database the cause on this line is a code, and what PostgreSQL said
+  is on the item driver's own `PostgreSQL failed` line.
+- **A counter of admission decisions,** `url_shortener.admission.decisions`, by
+  `call`, `outcome` and `store`.
+
 ### Fixed
 
 - **The release's own prober is no longer counted in the link quota.** With
