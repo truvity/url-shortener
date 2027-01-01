@@ -34,9 +34,12 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/truvity/quota"
 	quotav1alpha1 "github.com/truvity/quota/gen/quota/v1alpha1"
@@ -193,6 +196,11 @@ type Options struct {
 	Customer string
 	// QuotaOptions are the options of quota.New (clock, id bounds, limit cache).
 	QuotaOptions []quota.Option
+	// Log is where the cause of a store that gave no answer is written.
+	// Nil is slog.Default (OpenPostgres gives its own logger).
+	Log *slog.Logger
+	// MeterProvider records DecisionMetric. Nil is the global provider.
+	MeterProvider metric.MeterProvider
 }
 
 // Admission asks the in-process quota block.
@@ -218,12 +226,16 @@ func New(counter quota.Counter, limits quota.Limits, opts Options) (*Admission, 
 	if err != nil {
 		return nil, fmt.Errorf("the embedded plan: %w", err)
 	}
+	observed, err := newObserver(opts.Log, opts.MeterProvider)
+	if err != nil {
+		return nil, err
+	}
 	block, err := quotablock.New(quotablock.Options{
 		Counter:      counter,
 		Limits:       limits,
 		Plans:        []*quota.Plan{plan},
 		Rules:        Rules(),
-		QuotaOptions: opts.QuotaOptions,
+		QuotaOptions: append(slices.Clone(opts.QuotaOptions), quota.WithObserver(observed.observe)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("the quota block: %w", err)

@@ -173,6 +173,15 @@ The three modes, for the limit:
 The usage is **approximate**: a counter serves admission, not billing, and can
 be dropped and started again. It is never a bill.
 
+When a store behind the counter or the limits gives no answer, `urls` writes the
+cause on a warn line, `quota: a store gave no answer` (an error line, `quota: a
+store refused a call as malformed`, when it is a bug and not an outage), at most
+once a minute for each call and outcome. The counter
+`url_shortener.admission.decisions` has every decision, by `call`, `outcome` and
+`store` (`answered`, `unavailable`, `invalid`). For the counters' database the
+cause on that line is only a code; what PostgreSQL said is on the `PostgreSQL
+failed` line of the item driver.
+
 The limit has an RPC, `LimitsService`
 (`proto/urlshortener/v1/limits.proto`): `GetLimit`, `SetLimit`, `DeleteLimit`
 and `GetUsage`. It is **internal**: `urls` serves it on the listener it

@@ -78,6 +78,9 @@ func OpenPostgres(ctx context.Context, log *slog.Logger, counterPool *pgxpool.Po
 	if err != nil {
 		return nil, err
 	}
+	if opts.Log == nil {
+		opts.Log = log
+	}
 	a, err := New(counter, limits, opts)
 	if err != nil {
 		stopCounter()
