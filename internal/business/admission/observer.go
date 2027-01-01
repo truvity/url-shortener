@@ -91,13 +91,15 @@ func (o *observer) observe(ctx context.Context, e quota.Event) {
 	if e.Err == nil || !o.due(k) {
 		return
 	}
-	level, message := slog.LevelWarn, "quota: a store gave no answer"
-	if k.store == storeInvalid {
-		level, message = slog.LevelError, "quota: a store refused a call as malformed"
-	}
-	o.log.LogAttrs(ctx, level, message,
+	attrs := []slog.Attr{
 		slog.String("call", string(k.call)), slog.String("meter", e.Meter),
-		slog.String("outcome", k.outcome), slog.String("error", e.Err.Error()))
+		slog.String("outcome", k.outcome), slog.String("error", e.Err.Error()),
+	}
+	if k.store == storeInvalid {
+		o.log.LogAttrs(ctx, slog.LevelError, "quota: a store refused a call as malformed", attrs...)
+		return
+	}
+	o.log.LogAttrs(ctx, slog.LevelWarn, "quota: a store gave no answer", attrs...)
 }
 
 // due reports whether a failure of this kind is to be logged now.
