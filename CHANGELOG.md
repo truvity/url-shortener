@@ -17,6 +17,12 @@ subjects under them are the GitHub Release's own list.
   listener that the prober calls, the chart now refuses to render. Turn the
   transport on, turn the prober off, or set `quota.mode` to `admin` or `off`.
   The modes `off` and `admin` render as before.
+- **One `operation_id` counts for one link.** The link quota now counts an
+  `operation_id` together with the `key` and `long_url` of the create. A retry
+  that sends the same three is counted once, as before; the same id with another
+  `key` or `long_url` is counted as another link. Nothing to do, unless a client
+  of yours reuses one id for different links: each of those is now counted. A
+  create retried while the service is being upgraded may be counted twice.
 
 ## v1.71.3
 

@@ -108,6 +108,8 @@ export type CreateRequest = Message<"urlshortener.v1.CreateRequest"> & {
    * OPTIONAL. Names this attempt for the link quota, so that a retry of the
    * SAME operation (a timeout, a dropped connection) is counted once. A client
    * makes one id per operation and sends the same id on every retry of it.
+   * A retry means the same key and long_url as well: the same id with another
+   * key or long_url is another operation and is counted again.
    * Empty means the service makes one, and then a retry is a new attempt and
    * counts again.
    *
