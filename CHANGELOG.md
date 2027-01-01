@@ -4,6 +4,17 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## Unreleased
+
+### Fixed
+
+- **Audit records name their emitter as their actor.** With audit enabled,
+  `urls` (also `urls sample`) and `redirect` sent each message as
+  `url-shortener`, while the record inside named `<component>@<scope>`. Audit's
+  writer requires the two to be equal, so it would refuse every record. Each
+  message is now sent as `urls@<scope>` or `redirect@<scope>`. A writer or
+  broker rule that names the emitter `url-shortener` has to name these instead.
+
 ## v1.71.0
 
 ### Added
