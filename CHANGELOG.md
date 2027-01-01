@@ -4,6 +4,17 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## Unreleased
+
+### Fixed
+
+- **`stat` is given time to start.** The counter runs on the JVM and can take
+  more than 20 seconds to listen, longer than its liveness check waited, so it
+  could be restarted in the middle of starting, several times over, and an
+  install stayed unready meanwhile. Its container now has a startup check on
+  `/health/live` that allows 120 seconds; liveness and readiness count after it
+  passes and are unchanged.
+
 ## v1.71.1
 
 ### Fixed
