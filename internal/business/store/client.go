@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
 	"github.com/truvity/url-shortener/internal/models"
@@ -99,13 +100,16 @@ func (c *Client) PutURL(ctx context.Context, urlKey, longURL string, expiresAt *
 // is audited: insert, emit, commit, so a link whose record was not made
 // durable was not created. inserted says whether this call wrote the row; a
 // URL that is already there is the idempotent success, with nothing written
-// and then not run.
+// and then not run. So is one that another call wrote between the look and the
+// insert. With inserted false the row's key need not be urlKey: a caller reads
+// it by the long URL.
 //
 // A run retried after its connection broke runs then again. When the first
 // run's commit had reached the database, the retry finds the row, writes
 // nothing and runs nothing; when it had not, the record of the first run
 // stands for a link that does not exist, and the retry's for the one that
-// does: one visible over-count, which the security record shows.
+// does (or, when another call has written the URL meanwhile, there is no row
+// of this call's): one visible over-count, which the security record shows.
 func (c *Client) PutURLThen(ctx context.Context, urlKey, longURL string, expiresAt *time.Time,
 	then func(context.Context) error,
 ) (bool, error) {
@@ -116,7 +120,8 @@ func (c *Client) PutURLThen(ctx context.Context, urlKey, longURL string, expires
 	inserted := false
 	err := c.do(ctx, func(ctx context.Context) error {
 		inserted = false
-		return c.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var insertErr error
+		err := c.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			// Check if URL already exists (idempotent)
 			var existing models.URL
 			err := tx.Where("id = ?", id).First(&existing).Error
@@ -141,6 +146,7 @@ func (c *Client) PutURLThen(ctx context.Context, urlKey, longURL string, expires
 				ExpiresAt: expiresAt,
 			}
 			if err := tx.Create(&url).Error; err != nil {
+				insertErr = err
 				return fmt.Errorf("failed to create URL: %w", err)
 			}
 			if then != nil {
@@ -157,11 +163,33 @@ func (c *Client) PutURLThen(ctx context.Context, urlKey, longURL string, expires
 
 			return nil
 		})
+		if !uniqueViolation(insertErr) {
+			return err
+		}
+		// Another call may have written this URL since the look. Asked after
+		// the transaction has ended: an aborted one reads nothing. No row for
+		// this URL means the key belongs to another one, and the violation
+		// stands.
+		var winner models.URL
+		switch lookErr := c.db.WithContext(ctx).Where("id = ?", id).First(&winner).Error; {
+		case lookErr == nil:
+			return nil
+		case errors.Is(lookErr, gorm.ErrRecordNotFound):
+			return err
+		default:
+			return fmt.Errorf("failed to check existing URL: %w", lookErr)
+		}
 	})
 	if err != nil {
 		return false, err
 	}
 	return inserted, nil
+}
+
+// uniqueViolation reports whether err is PostgreSQL's unique_violation.
+func uniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
 // CountStoredLinks counts the links stored at now: live (not deleted) and

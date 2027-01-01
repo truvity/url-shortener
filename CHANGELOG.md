@@ -34,6 +34,11 @@ subjects under them are the GitHub Release's own list.
   that sends the same three is counted once. Nothing to do for a client that
   makes one id for each operation, as the API asks. A create retried while the
   service is being upgraded may be counted twice.
+- **Shortening one new URL from several callers at once now works.** Some of
+  them got a "not found" or an internal error, and the audit trail could name
+  a key that did not exist. Now each is answered as for a URL that is already
+  shortened: with the link that exists, or, when the caller asked for another
+  key, with "already exists". Nothing to do.
 
 ## v1.71.3
 

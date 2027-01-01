@@ -161,19 +161,17 @@ func (h *Handler) create(
 		if err != nil {
 			return nil, storeError("look up the key", err)
 		}
+		// Written between the two looks by another call for this URL.
+		if owner != nil && owner.LongURL == req.Msg.GetLongUrl() {
+			byURL = owner
+		}
 	}
 	reuse, err := decideCreate(*key, byURL, owner)
 	if err != nil {
 		return nil, err
 	}
 	if reuse != nil {
-		*key = reuse.URLKey
-		if err := h.audit.LinkReused(ctx, reuse.URLKey); err != nil {
-			return nil, err
-		}
-		return h.getResponse(ctx, reuse.URLKey, func(url *v1.Url) *connect.Response[v1.CreateResponse] {
-			return connect.NewResponse(&v1.CreateResponse{Url: url})
-		})
+		return h.reused(ctx, reuse, key)
 	}
 
 	// Admission, when it is on: AFTER everything that answers without writing
@@ -209,13 +207,36 @@ func (h *Handler) create(
 		return nil, storeError("create", err)
 	}
 	if !inserted {
-		// The URL was written by another call between the look above and
-		// this insert: the same link, and no row of this call's.
-		if err := h.audit.LinkReused(ctx, created); err != nil {
+		// The URL was written between the look above and this insert, by
+		// another call (or by this one, when a lost commit was retried): the
+		// answer is the one for a URL that is already there, under the row's
+		// key and not the one this call drew.
+		winner, err := h.store.GetURLByLongURL(ctx, req.Msg.GetLongUrl())
+		if err != nil {
+			return nil, storeError("look up the URL", err)
+		}
+		if winner == nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("create: the URL was neither written nor found"))
+		}
+		*key = req.Msg.GetKey()
+		reuse, err := decideCreate(*key, winner, nil)
+		if err != nil {
 			return nil, err
 		}
+		return h.reused(ctx, reuse, key)
 	}
 	return h.getResponse(ctx, created, func(url *v1.Url) *connect.Response[v1.CreateResponse] {
+		return connect.NewResponse(&v1.CreateResponse{Url: url})
+	})
+}
+
+// reused answers a Create with the link that is already there, and records it.
+func (h *Handler) reused(ctx context.Context, link *store.URLInfo, key *string) (*connect.Response[v1.CreateResponse], error) {
+	*key = link.URLKey
+	if err := h.audit.LinkReused(ctx, link.URLKey); err != nil {
+		return nil, err
+	}
+	return h.getResponse(ctx, link.URLKey, func(url *v1.Url) *connect.Response[v1.CreateResponse] {
 		return connect.NewResponse(&v1.CreateResponse{Url: url})
 	})
 }
