@@ -6,6 +6,17 @@ subjects under them are the GitHub Release's own list.
 
 ## Unreleased
 
+### Changed
+
+- **Newer library:** `github.com/truvity/quota` 0.7.0. There is no database
+  change. With `quota.mode` off, which is the default, the service behaves as
+  before, and an operation counts under the same id as before.
+- **A malformed `quota.customer` is refused early:** when the chart renders
+  (also with `quota.mode` off), and when `urls` starts with `quota.mode` `admin`
+  or `on`. Refused: a `/`, more than 128 characters, a character outside
+  `A-Z a-z 0-9 . _ : + = @ ~ * -`, an e-mail address and a pseudonym. An
+  ordinary id passes.
+
 ### Fixed
 
 - **An update no longer shows up as one failed probe.** The prober that a

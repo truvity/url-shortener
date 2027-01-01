@@ -20,8 +20,10 @@ import (
 	"github.com/truvity/url-shortener/internal/pgtest"
 )
 
-// The id the counter is given, byte for byte: quota's library makes the same
-// one, so these values do not change.
+// The id the counter is given, byte for byte: quota.OperationIDFor of the
+// operation's id, the key and long_url, in that order. The values are the ones
+// the service's own function made before it took the library's, which its form
+// (quota's opid.go) gives too: a change of them is a change of what is counted.
 func TestTheCountedIDOfAnOperationAndItsContent(t *testing.T) {
 	const id = "0190a0a0-0000-7000-8000-00000000000a"
 	for _, c := range []struct{ key, longURL, want string }{
@@ -31,9 +33,12 @@ func TestTheCountedIDOfAnOperationAndItsContent(t *testing.T) {
 		{"ab", "c", "0190a0a0-0000-7876-88e5-c0aa8b65a68c"},
 		{"k", "https://example.com/\u00e9", "0190a0a0-0000-7868-9d37-9b89a80ffead"},
 	} {
-		got := countedID(id, c.key, c.longURL)
+		got, err := quota.OperationIDFor(id, c.key, c.longURL)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if got != c.want {
-			t.Errorf("countedID(%q, %q) = %s, want %s", c.key, c.longURL, got, c.want)
+			t.Errorf("OperationIDFor(%q, %q) = %s, want %s", c.key, c.longURL, got, c.want)
 		}
 		if !admission.ValidOperationID(got) {
 			t.Errorf("%s is not an id the counter takes", got)

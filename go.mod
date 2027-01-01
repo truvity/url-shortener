@@ -24,7 +24,7 @@ require (
 	github.com/truvity/audit/emitter v0.34.0
 	github.com/truvity/cnpg/v2 v2.46.0
 	github.com/truvity/policy v1.59.0
-	github.com/truvity/quota v0.6.0
+	github.com/truvity/quota v0.7.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
