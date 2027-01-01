@@ -6,6 +6,13 @@ subjects under them are the GitHub Release's own list.
 
 ## Unreleased
 
+### Security
+
+- **The web page ships `ua-parser-js` 1.0.42** (was 1.0.41), which fixes a slow
+  regular expression that a crafted browser user-agent string could trigger
+  (GHSA-xmcr-vgrj-vxj8). The browser telemetry library reads the visitor's own
+  user agent with it; there is nothing to configure.
+
 ### Added
 
 - **`urls` says why the quota stores gave no answer.** A warn line, `quota: a
