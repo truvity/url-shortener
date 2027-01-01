@@ -41,6 +41,7 @@ import (
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/truvity/audit/emitter"
 	"github.com/truvity/quota"
 	quotav1alpha1 "github.com/truvity/quota/gen/quota/v1alpha1"
 	"github.com/truvity/quota/gen/quota/v1alpha1/quotav1alpha1connect"
@@ -82,6 +83,18 @@ const (
 	// ModeOn counts creates and refuses at the ceiling.
 	ModeOn Mode = "on"
 )
+
+// CheckCustomer refuses a `quota.customer` that quota would refuse at every call
+// (scope_id): a customer's id has the form of audit's customer_id. Empty is
+// DefaultCustomer and is accepted. The error never holds the value, which may be
+// somebody's e-mail address.
+func CheckCustomer(customer string) error {
+	if customer != "" && !emitter.ValidCustomerID(customer) {
+		return errors.New("admission: quota.customer has the wrong form: it must be 1 to 128 characters of " +
+			"A-Z a-z 0-9 . _ : + = @ ~ * -, with no '/', and neither an e-mail address nor a pseudonym")
+	}
+	return nil
+}
 
 // ParseMode reads the `quota.mode` setting. Empty is ModeOff; anything but the
 // three names is an error, so that a typo cannot turn admission off, or on,
@@ -221,6 +234,9 @@ func New(counter quota.Counter, limits quota.Limits, opts Options) (*Admission, 
 		return nil, errors.New("admission: mode off opens nothing, so there is nothing to build")
 	default:
 		return nil, fmt.Errorf("admission: unknown mode %q", opts.Mode)
+	}
+	if err := CheckCustomer(opts.Customer); err != nil {
+		return nil, err
 	}
 	plan, err := Plan()
 	if err != nil {

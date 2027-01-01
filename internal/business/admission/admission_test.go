@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/truvity/audit/emitter"
 	"github.com/truvity/quota"
 	"github.com/truvity/quota/quotablock"
 
@@ -49,6 +51,44 @@ func TestTheEmbeddedPlanIsTheDecidedOne(t *testing.T) {
 	}
 	if line != want {
 		t.Errorf("line = %+v, want %+v", line, want)
+	}
+}
+
+// The product and meter names pass quota's form: New builds the block from the
+// Plan, which is refused when it is read if a name breaks it.
+func TestTheNamesHaveAuditsForm(t *testing.T) {
+	if _, err := admission.Plan(); err != nil {
+		t.Fatal(err)
+	}
+	if !emitter.ValidProductID(admission.Product) || !emitter.ValidMeter(admission.MeterLinksCreated) {
+		t.Errorf("product %q or meter %q is not one audit takes", admission.Product, admission.MeterLinksCreated)
+	}
+}
+
+// A customer's id that quota refuses as scope_id stops the block from being
+// built, in either mode that opens it, and the error does not repeat it.
+func TestACustomerOfTheWrongFormIsRefusedAtStart(t *testing.T) {
+	for name, customer := range map[string]string{
+		"an address":     "somebody@example.com",
+		"a slash":        "somebody/else",
+		"129 characters": strings.Repeat("s", 129),
+		"a pseudonym":    "x:p1.202612." + strings.Repeat("A", 22),
+	} {
+		for _, mode := range []admission.Mode{admission.ModeOn, admission.ModeAdmin} {
+			_, err := admission.New(quota.NewMemory(), quota.NewMemoryLimits(), admission.Options{Mode: mode, Customer: customer})
+			if err == nil || !strings.Contains(err.Error(), "quota.customer") {
+				t.Errorf("%s, mode %s: err = %v, want a refusal that names quota.customer", name, mode, err)
+				continue
+			}
+			if strings.Contains(err.Error(), customer) {
+				t.Errorf("%s: the error repeats the value", name)
+			}
+		}
+	}
+	for _, customer := range []string{"", admission.DefaultCustomer, "cust-1", "@team"} {
+		if err := admission.CheckCustomer(customer); err != nil {
+			t.Errorf("%q is refused: %v", customer, err)
+		}
 	}
 }
 

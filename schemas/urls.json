@@ -194,7 +194,7 @@
           "type": "string",
           "pattern": "^[!-.0-~]{1,128}$",
           "default": "internal",
-          "description": "The scope id of the counter: the installation's own customer. 1 to 128 printable ASCII characters, no space, no slash."
+          "description": "The scope id of the counter: the installation's own customer. 1 to 128 printable ASCII characters, no space, no slash; with `mode` `admin` or `on`, `urls` also refuses to start on a character outside A-Z a-z 0-9 . _ : + = @ ~ * -, on an e-mail address and on a pseudonym."
         },
         "prober": {
           "type": "object",

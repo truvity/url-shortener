@@ -9,6 +9,27 @@ import (
 	"github.com/truvity/url-shortener/internal/config"
 )
 
+// The values schema holds quota.customer to the form quota takes, which is the
+// one of audit.customer (internal/business/admission refuses the same at start).
+func TestTheQuotaCustomerHasOneForm(t *testing.T) {
+	for _, good := range []string{"", "cust-1", "@team"} {
+		if out, err := render(t, quotaArgs("on", "--set-string", "quota.customer="+good)...); err != nil {
+			t.Errorf("%q does not render: %v\n%s", good, err, out)
+		}
+	}
+	for name, bad := range map[string]string{
+		"a slash":        "a/b",
+		"129 characters": strings.Repeat("x", 129),
+		"an address":     "name@example.com",
+		"a pseudonym":    "x:p1.202612." + strings.Repeat("A", 22),
+	} {
+		out, err := render(t, quotaArgs("on", "--set-string", "quota.customer="+bad)...)
+		if err == nil || !strings.Contains(out, "customer") {
+			t.Errorf("%s was not refused for the customer: %v\n%s", name, err, out)
+		}
+	}
+}
+
 // atoomValues hands the chart the counters' database and the quota mode.
 func atoomValues(mode string) []string {
 	return []string{

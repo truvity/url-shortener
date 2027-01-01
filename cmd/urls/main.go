@@ -144,6 +144,9 @@ func run() error {
 	}
 	var counterConfig pgclient.Config
 	if mode != admission.ModeOff {
+		if err := admission.CheckCustomer(cfg.Quota.Customer); err != nil {
+			return err
+		}
 		counterConfig, err = runtime.CounterDatabaseConfig(os.Getenv)
 		if err != nil {
 			return fmt.Errorf("quota.mode %q needs the counters' database: %w", mode, err)

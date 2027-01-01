@@ -521,7 +521,14 @@
         },
         "customer": {
           "type": "string",
-          "pattern": "^([!-.0-~]{1,128})?$"
+          "pattern": "^([A-Za-z0-9._:+=@~*-]{1,128})?$",
+          "not": {
+            "anyOf": [
+              { "pattern": "[^@\\s]+@[^@\\s]+" },
+              { "pattern": "p1\\.[0-9]{6}\\.[A-Za-z0-9_-]{22}" }
+            ]
+          },
+          "description": "The scope id of the counter: the installation's own customer; empty means `internal`. 1 to 128 characters of A-Z a-z 0-9 . _ : + = @ ~ * -, no '/', not an e-mail address."
         }
       }
     },

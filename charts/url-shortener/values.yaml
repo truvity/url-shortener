@@ -336,7 +336,8 @@ log:
 quota:
   mode: "off"
   # The scope id of the counter: the installation's own customer. Empty means
-  # `internal`.
+  # `internal`. 1 to 128 characters of A-Z a-z 0-9 . _ : + = @ ~ * -, no '/',
+  # not an e-mail address.
   customer: ""
 
 # The accounts these workloads run as.
