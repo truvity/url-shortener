@@ -21,9 +21,10 @@ import (
 	"github.com/truvity/url-shortener/internal/runtime"
 )
 
-// Emitter is the name url-shortener gives itself to the transport driver (the header Atoom-Emitter of a message): the
-// product, as the audit writer knows it.
-const Emitter = Product
+// emitterName is the name a component gives itself to the transport driver (the header Atoom-Emitter of a message). The
+// audit writer refuses a record whose actor.user.uid differs from it, and the emitter library writes that uid as
+// <component>@<scope>, so both are made from the Options the emitter is built from.
+func emitterName(o Options) string { return o.Component + "@" + o.Scope }
 
 // NATSConsumer is the durable consumer name the driver's options require. url-shortener only emits, and an emit never reads
 // it; the consumer is the writer's, made by the writer's deployment.
@@ -66,15 +67,16 @@ func Open(cfg config.Audit, component, version string, identity *transport.Ident
 		nc.Close()
 		return nil, nil, fmt.Errorf("audit: open jetstream: %w", err)
 	}
+	o := Options{Release: Release(version), Scope: cfg.Scope, Component: component, Customer: cfg.Customer, Log: log}
 	svc, err := natstransport.New(natstransport.Options{JetStream: js, Stream: cfg.Stream, Subject: cfg.Subject,
-		Consumer: NATSConsumer, Emitter: Emitter, Logger: log})
+		Consumer: NATSConsumer, Emitter: emitterName(o), Logger: log})
 	if err != nil {
 		nc.Close()
 		return nil, nil, fmt.Errorf("audit: the NATS transport: %w", err)
 	}
 	client, stopDriver := mount(svc.Handler())
-	a, err := New(Options{Transport: client, Release: Release(version), Scope: cfg.Scope, Component: component,
-		Customer: cfg.Customer, Log: log})
+	o.Transport = client
+	a, err := New(o)
 	if err != nil {
 		stopDriver()
 		nc.Close()

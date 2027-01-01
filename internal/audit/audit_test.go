@@ -180,6 +180,7 @@ func TestTheReleaseOfABinary(t *testing.T) {
 	assert.Equal(t, "1.58.0", audit.Release("v1.58.0"))
 	assert.Equal(t, "1.57.1-0.20261130143333-7e8dabf55691", audit.Release("v1.57.1-0.20261130143333-7e8dabf55691"))
 	assert.Equal(t, "0.0.0-dev", audit.Release("dev"))
+	assert.Equal(t, "0.0.0-dev", audit.Release(""))
 }
 
 func peer(uri string) *tls.ConnectionState {
