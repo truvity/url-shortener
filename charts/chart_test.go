@@ -632,6 +632,36 @@ func TestProbesUseTheContractPaths(t *testing.T) {
 	}
 }
 
+// The JVM component can take longer to listen than its liveness check waits,
+// so it has a startup check: until that passes, liveness does not count. The
+// others listen at once and have none.
+func TestOnlyTheSlowStarterHasAStartupCheck(t *testing.T) {
+	out, err := render(t, defaults("--set", "images.web.tag=dev")...)
+	if err != nil {
+		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+	probeOf := func(component string) any {
+		pod := podOf(find(t, out, "Deployment", "example-"+component))
+		return dig(pod["containers"].([]any)[0], "startupProbe")
+	}
+
+	startup := probeOf("stat")
+	if path := dig(startup, "httpGet", "path"); path != "/health/live" {
+		t.Errorf("stat's startup check is on %v, want /health/live", path)
+	}
+	period, _ := dig(startup, "periodSeconds").(int)
+	failures, _ := dig(startup, "failureThreshold").(int)
+	if period*failures < 120 {
+		t.Errorf("stat is given %d s to start, want at least 120", period*failures)
+	}
+
+	for _, component := range []string{"redirect", "urls", "web", "log"} {
+		if got := probeOf(component); got != nil {
+			t.Errorf("%s has a startup check: %v", component, got)
+		}
+	}
+}
+
 // The migration and the services must not share a credential.
 //
 // They are separate roles in the chart's values, but "separate" is only

@@ -119,6 +119,11 @@ beside itself. The Go and Python components write nothing outside their own
 volumes. */ -}}
 {{- $volumes = append $volumes (dict "name" "tmp" "emptyDir" (dict "sizeLimit" "64Mi")) -}}
 {{- $mounts = append $mounts (dict "name" "tmp" "mountPath" "/tmp") -}}
+{{- /* It is also the slow starter: it can take more than 20 s to listen, which
+is longer than liveness waits (3 failures, 10 s apart), and a restart in the
+middle of starting only starts the wait again. Liveness and readiness do not
+run until this check passes; it allows 60 x 2 s = 120 s. */ -}}
+{{- $_ := set $p "probes" (dict "startup" (dict "path" "/health/live" "periodSeconds" 2 "failureThreshold" 60)) -}}
 {{- end -}}
 {{- if or (eq $name "web") (eq $name "stat") -}}
 {{- /* The workload token these two send to `urls`: only with an audience named (`<component>.workloadToken.audience`), so without one nothing is added. */ -}}
