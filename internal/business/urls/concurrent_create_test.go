@@ -132,6 +132,73 @@ func TestACreateThatLosesARaceIsGivenTheLinkThatExists(t *testing.T) {
 	}
 }
 
+// The limit counts attempts: two creates of one new long_url that are two
+// operations are both counted, though one link comes of them. A create of it
+// afterwards asks the counter nothing.
+func TestTheLimitCountsEachCreateThatRacesForOneLink(t *testing.T) {
+	srv, err := pgtest.Start()
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal(err)
+		}
+		t.Skip(err)
+	}
+	t.Cleanup(srv.Stop)
+
+	ctx := context.Background()
+	db := migratedDB(t, srv)
+	var win func()
+	units := 0
+	client, err := store.NewClient(ctx, quiet(), db, func(ctx context.Context, fn func(context.Context) error) error {
+		if units++; units == beforeInsert {
+			win()
+		}
+		return fn(ctx)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loser, used := countingHandlerOver(t, client)
+	other, err := store.NewClient(ctx, quiet(), db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The same counter, and no hook in its store.
+	winner := New(quiet(), other, "urls", nil, WithAdmission(loser.admit))
+
+	send := func(h *Handler, tail uint16) string {
+		t.Helper()
+		res, err := h.Create(ctx, connect.NewRequest(&v1.CreateRequest{LongUrl: contended, OperationId: uuidV7At(time.Now(), tail)}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Msg.GetUrl().GetKey()
+	}
+	var first string
+	win = func() { first = send(winner, 1) }
+	second := send(loser, 2)
+
+	if first == "" || second != first {
+		t.Errorf("served with %q and %q, want one key", first, second)
+	}
+	var rows int64
+	if err := db.Raw(`SELECT count(*) FROM urls.urls`).Scan(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Errorf("%d rows, want 1", rows)
+	}
+	if got := used(); got != 2 {
+		t.Errorf("counted %d, want 2", got)
+	}
+	if got := send(winner, 3); got != first {
+		t.Errorf("served with %q afterwards, want %q", got, first)
+	}
+	if got := used(); got != 2 {
+		t.Errorf("counted %d after a create of the link that exists, want 2", got)
+	}
+}
+
 // waitForALockWait returns once another session of this database waits for a
 // lock: here, an insert waiting for the transaction that holds the same row.
 func waitForALockWait(ctx context.Context, db *gorm.DB) error {

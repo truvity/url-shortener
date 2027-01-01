@@ -74,6 +74,13 @@ func countingHandler(t *testing.T, srv *pgtest.Server, opts ...Option) (*Handler
 	if err != nil {
 		t.Fatal(err)
 	}
+	return countingHandlerOver(t, client, opts...)
+}
+
+// countingHandlerOver is countingHandler over a store client of the test's own.
+func countingHandlerOver(t *testing.T, client *store.Client, opts ...Option) (*Handler, func() int64) {
+	t.Helper()
+	ctx := context.Background()
 	a, err := admission.New(quota.NewMemory(), quota.NewMemoryLimits(), admission.Options{})
 	if err != nil {
 		t.Fatal(err)
