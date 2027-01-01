@@ -5,12 +5,12 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/common v0.44.0
-	atoom.id/socket v0.44.0
-	atoom.id/store v0.44.0
-	atoom.id/store/postgres v0.44.0
-	atoom.id/transport v0.44.0
-	atoom.id/transport/nats v0.44.0
+	atoom.id/common v0.45.0
+	atoom.id/socket v0.45.0
+	atoom.id/store v0.45.0
+	atoom.id/store/postgres v0.45.0
+	atoom.id/transport v0.45.0
+	atoom.id/transport/nats v0.45.0
 	connectrpc.com/connect v1.21.1
 	connectrpc.com/otelconnect v0.10.0
 	github.com/danielgtaylor/huma/v2 v2.41.0
@@ -21,7 +21,7 @@ require (
 	github.com/nats-io/nats.go v1.56.0
 	github.com/neilotoole/slogt/v2 v2.0.0
 	github.com/stretchr/testify v1.12.1
-	github.com/truvity/audit/emitter v0.31.0
+	github.com/truvity/audit/emitter v0.34.0
 	github.com/truvity/cnpg/v2 v2.46.0
 	github.com/truvity/policy v1.59.0
 	github.com/truvity/quota v0.6.0
@@ -38,9 +38,9 @@ require (
 )
 
 require (
-	atoom.id/driver v0.44.0 // indirect
-	atoom.id/key v0.44.0 // indirect
-	atoom.id/source v0.44.0 // indirect
+	atoom.id/driver v0.45.0 // indirect
+	atoom.id/key v0.45.0 // indirect
+	atoom.id/source v0.45.0 // indirect
 	github.com/antithesishq/antithesis-sdk-go v0.9.0-default-no-op // indirect
 	github.com/aws/aws-sdk-go-v2 v1.48.0 // indirect
 	github.com/aws/aws-sdk-go-v2/config v1.33.20 // indirect
