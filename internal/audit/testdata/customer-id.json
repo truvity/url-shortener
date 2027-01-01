@@ -1,12 +1,12 @@
 {
-  "comment": "The customer_id lists of emitter/vectors/usage-names.json of github.com/truvity/audit at commit 7eefae2 (record 0049), copied unchanged. A changed value is a changed rule there; copy it again.",
+  "comment": "The customer_id lists of emitter/vectors/usage-names.json of github.com/truvity/audit at commit 7eefae2 (record 0049), copied, with one change: the UUID ends in a letter, because hack/leak-canary.sh takes twelve digits for an account id. A changed value is a changed rule there; copy it again.",
   "customer_id": {
     "accept": [
       "a",
       "0",
       "internal",
       "cust-1",
-      "0197a2f0-0000-7000-8000-000000000001",
+      "0197a2f0-0000-7000-8000-00000000000a",
       "A_b.c:d+e=f~g*h",
       "@team",
       "team@",
