@@ -152,7 +152,7 @@
 | `podSecurity.runAsGroup` | NonNegativeInt | `65532` |  |
 | `podSecurity.fsGroup` | NonNegativeInt | `65532` |  |
 | `audit.enabled` | boolean | `false` |  |
-| `audit.customer` | string | `""` | customer_id of every usage event. Required when enabled. |
+| `audit.customer` | string | `""` | customer_id of every usage event: who pays for the use. 1 to 128 characters of A-Z a-z 0-9 . _ : + = @ ~ * -, no '/', not an e-mail address. Required when enabled. |
 | `audit.scope` | string | `""` | metadata.log_name of every record: the scope of the audit writer's AuditLog. Required when enabled. |
 | `audit.stream` | NonEmptyString | `"url-shortener-audit"` |  |
 | `audit.subject` | NonEmptyString | `"url-shortener.audit.url-shortener"` |  |

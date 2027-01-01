@@ -528,7 +528,7 @@ Usage and security records for audit's writer, sent by audit's emitter over NATS
 | `nats` | Nats | yes |  |  | The connection to the broker that holds the audit stream. |  |
 | `stream` | NonEmptyString | yes |  | at least 1 character | The JetStream stream of the audit log, made by the deployment of the project's audit writer and never by this service. |  |
 | `subject` | NonEmptyString | yes |  | at least 1 character | The subject a record is published to; the stream captures it. |  |
-| `customer` | NonEmptyString | no |  | at least 1 character | The customer of this installation: customer_id of every usage event. Required when enabled. |  |
+| `customer` | NonEmptyString | no |  | at least 1 character | customer_id of every usage event: who pays for the use. 1 to 128 characters of A-Z a-z 0-9 . _ : + = @ ~ * -, no '/', not an e-mail address. Required when enabled. |  |
 | `scope` | NonEmptyString | no |  | at least 1 character | The scope of the log: metadata.log_name of every record, and the second half of its actor. Required when enabled. |  |
 | `prober` | TlsPeer | no |  |  | The account the release's prober runs as. A call whose transport identity names it is recorded as the prober's, with no usage. Absent when the release runs no prober. |  |
 
@@ -585,7 +585,7 @@ Usage and security records for audit's writer, sent by audit's emitter over NATS
 | `nats` | Nats | yes |  |  | The connection to the broker that holds the audit stream. |  |
 | `stream` | NonEmptyString | yes |  | at least 1 character | The JetStream stream of the audit log, made by the deployment of the project's audit writer and never by this service. |  |
 | `subject` | NonEmptyString | yes |  | at least 1 character | The subject a record is published to; the stream captures it. |  |
-| `customer` | NonEmptyString | no |  | at least 1 character | The customer of this installation: customer_id of every usage event. Required when enabled. |  |
+| `customer` | NonEmptyString | no |  | at least 1 character | customer_id of every usage event: who pays for the use. 1 to 128 characters of A-Z a-z 0-9 . _ : + = @ ~ * -, no '/', not an e-mail address. Required when enabled. |  |
 | `scope` | NonEmptyString | no |  | at least 1 character | The scope of the log: metadata.log_name of every record, and the second half of its actor. Required when enabled. |  |
 | `prober` | TlsPeer | no |  |  | The account the release's prober runs as. A call whose transport identity names it is recorded as the prober's, with no usage. Absent when the release runs no prober. |  |
 

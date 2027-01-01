@@ -346,7 +346,8 @@ func TestAuditOffIsReadyAndOpensNothing(t *testing.T) {
 	require.NoError(t, a.Ready())
 }
 
-// An enabled block without its customer or scope is refused before anything is dialled.
+// An enabled block without its customer or scope, or with a customer of the wrong form, is refused before anything is
+// dialled.
 func TestAnEnabledBlockNeedsItsParts(t *testing.T) {
 	base := config.Audit{Enabled: true, NATS: config.NATS{URL: "nats://127.0.0.1:1"}, Stream: "s", Subject: "a.b",
 		Customer: "internal", Scope: "devel"}
@@ -354,6 +355,9 @@ func TestAnEnabledBlockNeedsItsParts(t *testing.T) {
 		"no customer": func(c *config.Audit) { c.Customer = "" },
 		"no scope":    func(c *config.Audit) { c.Scope = "" },
 		"no stream":   func(c *config.Audit) { c.Stream = "" },
+		"bad customer": func(c *config.Audit) {
+			c.Customer = "a/b"
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := base

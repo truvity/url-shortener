@@ -4,6 +4,16 @@ What changed for someone consuming this repository, newest first, one
 heading per tag. The prose bullets are written for a consumer; the commit
 subjects under them are the GitHub Release's own list.
 
+## Unreleased
+
+### Changed
+
+- **A malformed `audit.customer` is refused early,** when the chart renders and
+  when `urls` or `redirect` starts with audit on, and no longer only at the
+  first usage event. Refused: a `/`, more than 128 characters, a character
+  outside `A-Z a-z 0-9 . _ : + = @ ~ * -`, an e-mail address and a pseudonym.
+  An ordinary id passes.
+
 ## v1.71.4
 
 ### Security

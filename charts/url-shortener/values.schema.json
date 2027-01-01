@@ -1587,8 +1587,14 @@
         },
         "customer": {
           "type": "string",
-          "pattern": "^([A-Za-z0-9._:/+=@~*-]{1,256})?$",
-          "description": "customer_id of every usage event. Required when enabled."
+          "pattern": "^([A-Za-z0-9._:+=@~*-]{1,128})?$",
+          "not": {
+            "anyOf": [
+              { "pattern": "[^@\\s]+@[^@\\s]+" },
+              { "pattern": "p1\\.[0-9]{6}\\.[A-Za-z0-9_-]{22}" }
+            ]
+          },
+          "description": "customer_id of every usage event: who pays for the use. 1 to 128 characters of A-Z a-z 0-9 . _ : + = @ ~ * -, no '/', not an e-mail address. Required when enabled."
         },
         "scope": {
           "type": "string",
