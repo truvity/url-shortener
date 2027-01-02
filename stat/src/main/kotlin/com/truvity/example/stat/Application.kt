@@ -69,6 +69,26 @@ class BrokerHealth(private val broker: Connection) : HealthIndicator {
         }
 }
 
+/**
+ * [subscribe] until it succeeds, [pause] apart, for as long as [running] says
+ * so; null once it does not.
+ *
+ * Subscribing asks the broker about the consumer, so it throws while the
+ * broker is away. Thrown on the consuming thread that ends the thread, while
+ * the process stays up and turns healthy again with the next reconnect.
+ */
+internal fun <T : Any> subscribeWhile(running: () -> Boolean, pause: Duration, subscribe: () -> T): T? {
+    while (running()) {
+        try {
+            return subscribe()
+        } catch (e: Exception) {
+            LoggerFactory.getLogger(Consuming::class.java).warn("could not subscribe, trying again: {}", e.message)
+            Thread.sleep(pause.toMillis())
+        }
+    }
+    return null
+}
+
 @Component
 class Consuming(
     private val config: Config,
@@ -122,7 +142,9 @@ class Consuming(
                             // consumer is server-side, so nothing that was
                             // already delivered is lost by doing this.
                             log.warn("subscription ended, resubscribing: {}", e.message)
-                            subscription = subscribe()
+                            // Until it works: the broker may still be away.
+                            subscription =
+                                subscribeWhile({ running }, RESUBSCRIBE_PAUSE, ::subscribe) ?: break
                             continue
                         }
                     for (message in messages) {
@@ -174,6 +196,7 @@ class Consuming(
 
     private companion object {
         const val BATCH = 50
+        val RESUBSCRIBE_PAUSE: Duration = Duration.ofSeconds(1)
     }
 }
 
