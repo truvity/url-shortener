@@ -23,6 +23,11 @@ subjects under them are the GitHub Release's own list.
   rollout stops in the middle of a pass counted its own stop as a failure of
   the service, usually of the `stat` journey. It now logs it and counts
   nothing.
+- **No more giving up on the broker.** `urls`, `redirect` and `stat` closed
+  their NATS connection for good after two refused logins in a row, and `stat`
+  also after an outage of about two minutes; only a restart of the pod brought
+  it back. They now keep reconnecting, and `stat` keeps trying to subscribe
+  again until it can.
 
 ## v1.72.0
 

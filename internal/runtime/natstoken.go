@@ -45,8 +45,13 @@ func NATSOptions(name, tokenFile string) ([]nats.Option, error) {
 	opts := []nats.Option{
 		nats.Name(name),
 		// Never give up: a broker restart is an ordinary event and a
-		// service that exits on one turns a blip into a rollout.
+		// service that exits on one turns a blip into a rollout. It takes
+		// two options. MaxReconnects(-1) covers an outage of any length,
+		// but not a refused login: after the same authorisation error twice
+		// in a row from a server the client closes the connection for good,
+		// and IgnoreAuthErrorAbort is what stops that.
 		nats.MaxReconnects(-1),
+		nats.IgnoreAuthErrorAbort(),
 	}
 
 	if tokenFile == "" {

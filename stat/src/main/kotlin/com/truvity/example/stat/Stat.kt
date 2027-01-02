@@ -35,11 +35,19 @@ import urlshortener.v1.Urls.RecordClickRequest
 private val log = LoggerFactory.getLogger("stat")
 
 /** The broker connection this component consumes from. */
-fun connect(nats: Nats_): Connection {
-    val options =
+fun connect(nats: Nats_): Connection = Nats.connect(natsOptions(nats).build())
+
+/** What [connect] dials with; separate so a test can shorten the wait between attempts. */
+internal fun natsOptions(nats: Nats_): Options.Builder =
         Options.Builder()
             .server(nats.url)
             .connectionName("url-shortener-stat")
+            // Never give up, which takes both. The client's default is 60
+            // attempts, about two minutes of an outage; and two refused
+            // logins in a row close the connection whatever that number is.
+            // A closed connection comes back only with a new pod.
+            .maxReconnects(-1)
+            .ignoreAuthErrorAbort()
             .apply {
                 // The token is a FILE the platform mounts, never a value in
                 // the configuration — and it is read on every CONNECT
@@ -57,9 +65,6 @@ fun connect(nats: Nats_): Connection {
                     tokenSupplier { Files.readString(Path.of(file)).trim().toCharArray() }
                 }
             }
-            .build()
-    return Nats.connect(options)
-}
 
 /** Alias so the data class name does not collide with the client library. */
 typealias Nats_ = com.truvity.example.stat.Nats
